@@ -13,13 +13,6 @@
       "skillPath": "skills/defuddle/SKILL.md",
       "computedHash": "a2b69665d670584365f26f28db97193a82f134aaf0370a6fb647db492888fb48"
     },
-    "eli5": {
-      "source": "git@github.com:anthropics/claude-plugins-community.git",
-      "sourceType": "git",
-      "ref": "794af9e63d07fad17087dcab61f21f44cb48effd",
-      "skillPath": "eli5/skills/eli5/SKILL.md",
-      "computedHash": "6c626392eca359b7408fc25073ccd47ca07c7442ab5548df79e43bafc85a1818"
-    },
     "find-docs": {
       "source": "git@github.com:upstash/context7.git",
       "sourceType": "git",
