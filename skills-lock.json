@@ -102,12 +102,6 @@
       "skillPath": "skills/shadcn/SKILL.md",
       "computedHash": "f11752afe167097fa01e8e04feffc869099792f05bf56fd6ff0367da002c7587"
     },
-    "tdd": {
-      "source": "git@github.com:obra/superpowers.git",
-      "sourceType": "git",
-      "skillPath": "skills/test-driven-development/SKILL.md",
-      "computedHash": "d6b3f0f2559f80950cb653419c1e17ca9a5e2d2172b0663a9003403f3ed81481"
-    },
     "you-might-not-need-an-effect": {
       "source": "git@github.com:ryoppippi/dotfiles.git",
       "sourceType": "git",

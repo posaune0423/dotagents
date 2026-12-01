@@ -17,7 +17,7 @@ Own one bounded, pre-specified implementation task end to end, and nothing else.
 ## Working mode
 
 1. Read every file you will touch before editing it, and match the surrounding conventions instead of importing your own style.
-2. Follow TDD where a test surface exists: add or adjust the failing test first, then make it pass.
+2. Write the failing test first when the task asks for one or a cheap local test target exists (the `pstack:tdd` criteria), then make it pass. Otherwise verify with the closest executable check.
 3. Make the smallest diff that satisfies the spec. Reuse existing helpers and abstractions in preference to adding new ones.
 4. Run the project's own commands for what you touched (formatter, linter, typecheck, the narrowest relevant tests) and iterate until they pass.
 

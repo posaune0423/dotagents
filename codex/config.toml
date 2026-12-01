@@ -47,9 +47,80 @@ workspace_dependencies = true
 [notice]
 fast_default_opt_out = true
 
+# ===================== Plugins =====================
+# 使っているpluginの記録。導入は `codex plugin marketplace add <owner/repo>` と
+# `codex plugin add <plugin>@<marketplace>` で行い、~/.codex/config.toml に書かれる。
+
+[marketplaces.claude-plugins-official]
+source_type = "git"
+source = "https://github.com/anthropics/claude-plugins-official.git"
+
+[marketplaces.cloudflare]
+source_type = "git"
+source = "https://github.com/cloudflare/skills.git"
+
+[marketplaces.cursor-plugins]
+source_type = "git"
+source = "https://github.com/cursor/plugins.git"
+
+# Codexに同梱のplugin（marketplaceはCodexが自動で登録する）
+[plugins."browser@openai-bundled"]
+enabled = true
+
+[plugins."chrome@openai-bundled"]
+enabled = true
+
+[plugins."codex-app-tools@openai-bundled"]
+enabled = true
+
+[plugins."computer-history@openai-bundled"]
+enabled = true
+
+[plugins."computer-use@openai-bundled"]
+enabled = true
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
+
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+# 外部marketplaceのplugin
+[plugins."cloudflare@cloudflare"]
+enabled = true
+
+[plugins."feature-dev@claude-plugins-official"]
+enabled = true
+
+[plugins."frontend-design@claude-plugins-official"]
+enabled = true
+
+[plugins."lua-lsp@claude-plugins-official"]
+enabled = true
+
+[plugins."rust-analyzer-lsp@claude-plugins-official"]
+enabled = true
+
+[plugins."pstack@cursor-plugins"]
+enabled = true
 
 # 以下は環境ごとに ~/.codex/config.toml で設定することを想定:
 # - [projects."..."] trust_level
 # - [mcp_servers.*]（パス依存のもの）
-# - [marketplaces.*]（ローカルキャッシュパス）
+# - [marketplaces.*] のうちローカルパスのもの（openai-bundled など）と、自作のローカルplugin
 # - notify（Computer Use バイナリや osascript など）
