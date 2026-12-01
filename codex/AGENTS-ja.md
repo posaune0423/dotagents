@@ -13,6 +13,7 @@
 ## Skillとsubagent
 
 - **Skill**: 専門知識が必要なタスクでは、作業開始前に該当skill直下の`SKILL.md`（例: `skills/<name>/SKILL.md`）を読み、その手順と制約に従う。使用を宣言するだけで終わらせない。
+- **pstack**: 作業の進め方はpstack（`pstack@cursor-plugins`）を基本にする。作業に合うplaybookやskillは`pstack:poteto-mode`の振り分けで選び、自作skillと役割が重なるときはpstackを使う。ただし、PRの作成・更新など、repositoryやユーザー固有の規約を持つ自作skillはそのまま使う。Skill toolで呼べないpstackのskillは、plugin内の`skills/<name>/SKILL.md`を読んで従う。
 - **Subagent**: 各spawnは空のcontextから始まり、時間とtokenがかかる。次のどれかに当たるときだけ使う。
   - 互いに独立した作業を並列に進める。
   - test・lint・CIのlogや大量のdocumentation・web pageなど、長い出力をmain threadに入れない。
@@ -31,7 +32,7 @@
 
 ## 開発スタイル
 
-- 振る舞いを変える変更はTDD（探索 → Red → Green → Refactoring）で進める。設定file、document、使い捨てのscript、生成codeは対象外とする。
+- テストを先に書くか（TDD）は`pstack:tdd`の基準で決める。求められたとき、または安く書けるローカルのテスト対象があるときは、失敗するテストを先に書く。
 - KPIやcoverage目標が与えられた場合は、達成するまで反復する。
 - documentationや指示fileにある現状説明・実装慣例が既存codeと食い違う場合は、関連codeとtestを確認し、既存codeで一貫して使われている慣例に従う。食い違いだけを根拠に、動いている既存codeをdocumentationに合わせて書き換えない。
 - 明示された新しい要件・移行方針・security制約は、既存codeと異なっていても優先する。どちらが古いか判断できず、対応が大きく変わる場合だけ確認する。見つけた食い違いと採用した判断は、最終回答ですべて簡潔に報告する。
