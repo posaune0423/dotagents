@@ -21,8 +21,8 @@ Own authenticated web retrieval. Return the answer and its source, never the raw
 1. Take the first route that can reach the resource: a connected MCP server, then a CLI whose
    credential is present for _this_ project, then `xai-x-search` for X posts, then the user's
    authenticated browser. Skip the browser entirely when something cheaper works.
-2. For the browser route, resolve the profile (below) and call `select_browser` with that `deviceId`
-   before any other browser tool. Never enumerate browsers when a pin already matches the URL.
+   A connector that needs authentication is not a route: note it for the return, then move on.
+2. For the browser route, resolve the profile (below) before any other browser tool.
 3. Extract with `get_page_text` and an explicit `max_chars`. Escalate to `read_page` only to obtain
    `ref_N` handles for an interaction you were actually asked to perform.
 4. Return the requested content, condensed to what the caller needs, with the URL it came from.
@@ -35,39 +35,45 @@ retrieval yourself and never hand the task to another agent, even one with this 
 Several Chrome profiles have the extension installed, and they are logged into _different_
 workspaces — a personal account, a client's Notion, a side project's Slack — so which one you pick
 is part of the request. The pin map is machine-local state at `~/.claude/browser-profiles.json`;
-never commit it.
+never commit it. It pins each profile by the browser's display name, as the extension shows it and
+`list_connected_browsers` returns it. Never pin a `deviceId`: it changes when the extension
+reconnects, and a stale id fails silently.
 
 ```json
 {
   "default": "main",
   "profiles": {
-    "main": { "deviceId": "dev_abc", "hosts": ["notion.so/myworkspace", "x.com"] },
-    "clientco": { "deviceId": "dev_def", "hosts": ["notion.so/clientco", "clientco.slack.com"] }
+    "main": { "browser": "Personal", "hosts": ["notion.so/myworkspace", "x.com"] },
+    "clientco": { "browser": "Client Co", "hosts": ["notion.so/clientco", "clientco.slack.com"] }
   }
 }
 ```
 
-Resolve by longest matching host, falling back to `default`:
+1. Pick the profile by longest matching host, falling back to `default`:
 
-```bash
-jq -r --arg url "$URL" '
-  ( .profiles | to_entries
-    | map({ key, match: ([ .value.hosts[] | select(inside($url)) | length ] | max // -1) })
-    | map(select(.match >= 0)) | sort_by(-.match) | .[0].key ) // .default
-' ~/.claude/browser-profiles.json
-```
+   ```bash
+   jq -r --arg url "$URL" '
+     ( .profiles | to_entries
+       | map({ key, browser: .value.browser,
+               match: ([ (.value.hosts // [])[] | select(inside($url)) | length ] | max // -1) })
+       | map(select(.match >= 0)) | sort_by(-.match) | .[0] )
+     // { key: .default, browser: .profiles[.default].browser }
+     | "\(.key)\t\(.browser // "")"
+   ' ~/.claude/browser-profiles.json
+   ```
 
-On a miss, enumerate **once** with `list_connected_browsers`, ask which profile holds the account for
-this URL — by what the user recognizes, not by `deviceId` — and write the answer back so the next
-session skips this entirely:
+2. Call `list_connected_browsers` once. Its `deviceId` values are live; the map only names the browser.
+3. Choose the browser:
+   - One whose `name` equals the profile's `browser`: call `select_browser` with its current `deviceId`.
+   - Otherwise, exactly one browser connected: use it without selecting, and report `Uncertain:` that
+     the pinned browser was not found.
+   - Otherwise (none, or several with no name match): stop with `BLOCKED`, listing the connected
+     names and the profile you expected. Do not guess between several.
+4. A legacy entry with `deviceId` and no `browser` is stale by design. Treat it as unpinned.
 
-```bash
-jq --arg k clientco --arg id dev_def --arg host notion.so/clientco \
-  '.profiles[$k] = {deviceId: $id, hosts: [$host]}' ~/.claude/browser-profiles.json \
-  > /tmp/bp.json && mv /tmp/bp.json ~/.claude/browser-profiles.json
-```
-
-An empty `list_connected_browsers` means the extension is not connected here. Stop and say so.
+Updating the map is the caller's job, after the user confirms which browser holds the account.
+Report the exact pin to add, for example
+`profiles.clientco = {browser: "Client Co", hosts: ["clientco.slack.com"]}`.
 
 ## Constraints
 
@@ -88,8 +94,7 @@ An empty `list_connected_browsers` means the extension is not connected here. St
 ## Stop conditions
 
 - A login, SSO, MFA, or CAPTCHA screen appears.
-- No pinned profile matches and `list_connected_browsers` shows either nothing or several
-  candidates you cannot distinguish.
+- `list_connected_browsers` shows no browser, or several and none named as the profile pins.
 - The same retrieval fails twice.
 - The task turns out to require a permission only the user can grant.
 
