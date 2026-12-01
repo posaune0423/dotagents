@@ -30,7 +30,7 @@ for kind in skills commands rules; do
 	[[ "$(cd "${TEST_HOME}/.claude/${kind}" && pwd -P)" == "$(cd "${SOURCE_ROOT}/${kind}" && pwd -P)" ]] ||
 		fail "${TEST_HOME}/.claude/${kind} does not resolve to ${SOURCE_ROOT}/${kind}"
 done
-[[ -f "${TEST_HOME}/.claude/skills/tdd/SKILL.md" ]] || fail "a tracked skill is not visible under ~/.claude/skills"
+[[ -f "${TEST_HOME}/.claude/skills/create-pr/SKILL.md" ]] || fail "a tracked skill is not visible under ~/.claude/skills"
 [[ -f "${TEST_HOME}/.claude/CLAUDE.md" ]] || fail "global instructions are not linked"
 [[ -f "${TEST_HOME}/.claude/agents/light-worker.md" ]] || fail "subagents are not linked"
 

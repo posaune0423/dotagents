@@ -26,7 +26,6 @@ apps = false
 apps = false
 goals = true
 browser_use = true
-multi_agent = true
 multi_agent_v2.enabled = true
 multi_agent_v2.min_wait_timeout_ms = 120000
 multi_agent_v2.default_wait_timeout_ms = 120000
@@ -48,50 +47,80 @@ workspace_dependencies = true
 [notice]
 fast_default_opt_out = true
 
-# ===================== Agents =====================
+# ===================== Plugins =====================
+# 使っているpluginの記録。導入は `codex plugin marketplace add <owner/repo>` と
+# `codex plugin add <plugin>@<marketplace>` で行い、~/.codex/config.toml に書かれる。
 
-[agents.explorer]
-description = "Read-only codebase scan that returns file locations with one-line explanations."
-config_file = "agents/explorer.toml"
+[marketplaces.claude-plugins-official]
+source_type = "git"
+source = "https://github.com/anthropics/claude-plugins-official.git"
 
-[agents.light-worker]
-description = "Light worker for format, lint, typecheck, test, and similar repetitive/simple tasks. Escalate complex or architectural work to impl-worker."
-config_file = "agents/light-worker.toml"
+[marketplaces.cloudflare]
+source_type = "git"
+source = "https://github.com/cloudflare/skills.git"
 
-[agents.docs-researcher]
-description = "Docs researcher role for documentation-backed verification of APIs, version-specific behavior, or framework options."
-config_file = "agents/docs-researcher.toml"
+[marketplaces.cursor-plugins]
+source_type = "git"
+source = "https://github.com/cursor/plugins.git"
 
-[agents.impl-worker]
-description = "Implementation worker for one already-specified change: files, intended behavior, and acceptance check are known. Use for parallel independent edits or one large mechanical edit."
-config_file = "agents/impl-worker.toml"
+# Codexに同梱のplugin（marketplaceはCodexが自動で登録する）
+[plugins."browser@openai-bundled"]
+enabled = true
 
-[agents.pr-runner]
-description = "PR mechanics: open or update a PR, watch CI until green, and apply minimal fixes for review comments. Not for designing or implementing the change."
-config_file = "agents/pr-runner.toml"
+[plugins."chrome@openai-bundled"]
+enabled = true
 
-[agents.reviewer]
-description = "Reviewer role for PR-style review focused on correctness, security, behavior regressions, and missing tests."
-config_file = "agents/reviewer.toml"
+[plugins."codex-app-tools@openai-bundled"]
+enabled = true
 
-[agents.architect]
-description = "Architect role for high-level architectural decisions and design."
-config_file = "agents/architect.toml"
+[plugins."computer-history@openai-bundled"]
+enabled = true
 
-[agents.researcher]
-description = "Read-only researcher for bounded primary-source, repository, data, or source-conflict evidence lanes."
-config_file = "agents/researcher.toml"
+[plugins."computer-use@openai-bundled"]
+enabled = true
 
-[agents.evidence-analyst]
-description = "Read-only analyst for causal decomposition, comparison, sensitivity analysis, and alternative hypotheses."
-config_file = "agents/evidence-analyst.toml"
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
 
-[agents.evidence-auditor]
-description = "Read-only auditor for evidence support, coverage, source quality, freshness, and scope."
-config_file = "agents/evidence-auditor.toml"
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+# 外部marketplaceのplugin
+[plugins."cloudflare@cloudflare"]
+enabled = true
+
+[plugins."feature-dev@claude-plugins-official"]
+enabled = true
+
+[plugins."frontend-design@claude-plugins-official"]
+enabled = true
+
+[plugins."lua-lsp@claude-plugins-official"]
+enabled = true
+
+[plugins."rust-analyzer-lsp@claude-plugins-official"]
+enabled = true
+
+[plugins."pstack@cursor-plugins"]
+enabled = true
 
 # 以下は環境ごとに ~/.codex/config.toml で設定することを想定:
 # - [projects."..."] trust_level
 # - [mcp_servers.*]（パス依存のもの）
-# - [marketplaces.*]（ローカルキャッシュパス）
+# - [marketplaces.*] のうちローカルパスのもの（openai-bundled など）と、自作のローカルplugin
 # - notify（Computer Use バイナリや osascript など）
