@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Integration tests for skills/browser-account-check/scripts/session-account.sh:
-# checks local account context for one harness using isolated homes and CLI stubs.
+# Integration tests for browser-account-check account and native host diagnostics.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="${ROOT}/skills/browser-account-check/scripts/session-account.sh"
+HOST_CHECK="${ROOT}/skills/browser-account-check/scripts/check-chrome-native-host.sh"
 
 pass=0
 fail=0
@@ -145,6 +145,48 @@ out="$(run CODEX_HOME= bash "${SCRIPT}" --harness codex)"
 assert_has "${out}" "codex.auth=apikey" "default Codex home"
 assert_lacks "${out}" "sk-secret" "no API key"
 assert_lacks "${out}" "orca." "outside Orca"
+
+# A plugin update can remove the old version while the manifest and latest link remain.
+plugin="${TMP}/home/.codex/plugins/cache/openai-bundled/chrome"
+manifest="${TMP}/home/Library/Application Support/Google/Chrome/NativeMessagingHosts/com.openai.codexextension.json"
+host="extension-host/macos/arm64/ChatGPT for Chrome"
+old_release="${plugin}/26.1106.51428"
+new_release="${plugin}/26.1123.92249"
+mkdir -p "$(dirname "${manifest}")" "$(dirname "${old_release}/${host}")"
+printf '#!/bin/bash\nexit 99\n' >"${old_release}/${host}"
+chmod +x "${old_release}/${host}"
+ln -s "${old_release}" "${plugin}/latest"
+jq -n --arg path "${plugin}/latest/${host}" \
+	'{name:"com.openai.codexextension", path:$path, type:"stdio"}' >"${manifest}"
+if ! run bash "${HOST_CHECK}" "${manifest}"; then fail_msg "installed host should pass without being launched"; fi
+mv "${old_release}" "${new_release}"
+status=0
+out="$(run bash "${HOST_CHECK}" "${manifest}" 2>&1)" || status=$?
+[[ "${status}" == 1 ]] || fail_msg "stale host target must exit 1 (got ${status})"
+assert_has "${out}" "chrome.native_host=missing-executable" "a valid manifest can point to a missing host"
+
+# Simulate the system signature verifier independently of CI's operating system.
+cat >"${TMP}/bin/codesign" <<'EOF'
+#!/usr/bin/env bash
+exit "${CODESIGN_STUB_STATUS:-0}"
+EOF
+chmod +x "${TMP}/bin/codesign"
+
+status=0
+out="$(run CODESIGN_STUB_STATUS=1 bash "${HOST_CHECK}" --repair "${new_release}" 2>&1)" || status=$?
+[[ "${status}" == 1 ]] || fail_msg "untrusted host repair must exit 1 (got ${status})"
+[[ "$(readlink "${plugin}/latest")" == "${old_release}" ]] || fail_msg "refused repair changed latest"
+
+if out="$(run bash "${HOST_CHECK}" --repair "${new_release}" 2>&1)"; then
+	assert_has "${out}" "chrome.native_host=executable" "repair reports the registered host is executable"
+	[[ "$(readlink "${plugin}/latest")" == "${new_release}" ]] || fail_msg "repair did not point latest to the release"
+	[[ -x "${plugin}/latest/${host}" ]] || fail_msg "registered host is still broken"
+else
+	fail_msg "repair failed: ${out}"
+fi
+
+# Once repaired, a later probe must leave the healthy link alone.
+if ! run CODESIGN_STUB_STATUS=1 bash "${HOST_CHECK}" --repair "${new_release}"; then fail_msg "healthy host should be a no-op"; fi
 
 echo "browser-account-check: ${pass} passed, ${fail} failed"
 [[ "${fail}" -eq 0 ]]
