@@ -74,15 +74,6 @@ for agent in impl-worker pr-runner; do
 	fi
 done
 
-# web-operator resolves the browser by its display name on every run: a deviceId
-# changes when the extension reconnects, so a pinned id goes stale silently.
-web_operator="${ROOT}/claude/agents/web-operator.md"
-if rg -q '"deviceId":' "${web_operator}"; then
-	fail 'web-operator must not pin a Chrome deviceId in the profile map'
-fi
-rg -Fq '"browser":' "${web_operator}" || fail 'web-operator must pin profiles by browser display name'
-rg -Fq 'list_connected_browsers' "${web_operator}" || fail 'web-operator must look up the live deviceId'
-
 # Retired or legacy ids must not come back.
 legacy='gpt-5\.|codex-spark|claude-(fable|opus|sonnet|haiku)-[0-9]'
 if rg -n "${legacy}" "${ROOT}/codex/agents" "${ROOT}/codex/config.toml" "${ROOT}/claude/agents" "${ROOT}/claude/settings.json" "${ROOT}/claude/settings.template.json"; then

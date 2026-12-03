@@ -56,9 +56,14 @@ test-pr-create:
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
 
-# Integration tests for the browser preflight that reports the session's Claude / Codex account
+# List the live Claude in Chrome connections visible to the local Claude CLI (no model call)
+claude-browsers:
+    node skills/browser-account-check/scripts/claude-browsers.mjs
+
+# Exercise the inventory and account diagnostics through their CLI interfaces
 test-browser-account:
     bash scripts/tests/browser-account-check.test.sh
+    node --test scripts/tests/claude-browsers.test.mjs
 
 # Unit tests for the Orca account-router plugin (pure rules run without Orca)
 test-account-router:

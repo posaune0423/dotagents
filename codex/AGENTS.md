@@ -60,5 +60,5 @@
 - Node.js: Use Bun and Node.js v24+.
 - E2E and browser work during local development: Use `playwright` instead of `chrome-devtools`.
   - Run browsers headless by default (`playwright-cli open` without `--headed`). Use `--headed` only when the user must see or operate the window (e.g. manual login), and do not drive browsers through Computer Use / `orca computer`, because both bring the window to the front.
-- Before operating a signed-in Chrome (Claude in Chrome, `web-operator`): use the `browser-account-check` skill to confirm that the session's account (org), the org the Chrome extension is signed into, and the target Chrome profile line up. If they do not, do not start; ask the user to fix it with the skill's request text.
+- Before operating a signed-in Chrome, use `browser-account-check` to verify the connection you will use (such as Claude in Chrome or the Codex Chrome connector) and the target profile. If the account or profile cannot be identified, report the connection you observed and which details remain unknown.
 - Python: `uv`.

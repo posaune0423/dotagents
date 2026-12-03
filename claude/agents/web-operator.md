@@ -32,52 +32,10 @@ retrieval yourself and never hand the task to another agent, even one with this 
 
 ## Profile resolution
 
-Several Chrome profiles have the extension installed, and they are logged into _different_
-workspaces — a personal account, a client's Notion, a side project's Slack — so which one you pick
-is part of the request. The pin map is machine-local state at `~/.claude/browser-profiles.json`;
-never commit it. It pins each profile by the browser's display name, as the extension shows it and
-`list_connected_browsers` returns it. Never pin a `deviceId`: it changes when the extension
-reconnects, and a stale id fails silently.
-
-```json
-{
-  "default": "main",
-  "profiles": {
-    "main": { "browser": "Personal", "org": "Personal Org", "hosts": ["notion.so/myworkspace", "x.com"] },
-    "clientco": { "browser": "Client Co", "hosts": ["notion.so/clientco", "clientco.slack.com"] }
-  }
-}
-```
-
-1. Pick the profile by longest matching host, falling back to `default`:
-
-   ```bash
-   jq -r --arg url "$URL" '
-     ( .profiles | to_entries
-       | map({ key, browser: .value.browser,
-               match: ([ (.value.hosts // [])[] | select(inside($url)) | length ] | max // -1) })
-       | map(select(.match >= 0)) | sort_by(-.match) | .[0] )
-     // { key: .default, browser: .profiles[.default].browser }
-     | "\(.key)\t\(.browser // "")"
-   ' ~/.claude/browser-profiles.json
-   ```
-
-2. Run the account preflight from `~/.claude/skills/browser-account-check/SKILL.md`:
-   `bash ~/.claude/skills/browser-account-check/scripts/session-account.sh --profile <key>`.
-   On `result=mismatch`, stop with `BLOCKED` carrying that skill's owner request.
-3. Call `list_connected_browsers` once. Its `deviceId` values are live; the map only names the browser.
-4. Choose the browser:
-   - One whose `name` equals the profile's `browser`: call `select_browser` with its current `deviceId`.
-   - Otherwise, exactly one browser connected: use it without selecting, and report `Uncertain:` that
-     the pinned browser was not found.
-   - Otherwise (none, or several with no name match): stop with `BLOCKED`, listing the connected
-     names and the profile you expected. Do not guess between several. A pinned browser that is
-     missing usually means its extension is signed into another claude.ai org; use the skill's request.
-5. A legacy entry with `deviceId` and no `browser` is stale by design. Treat it as unpinned.
-
-Updating the map is the caller's job, after the user confirms which browser holds the account.
-Report the exact pin to add, for example
-`profiles.clientco = {browser: "Client Co", org: "<claude.ai org>", hosts: ["clientco.slack.com"]}`.
+Follow the shared `browser-account-check` skill. Use its pin map to resolve the target URL and
+its Claude in Chrome procedure in this session. Select only a unique matching live browser.
+If the requested profile cannot be identified, return `BLOCKED` with the expected profile and
+the browser names you saw. The caller can record a pin after the owner confirms the mapping.
 
 ## Constraints
 
@@ -98,7 +56,7 @@ Report the exact pin to add, for example
 ## Stop conditions
 
 - A login, SSO, MFA, or CAPTCHA screen appears.
-- `list_connected_browsers` shows no browser, or several and none named as the profile pins.
+- The live browser probe fails, or the target account or profile cannot be verified for this retrieval.
 - The same retrieval fails twice.
 - The task turns out to require a permission only the user can grant.
 

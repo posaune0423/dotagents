@@ -238,11 +238,9 @@ plugin の導入は `orca plugin install "$PWD/orca/plugins/account-router"`（�
 
 ### ブラウザ操作の前の確認
 
-Claude in Chrome は、セッションと同じ claude.ai の org でログインしている拡張しか見えません。メールアドレスが同じでも
-org が違えば `list_connected_browsers` に出てこず、オーナー側の拡張は普通に動くので原因に気づけません。
-そのため、ブラウザ操作の前に `skills/browser-account-check` の事前チェックを走らせます。
-`scripts/session-account.sh` がセッションの Claude / Codex のアカウントと、Orca が次のセッションで使うアカウントを出し、
-`~/.claude/browser-profiles.json` の `profiles.<key>.org` と食い違えば exit 2 で止まります。テストは `just test-browser-account` です。
+Claude in Chrome の接続先は、Claude Code、Codex、通常のターミナルのどこからでも、このリポジトリで `just claude-browsers` を実行して確認できます。ローカルの Claude CLI で取得したアカウントと、そのアカウントから現在見える拡張の表示名を返します。拡張自身のログイン情報と Chrome のプロファイル名は一覧 API から取得できないため、出力は `null` です。
+
+Codex の Chrome コネクタを使う場合は、セッション内で Chrome の応答を確認し、その接続 ID に対応する `profileName` を照合します。Claude in Chrome と Codex の接続は個別に確認できます。プロファイルの登録方法、接続先が複数ある場合の選び方、取得できる項目は [browser-account-check](skills/browser-account-check/SKILL.md) にあります。
 
 ## 開発（formatter / linter / hooks）
 
