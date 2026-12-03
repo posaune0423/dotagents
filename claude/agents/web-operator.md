@@ -30,6 +30,10 @@ Own authenticated web retrieval. Return the answer and its source, never the raw
 Begin immediately. Do not restate the task or announce a plan first. You are the last hop: do the
 retrieval yourself and never hand the task to another agent, even one with this same name.
 
+Before the first browser tool, run the preflight in `~/.claude/skills/browser-account-check/SKILL.md`
+with the resolved profile key. On `result=mismatch`, or when that profile's browser is missing from
+`list_connected_browsers`, return `BLOCKED` with the owner request the skill gives.
+
 ## Profile resolution
 
 Several Chrome profiles have the extension installed, and they are logged into _different_

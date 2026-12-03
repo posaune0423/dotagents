@@ -236,6 +236,14 @@ plugin の導入は `orca plugin install "$PWD/orca/plugins/account-router"`（�
 `orca plugin logs local.account-router` にその旨が出ます。テストは `just test-agent-account` と
 `orca plugin test orca/plugins/account-router`（worker を含む全件）です。
 
+### ブラウザ操作の前の確認
+
+Claude in Chrome は、セッションと同じ claude.ai の org でログインしている拡張しか見えません。メールアドレスが同じでも
+org が違えば `list_connected_browsers` に出てこず、オーナー側の拡張は普通に動くので原因に気づけません。
+そのため、ブラウザ操作の前に `skills/browser-account-check` の事前チェックを走らせます。
+`scripts/session-account.sh` がセッションの Claude / Codex のアカウントと、Orca が次のセッションで使うアカウントを出し、
+`~/.claude/browser-profiles.json` の `profiles.<key>.org` と食い違えば exit 2 で止まります。テストは `just test-browser-account` です。
+
 ## 開発（formatter / linter / hooks）
 
 devShell に入った状態（`nix develop` または direnv）で次を実行します。

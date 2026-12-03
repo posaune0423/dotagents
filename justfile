@@ -56,6 +56,10 @@ test-pr-create:
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
 
+# Integration tests for the browser preflight that reports the session's Claude / Codex account
+test-browser-account:
+    bash scripts/tests/browser-account-check.test.sh
+
 # Unit tests for the Orca account-router plugin (pure rules run without Orca)
 test-account-router:
     node --test orca/plugins/account-router/src/routing.test.js
@@ -96,7 +100,7 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-pr-template && just test-pr-poll && just test-pr-lang && just test-pr-create && just test-agent-account && just test-account-router && just test-init-agent && just test-agent-routing && just test-evidence-work && just test-cloud-setup
+    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-pr-template && just test-pr-poll && just test-pr-lang && just test-pr-create && just test-agent-account && just test-browser-account && just test-account-router && just test-init-agent && just test-agent-routing && just test-evidence-work && just test-cloud-setup
 
 # Validate evidence-work routing and the A/B evaluation harness without model calls
 test-evidence-work:
