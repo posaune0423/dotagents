@@ -24,14 +24,19 @@ bash "<this skill dir>/scripts/session-account.sh" --profile <pin key>   # or --
 
 It prints `claude.org` / `claude.org_uuid` of this session, Orca's `session` and `selected`
 account ids, the Codex account (`codex.email`, `codex.plan`, `codex.account_id`), and
-`result=ok|warn|mismatch` (exit 2 on mismatch). It never prints tokens. Record the org a profile's
-extension uses as `profiles.<key>.org` (org name or uuid) in the pin map once the owner confirms it.
+`result=ok|warn|mismatch` (exit 2 on mismatch). On a mismatch, `orca.claude.expected` is the Orca
+account signed into the expected org (`none`: Orca has no such account yet). It never prints tokens.
+
+The pin map (format in `claude/agents/web-operator.md`) gives each profile its browser display name
+(`browser`, as `list_connected_browsers` shows it) and, for this check, the claude.ai org its
+extension uses (`org`, name or uuid). When either is missing, ask the owner once and report the pin
+to add, e.g. `profiles.private = {browser: "Private", org: "<org>", hosts: [...]}`.
 
 Then call `list_connected_browsers` once and compare:
 
 | Seen                                                        | Meaning                                                                  |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `result=ok`, the profile's browser name is listed           | Go. `select_browser` with its current `deviceId`.                        |
+| `result=ok`, the profile's `browser` name is listed         | Go. `select_browser` with its current `deviceId`.                        |
 | `mismatch=claude-org`                                       | This session runs in the wrong org. Stop.                                |
 | `warn=orca-claude-selection-differs`                        | The next restart lands in another org. Tell the owner.                   |
 | `result=ok` but the browser is missing or the list is empty | The extension in that profile is in another org, or not connected. Stop. |
@@ -44,11 +49,13 @@ answering "No other browsers available" means the same thing as a missing browse
 Stop and send one concrete request in Japanese, naming the org and profile. Never run
 `orca account select` yourself: it changes account settings for every later session.
 
-- Session in the wrong org:
+- Session in the wrong org (`<id>` is `orca.claude.expected`):
   「このセッションは〈org A〉で動いていて、Chrome の〈Private〉の拡張は〈org B〉です。`orca account select --agent claude --account <id>` で〈org B〉に切り替えてから、新しいセッションで頼み直してください。」
+  With `orca.claude.expected=none`: 「Orca に〈org B〉のアカウントがありません。`orca account add --agent claude` で〈org B〉にログインしてから切り替えてください。」
+  Outside Orca, ask for `/login` with that org instead.
 - Extension in the wrong org, or the browser is not listed:
   「Chrome の〈Private〉プロファイルで Claude 拡張を開き、〈org A〉でログインし直してください（拡張の設定からアカウントを確認できます）。終わったら教えてください。」
-- Orca's selection moved (`warn`):
+- Orca's selection moved (`warn`; `<id>` is `orca.claude.session`):
   「Orca の Claude アカウントが〈org B〉に切り替わっています。このまま再起動すると Chrome に届かなくなるので、`orca account select --agent claude --account <id>` で〈org A〉に戻してください。」
 
 Fill in the real org names and ids from the script output; the owner should not have to look them up.

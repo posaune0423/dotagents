@@ -30,10 +30,6 @@ Own authenticated web retrieval. Return the answer and its source, never the raw
 Begin immediately. Do not restate the task or announce a plan first. You are the last hop: do the
 retrieval yourself and never hand the task to another agent, even one with this same name.
 
-Before the first browser tool, run the preflight in `~/.claude/skills/browser-account-check/SKILL.md`
-with the resolved profile key. On `result=mismatch`, or when that profile's browser is missing from
-`list_connected_browsers`, return `BLOCKED` with the owner request the skill gives.
-
 ## Profile resolution
 
 Several Chrome profiles have the extension installed, and they are logged into _different_
@@ -47,7 +43,7 @@ reconnects, and a stale id fails silently.
 {
   "default": "main",
   "profiles": {
-    "main": { "browser": "Personal", "hosts": ["notion.so/myworkspace", "x.com"] },
+    "main": { "browser": "Personal", "org": "Personal Org", "hosts": ["notion.so/myworkspace", "x.com"] },
     "clientco": { "browser": "Client Co", "hosts": ["notion.so/clientco", "clientco.slack.com"] }
   }
 }
@@ -66,18 +62,22 @@ reconnects, and a stale id fails silently.
    ' ~/.claude/browser-profiles.json
    ```
 
-2. Call `list_connected_browsers` once. Its `deviceId` values are live; the map only names the browser.
-3. Choose the browser:
+2. Run the account preflight from `~/.claude/skills/browser-account-check/SKILL.md`:
+   `bash ~/.claude/skills/browser-account-check/scripts/session-account.sh --profile <key>`.
+   On `result=mismatch`, stop with `BLOCKED` carrying that skill's owner request.
+3. Call `list_connected_browsers` once. Its `deviceId` values are live; the map only names the browser.
+4. Choose the browser:
    - One whose `name` equals the profile's `browser`: call `select_browser` with its current `deviceId`.
    - Otherwise, exactly one browser connected: use it without selecting, and report `Uncertain:` that
      the pinned browser was not found.
    - Otherwise (none, or several with no name match): stop with `BLOCKED`, listing the connected
-     names and the profile you expected. Do not guess between several.
-4. A legacy entry with `deviceId` and no `browser` is stale by design. Treat it as unpinned.
+     names and the profile you expected. Do not guess between several. A pinned browser that is
+     missing usually means its extension is signed into another claude.ai org; use the skill's request.
+5. A legacy entry with `deviceId` and no `browser` is stale by design. Treat it as unpinned.
 
 Updating the map is the caller's job, after the user confirms which browser holds the account.
 Report the exact pin to add, for example
-`profiles.clientco = {browser: "Client Co", hosts: ["clientco.slack.com"]}`.
+`profiles.clientco = {browser: "Client Co", org: "<claude.ai org>", hosts: ["clientco.slack.com"]}`.
 
 ## Constraints
 

@@ -53,7 +53,7 @@ cat >"${TMP}/bin/orca" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
 *"--agent claude"*)
-	printf '{"ok":true,"result":{"activeAccountId":"%s","accounts":[{"id":"p-111","organizationName":"Personal Org"},{"id":"t-222","organizationName":"Team Org"}]}}\n' "${ORCA_STUB_CLAUDE_ACTIVE}"
+	printf '{"ok":true,"result":{"activeAccountId":"%s","accounts":[{"id":"p-111","organizationName":"Personal Org","organizationUuid":"org-personal"},{"id":"t-222","organizationName":"Team Org","organizationUuid":"org-team"}]}}\n' "${ORCA_STUB_CLAUDE_ACTIVE}"
 	;;
 *"--agent codex"*)
 	printf '{"ok":true,"result":{"activeAccountId":"c-333","accounts":[{"id":"c-333","workspaceLabel":"Personal (Pro)"}]}}\n'
@@ -113,6 +113,7 @@ status=0
 out="$(run CLAUDE_CONFIG_DIR="${personal_home}" CODEX_HOME="${codex_home}" ORCA_STUB_CLAUDE_ACTIVE=p-111 bash "${SCRIPT}" --profile work)" || status=$?
 if [[ "${status}" -eq 2 ]]; then ok; else fail_msg "an org mismatch must exit 2 (got ${status})"; fi
 assert_has "${out}" "mismatch=claude-org" "org mismatch is reported"
+assert_has "${out}" "orca.claude.expected=t-222 (Team Org)" "Orca account to switch to is looked up by org uuid"
 assert_has "${out}" "result=mismatch" "mismatch result"
 
 out="$(run CLAUDE_CONFIG_DIR="${team_home}" CODEX_HOME="${codex_home}" ORCA_STUB_CLAUDE_ACTIVE=t-222 bash "${SCRIPT}" --profile work)"
@@ -120,6 +121,10 @@ assert_has "${out}" "result=ok" "session org matches the pin by uuid"
 
 out="$(run CLAUDE_CONFIG_DIR="${team_home}" CODEX_HOME="${codex_home}" ORCA_STUB_CLAUDE_ACTIVE=t-222 bash "${SCRIPT}" --expect-org "team org")"
 assert_has "${out}" "result=ok" "--expect-org matches case-insensitively"
+
+status=0
+out="$(run CLAUDE_CONFIG_DIR="${personal_home}" CODEX_HOME="${codex_home}" ORCA_STUB_CLAUDE_ACTIVE=p-111 bash "${SCRIPT}" --expect-org "Other Org")" || status=$?
+assert_has "${out}" "orca.claude.expected=none" "no Orca account signed into the expected org"
 
 out="$(run CLAUDE_CONFIG_DIR="${personal_home}" CODEX_HOME="${codex_home}" ORCA_STUB_CLAUDE_ACTIVE=p-111 bash "${SCRIPT}" --profile unpinned)"
 assert_has "${out}" "chrome.expected_org=unknown" "a pin without org is unknown, not a mismatch"

@@ -7,6 +7,7 @@
 #                   one Orca will start the next session with
 #   codex.*         $CODEX_HOME/auth.json (else ~/.codex/auth.json); never prints tokens
 #   chrome.*        with --profile/--expect-org: the org the target Chrome profile uses
+#   orca.claude.expected  on a mismatch: the Orca account signed into that org, or none
 #   warn= / mismatch= / result=ok|warn|mismatch
 #
 # Exits 2 on a mismatch with the expected org, 0 otherwise.
@@ -73,6 +74,16 @@ orca_selected() {
 		jq -r --arg label "${label}" '.result | .activeAccountId as $a
 			| select($a != null)
 			| "\($a) (\([.accounts[]? | select(.id == $a) | .[$label]][0] // "unknown"))"' 2>/dev/null || true
+}
+
+# Prints "<id> (<org>)" of the Orca Claude account signed into an org, "none" if
+# Orca has no such account, or nothing without Orca. Read-only.
+orca_account_for_org() {
+	command -v orca >/dev/null || return 0
+	orca account list --agent claude --json 2>/dev/null |
+		jq -r --arg want "$1" '[.result.accounts[]?
+			| select([.organizationName, .organizationUuid] | map(ascii_downcase? // "") | index($want))
+			| "\(.id) (\(.organizationName // "unknown"))"][0] // "none"' 2>/dev/null || true
 }
 
 # --- Claude --------------------------------------------------------------------
@@ -151,6 +162,8 @@ if [[ -n "${profile}" || -n "${expect}" ]]; then
 		want="$(lc "${expect}")"
 		if [[ "${want}" != "$(lc "${claude_org}")" && "${want}" != "$(lc "${claude_org_uuid}")" ]]; then
 			mismatches+=("claude-org")
+			target="$(orca_account_for_org "${want}")"
+			[[ -z "${target}" ]] || printf 'orca.claude.expected=%s\n' "${target}"
 		fi
 	fi
 fi
