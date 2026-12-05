@@ -47,6 +47,7 @@
 ### Git Worktrees
 
 - When an agent creates a worktree, use `git wt --basedir=.worktrees --nocd <branch>` so it stays under `<project>/.worktrees/`. Where `git wt` is unavailable, use `git worktree add .worktrees/<branch> -b <branch>`. If already inside a linked worktree, do not create another one.
+- Orca creates its own workspaces under `~/orca/workspaces/<repo>/<name>`; leave that location as is, and use the Orca CLI (`orca worktree create`) rather than `git wt` for worktrees that Orca should manage. Give them ASCII names such as `issue-<number>-<summary>`, because the name becomes the folder name and non-ASCII paths break some tools (for example Storybook's Vitest runner).
 
 ### Code Design
 

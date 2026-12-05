@@ -47,6 +47,7 @@
 ### Git worktree
 
 - agent自身がworktreeを作る場合は`git wt --basedir=.worktrees --nocd <branch>`を使い、`<project>/.worktrees/`配下へ作る。`git wt`が使えない環境では`git worktree add .worktrees/<branch> -b <branch>`を使う。既にlinked worktree内なら新しく作らない。
+- Orcaが作るworkspaceは`~/orca/workspaces/<repo>/<名前>`に置かれる。この置き場所は変えず、Orcaに管理させるworktreeは`git wt`ではなくOrcaのCLI（`orca worktree create`）で作る。名前はフォルダ名になり、英数字以外のパスでは一部のツール（StorybookのVitestなど）が動かないので、`issue-<番号>-<要約>`のように英数字で付ける。
 
 ### コード設計
 
