@@ -66,6 +66,24 @@ assert_contains "${TMP}/spec" "${ROOT}/skills/natural-japanese/SKILL.md" "skill 
 assert_contains "${TMP}/spec" "newfacts.py" "report asks for the added-facts check"
 expect "source untouched" grep -qF "元の本文です" "${TMP}/docs dir/draft.md"
 
+# Execute the generated verification command with spaces in the skill and document paths.
+mkdir -p "${TMP}/skill dir"
+cp "${ROOT}/skills/natural-japanese/SKILL.md" "${TMP}/skill dir/SKILL.md"
+cat >"${TMP}/bin/uv" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"${STUB_DIR}/uv-args"
+STUB
+chmod +x "${TMP}/bin/uv"
+NATURAL_JAPANESE_DIR="${TMP}/skill dir" run --out revised.md draft.md
+lint_example="$(awk -F '\140' '/スクリプトの起動例は/ {print $2}' "${TMP}/spec")"
+PATH="${TMP}/bin:${PATH}" STUB_DIR="${TMP}" bash -c "${lint_example}"
+printf '%s\n' run "${TMP}/skill dir/scripts/lint.py" "${TMP}/docs dir/draft.md" >"${TMP}/expected-uv-args"
+expect "lint example preserves arguments containing spaces" cmp "${TMP}/expected-uv-args" "${TMP}/uv-args"
+verification="$(awk -F '\140' '/^3\. / {print $2}' "${TMP}/spec")"
+PATH="${TMP}/bin:${PATH}" STUB_DIR="${TMP}" bash -c "${verification}"
+printf '%s\n' run "${TMP}/skill dir/scripts/newfacts.py" "${TMP}/docs dir/draft.md" "${TMP}/docs dir/revised.md" >"${TMP}/expected-uv-args"
+expect "verification command preserves arguments containing spaces" cmp "${TMP}/expected-uv-args" "${TMP}/uv-args"
+
 # Options: model override and a note from the requester.
 if NATURAL_JAPANESE_GEMINI_MODEL=gemini-4-neon-high run --note "社内向けの議事録" --out revised.md draft.md; then ok; else fail_msg "options run failed: $(cat "${TMP}/err")"; fi
 expect "model override" has_arg_pair --model gemini-4-neon-high

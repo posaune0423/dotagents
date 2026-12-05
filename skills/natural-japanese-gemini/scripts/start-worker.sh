@@ -60,6 +60,9 @@ out_abs="$(abs_path "$out")" || die "directory of --out does not exist: $out"
 	die "--out must not be the source file; the original is needed to check for added facts"
 command -v orca >/dev/null 2>&1 || die "orca CLI is required"
 
+printf -v lint_command 'uv run %q %q' "${nj_dir}/scripts/lint.py" "${src_abs}"
+printf -v verification_command 'uv run %q %q %q' "${nj_dir}/scripts/newfacts.py" "${src_abs}" "${out_abs}"
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -67,7 +70,7 @@ trap 'rm -rf "$tmp"' EXIT
 	cat <<EOF
 natural-japanese スキルで、日本語の文書を1つ直してください。
 
-- スキル: ${nj_dir}/SKILL.md を最初に全部読み、その手順どおりに進める(write モード、既存の文書を直す)。スクリプトは \`uv run ${nj_dir}/scripts/<名前>.py\` で実行する
+- スキル: ${nj_dir}/SKILL.md を最初に全部読み、その手順どおりに進める(write モード、既存の文書を直す)。スクリプトの起動例は \`${lint_command}\`
 - 元の文書: ${src_abs}
 - 直した文書の出力先: ${out_abs}
 EOF
@@ -85,7 +88,7 @@ EOF
 
 1. 出力先のパス
 2. 直す前と直した後の \`lint.py\` の検出件数
-3. \`uv run ${nj_dir}/scripts/newfacts.py ${src_abs} ${out_abs}\` の結果
+3. \`${verification_command}\` の結果
 4. 直さずに残した指摘と、その理由
 
 スクリプトが実行できないなど、手順を進められないときは、推測で続けずに失敗として報告する。
