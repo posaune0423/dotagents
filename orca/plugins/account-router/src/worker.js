@@ -12,7 +12,7 @@ import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
-import { accountIds, launchCommand, matchWorkspacePaths, parseResolution, workspacePath } from "./routing.js"
+import { accountIds, launchCommand, listedPath, parseResolution, workspacePath } from "./routing.js"
 
 const run = promisify(execFile)
 const RESOLVE_TIMEOUT_MS = 1500
@@ -47,14 +47,24 @@ async function resolve(dir) {
 }
 
 export default function activate(orca) {
+  // Worktree ids carry their path; folder ids (`folder:<id>`) need Orca's workspace list.
+  async function pathOf(id) {
+    if (!id) return null
+    const path = workspacePath(id)
+    if (path) return path
+    const { workspaces } = await orca.host.call("workspace.list", {})
+    return listedPath(workspaces, id)
+  }
+
   orca.hooks.on("agent.launch.before", async (event, next) => {
-    const dir = workspacePath(event.workspaceId)
-    if (!dir) return undefined
+    let dir
     let resolution
     try {
+      dir = await pathOf(event.workspaceId)
+      if (!dir) return undefined
       resolution = await resolve(dir)
     } catch (error) {
-      orca.log(`resolve failed for ${dir}: ${error}`)
+      orca.log(`resolve failed for ${dir ?? event.workspaceId}: ${error}`)
       return undefined
     }
     const command = launchCommand(event.agent, event.command, resolution)
@@ -63,15 +73,21 @@ export default function activate(orca) {
     return next({ ...event, command })
   })
 
-  // Skip terminal churn in the same workspace, but only once its selection fully succeeded:
-  // a failed resolve or select is retried on the next event for that workspace.
+  // The focused workspace is known by its id alone: names and branches repeat across repos
+  // (every main checkout is "main" on "main"). Skip terminal churn in the same workspace, but
+  // only once its selection fully succeeded: a failed resolve or select is retried next event.
   let selectedPath = null
+  let unroutable = null
   orca.events.on("workspace.changed", async ({ context }) => {
+    const id = context?.workspaceId
     try {
-      const { workspaces } = await orca.host.call("workspace.list", {})
-      const paths = matchWorkspacePaths(workspaces, context)
-      if (paths.length !== 1 || paths[0] === selectedPath) return
-      const path = paths[0]
+      const path = await pathOf(id)
+      if (!path) {
+        if (id && id !== unroutable) orca.log(`focused ${id} has no local path; selection left as is`)
+        unroutable = id
+        return
+      }
+      if (path === selectedPath) return
       const resolution = await resolve(path)
       if (resolution) {
         const cli = orcaCliPath()

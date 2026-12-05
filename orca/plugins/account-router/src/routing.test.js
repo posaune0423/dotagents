@@ -1,7 +1,19 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { accountIds, launchCommand, matchWorkspacePaths, parseResolution, workspacePath } from "./routing.js"
+import { accountIds, launchCommand, listedPath, parseResolution, workspacePath } from "./routing.js"
+
+test("listedPath finds a local workspace by id and skips remote ones", () => {
+  const workspaces = [
+    { id: "folder:a", path: "/w/a", hostId: null },
+    { id: "folder:b", path: "/w/b", hostId: "local" },
+    { id: "folder:c", path: "/w/c", hostId: "ssh:box" },
+  ]
+  assert.equal(listedPath(workspaces, "folder:a"), "/w/a")
+  assert.equal(listedPath(workspaces, "folder:b"), "/w/b")
+  assert.equal(listedPath(workspaces, "folder:c"), null)
+  assert.equal(listedPath(workspaces, "folder:x"), null)
+})
 
 const CLIENT = {
   account: "client",
@@ -52,15 +64,4 @@ test("accountIds maps Orca-managed directories to Orca account ids", () => {
   assert.deepEqual(accountIds({ account: "own", claude: "/Users/me/.claude", codex: CLIENT.codex }), {
     codex: "f60ee2c3",
   })
-})
-
-test("matchWorkspacePaths finds the focused workspace by name and branch", () => {
-  const workspaces = [
-    { name: "be-2", branch: "fix/a", path: "/w/widget/be-2" },
-    { name: "be-2", branch: "main", path: "/w/other/be-2" },
-    { name: "docs", branch: "fix/a", path: "/w/docs" },
-  ]
-  assert.deepEqual(matchWorkspacePaths(workspaces, { displayName: "be-2", branch: "fix/a" }), ["/w/widget/be-2"])
-  assert.deepEqual(matchWorkspacePaths(workspaces, { displayName: "nope", branch: "fix/a" }), [])
-  assert.deepEqual(matchWorkspacePaths(workspaces, null), [])
 })
