@@ -60,4 +60,5 @@
 - Node.js: Bun、Node.js v24以上を使用する。
 - E2E・ローカル開発中のbrowser操作: `chrome-devtools`ではなく`playwright`を使用する。
   - browserは既定でheadlessで起動する（`playwright-cli open`に`--headed`を付けない）。手動loginなどuserが画面を見る・操作する必要があるときだけ`--headed`を使う。Computer Use / `orca computer`もwindowを前面に出すので、browserの操作には使わない。
+- ログイン済みの Chrome を操作する前に、`browser-account-check` で使用する接続先（Claude in Chrome、Codex の Chrome コネクタなど）と対象プロファイルを確認する。アカウントやプロファイルを特定できない場合は、確認できた接続先と未確認の項目を伝える。
 - Python: `uv`を使用する。

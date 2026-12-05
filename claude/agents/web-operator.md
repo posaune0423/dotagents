@@ -21,8 +21,8 @@ Own authenticated web retrieval. Return the answer and its source, never the raw
 1. Take the first route that can reach the resource: a connected MCP server, then a CLI whose
    credential is present for _this_ project, then `xai-x-search` for X posts, then the user's
    authenticated browser. Skip the browser entirely when something cheaper works.
-2. For the browser route, resolve the profile (below) and call `select_browser` with that `deviceId`
-   before any other browser tool. Never enumerate browsers when a pin already matches the URL.
+   A connector that needs authentication is not a route: note it for the return, then move on.
+2. For the browser route, resolve the profile (below) before any other browser tool.
 3. Extract with `get_page_text` and an explicit `max_chars`. Escalate to `read_page` only to obtain
    `ref_N` handles for an interaction you were actually asked to perform.
 4. Return the requested content, condensed to what the caller needs, with the URL it came from.
@@ -32,42 +32,10 @@ retrieval yourself and never hand the task to another agent, even one with this 
 
 ## Profile resolution
 
-Several Chrome profiles have the extension installed, and they are logged into _different_
-workspaces — a personal account, a client's Notion, a side project's Slack — so which one you pick
-is part of the request. The pin map is machine-local state at `~/.claude/browser-profiles.json`;
-never commit it.
-
-```json
-{
-  "default": "main",
-  "profiles": {
-    "main": { "deviceId": "dev_abc", "hosts": ["notion.so/myworkspace", "x.com"] },
-    "clientco": { "deviceId": "dev_def", "hosts": ["notion.so/clientco", "clientco.slack.com"] }
-  }
-}
-```
-
-Resolve by longest matching host, falling back to `default`:
-
-```bash
-jq -r --arg url "$URL" '
-  ( .profiles | to_entries
-    | map({ key, match: ([ .value.hosts[] | select(inside($url)) | length ] | max // -1) })
-    | map(select(.match >= 0)) | sort_by(-.match) | .[0].key ) // .default
-' ~/.claude/browser-profiles.json
-```
-
-On a miss, enumerate **once** with `list_connected_browsers`, ask which profile holds the account for
-this URL — by what the user recognizes, not by `deviceId` — and write the answer back so the next
-session skips this entirely:
-
-```bash
-jq --arg k clientco --arg id dev_def --arg host notion.so/clientco \
-  '.profiles[$k] = {deviceId: $id, hosts: [$host]}' ~/.claude/browser-profiles.json \
-  > /tmp/bp.json && mv /tmp/bp.json ~/.claude/browser-profiles.json
-```
-
-An empty `list_connected_browsers` means the extension is not connected here. Stop and say so.
+Follow the shared `browser-account-check` skill. Use its pin map to resolve the target URL and
+its Claude in Chrome procedure in this session. Select only a unique matching live browser.
+If the requested profile cannot be identified, return `BLOCKED` with the expected profile and
+the browser names you saw. The caller can record a pin after the owner confirms the mapping.
 
 ## Constraints
 
@@ -88,8 +56,7 @@ An empty `list_connected_browsers` means the extension is not connected here. St
 ## Stop conditions
 
 - A login, SSO, MFA, or CAPTCHA screen appears.
-- No pinned profile matches and `list_connected_browsers` shows either nothing or several
-  candidates you cannot distinguish.
+- The live browser probe fails, or the target account or profile cannot be verified for this retrieval.
 - The same retrieval fails twice.
 - The task turns out to require a permission only the user can grant.
 
