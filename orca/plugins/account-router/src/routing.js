@@ -25,6 +25,13 @@ export function workspacePath(workspaceId) {
   return path.startsWith("/") ? path : null
 }
 
+/** Path of the workspace `workspace.list` gives this id, when it lives on this machine. */
+export function listedPath(workspaces, id) {
+  const ws = workspaces.find(row => row.id === id)
+  if (!ws || (ws.hostId !== null && ws.hostId !== "local")) return null
+  return ws.path?.startsWith("/") ? ws.path : null
+}
+
 const quote = value => `'${value}'`
 
 /**
@@ -56,10 +63,4 @@ export function accountIds(resolution) {
     if (match) ids[tool] = match[1]
   }
   return ids
-}
-
-/** Paths of the workspaces matching the focused workspace context (name and branch). */
-export function matchWorkspacePaths(workspaces, context) {
-  if (!context) return []
-  return workspaces.filter(ws => ws.name === context.displayName && ws.branch === context.branch).map(ws => ws.path)
 }

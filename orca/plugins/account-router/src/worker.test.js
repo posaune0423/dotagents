@@ -80,27 +80,20 @@ test("passes launches it cannot route unchanged", async () => {
   cleanup()
 })
 
+// Every focus says "main" on "main", as main checkouts of different repos do: only the id tells them apart.
+const focusOn =
+  worker =>
+  (workspaceId, terminals = []) =>
+    worker.emit("workspace.changed", { context: { workspaceId, displayName: "main", branch: "main", terminals } })
+
 test("selects the focused workspace's Orca accounts once per workspace", async () => {
   const { calls, cleanup } = stubs()
-  const host = mockHost({
-    capabilities: ["workspace:read"],
-    results: {
-      "workspace.list": {
-        truncated: false,
-        workspaces: [
-          { id: "a", kind: "worktree", name: "be-2", branch: "fix/a", path: "/w/widget/be-2", hostId: null },
-          { id: "b", kind: "worktree", name: "app", branch: "main", path: "/w/personal/app", hostId: null },
-        ],
-      },
-    },
-  })
-  const worker = await mountWorker(main, { host, events: ["workspace.changed"] })
-  const focus = (displayName, branch, terminals = []) =>
-    worker.emit("workspace.changed", { context: { displayName, branch, terminals } })
+  const worker = await mountWorker(main, { events: ["workspace.changed"] })
+  const focus = focusOn(worker)
 
-  await focus("be-2", "fix/a")
-  await focus("be-2", "fix/a", [{ id: "t1" }])
-  await focus("app", "main")
+  await focus("repo-a::/w/widget/be")
+  await focus("repo-a::/w/widget/be", [{ id: "t1" }])
+  await focus("repo-b::/w/personal/app")
   assert.deepEqual(calls(), [
     "account select --agent claude --account client-id --json",
     "account select --agent codex --account team-id --json",
@@ -109,22 +102,66 @@ test("selects the focused workspace's Orca accounts once per workspace", async (
   cleanup()
 })
 
-test("retries the selection for the same workspace after a failed select", async () => {
-  const { calls, failCli, cleanup } = stubs()
-  const host = mockHost({
+test("selects again when focus returns to a workspace after another one", async () => {
+  const { calls, cleanup } = stubs()
+  const worker = await mountWorker(main, { events: ["workspace.changed"] })
+  const focus = focusOn(worker)
+
+  await focus("repo-a::/w/widget/be")
+  await focus("repo-c::/w/widget/web")
+  await focus("repo-a::/w/widget/be")
+  assert.equal(calls().length, 6)
+  await worker.deactivate()
+  cleanup()
+})
+
+// Folder workspaces carry `folder:<id>` ids with no path; Orca's workspace list holds the path.
+const folderHost = () =>
+  mockHost({
     capabilities: ["workspace:read"],
     results: {
       "workspace.list": {
         truncated: false,
         workspaces: [
-          { id: "a", kind: "worktree", name: "be-2", branch: "fix/a", path: "/w/widget/be-2", hostId: null },
+          { id: "folder:f1", kind: "folder", name: "Bot", path: "/w/widget/bot", branch: null, hostId: null },
         ],
       },
     },
   })
-  const worker = await mountWorker(main, { host, events: ["workspace.changed"] })
-  const focus = () =>
-    worker.emit("workspace.changed", { context: { displayName: "be-2", branch: "fix/a", terminals: [] } })
+
+test("routes focus on a folder workspace through Orca's workspace list", async () => {
+  const { calls, cleanup } = stubs()
+  const worker = await mountWorker(main, { host: folderHost(), events: ["workspace.changed"] })
+  await focusOn(worker)("folder:f1")
+  assert.equal(calls().length, 2)
+  await worker.deactivate()
+  cleanup()
+})
+
+test("routes launches in a folder workspace through Orca's workspace list", async () => {
+  const { cleanup } = stubs()
+  const worker = await mountWorker(main, { host: folderHost(), hooks: ["agent.launch.before"] })
+  const result = await worker.hooks.fire("agent.launch.before", launch("codex", "folder:f1", "codex"))
+  assert.match(result.event.command, new RegExp(`^CLAUDE_CONFIG_DIR='${CLIENT_CLAUDE}' .* codex$`))
+  await worker.deactivate()
+  cleanup()
+})
+
+test("ignores focus that names no local workspace path", async () => {
+  const { calls, cleanup } = stubs()
+  const worker = await mountWorker(main, { host: folderHost(), events: ["workspace.changed"] })
+  await worker.emit("workspace.changed", { context: null })
+  await worker.emit("workspace.changed", { context: { displayName: "main", branch: "main", terminals: [] } })
+  await focusOn(worker)("folder:gone")
+  assert.deepEqual(calls(), [])
+  await worker.deactivate()
+  cleanup()
+})
+
+test("retries the selection for the same workspace after a failed select", async () => {
+  const { calls, failCli, cleanup } = stubs()
+  const worker = await mountWorker(main, { events: ["workspace.changed"] })
+  const focus = () => focusOn(worker)("repo-a::/w/widget/be")
 
   failCli(true)
   await focus()

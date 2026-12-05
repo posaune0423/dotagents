@@ -2,10 +2,10 @@
   "manifestVersion": 2,
   "id": "account-router",
   "name": "Account Router",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Routes Claude Code and Codex to the account mapped for each repository owner.",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.287"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
