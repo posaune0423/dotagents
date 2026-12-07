@@ -63,3 +63,4 @@
   - Run browsers headless by default (`playwright-cli open` without `--headed`). Use `--headed` only when the user must see or operate the window (e.g. manual login), and do not drive browsers through Computer Use / `orca computer`, because both bring the window to the front.
 - Before operating a signed-in Chrome, use `browser-account-check` to verify the connection you will use (such as Claude in Chrome or the Codex Chrome connector) and the target profile. If the account or profile cannot be identified, report the connection you observed and which details remain unknown.
 - Python: `uv`.
+- Write `extract-taste` output to `docs/taste/<source-slug>/`, not to `taste/` at the repository root, and read every `taste/<slug>` in the skill as that path. When the user names another folder, use it.

@@ -19,6 +19,8 @@ export default [
       "skills/.system/**",
       "skills/projects/**",
       "skills/**/scripts/**/*.ts",
+      // Third-party skill kept byte-identical to upstream (see .prettierignore).
+      "skills/extract-taste/**",
     ],
   },
   {

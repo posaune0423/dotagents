@@ -63,3 +63,4 @@
   - browserは既定でheadlessで起動する（`playwright-cli open`に`--headed`を付けない）。手動loginなどuserが画面を見る・操作する必要があるときだけ`--headed`を使う。Computer Use / `orca computer`もwindowを前面に出すので、browserの操作には使わない。
 - ログイン済みの Chrome を操作する前に、`browser-account-check` で使用する接続先（Claude in Chrome、Codex の Chrome コネクタなど）と対象プロファイルを確認する。アカウントやプロファイルを特定できない場合は、確認できた接続先と未確認の項目を伝える。
 - Python: `uv`を使用する。
+- `extract-taste`の出力先は、repositoryのrootの`taste/`ではなく`docs/taste/<source-slug>/`にする。skill本文の`taste/<slug>`もこのパスに読み替える。ユーザーが別のフォルダを指定したときはそれに従う。
