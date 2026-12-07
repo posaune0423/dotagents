@@ -238,7 +238,7 @@ plugin の導入は `orca plugin install "$PWD/orca/plugins/account-router"`（�
 
 ### ブラウザ操作の前の確認
 
-Claude in Chrome の接続先は、Claude Code、Codex、通常のターミナルのどこからでも、このリポジトリで `just claude-browsers` を実行して確認できます。ローカルの Claude CLI で取得したアカウントと、そのアカウントから現在見える拡張の表示名を返します。拡張自身のログイン情報と Chrome のプロファイル名は一覧 API から取得できないため、出力は `null` です。
+Claude in Chrome の接続先は、Claude Code、Codex、通常のターミナルのどこからでも、`node skills/browser-account-check/scripts/claude-browsers.mjs` を実行して確認できます。ローカルの Claude CLI で取得したアカウントと、そのアカウントから現在見える拡張の表示名を返します。拡張自身のログイン情報と Chrome のプロファイル名は一覧 API から取得できないため、出力は `null` です。
 
 Codex の Chrome コネクタを使う場合は、セッション内で Chrome の応答を確認し、その接続 ID に対応する `profileName` を照合します。Claude in Chrome と Codex の接続は個別に確認できます。プロファイルの登録方法、接続先が複数ある場合の選び方、取得できる項目は [browser-account-check](skills/browser-account-check/SKILL.md) にあります。
 
@@ -267,24 +267,24 @@ nix develop -c just check
 評価runnerは、対象skillを無効化した`control`、暗黙起動の`auto`、明示起動の`forced`を同一prompt・model・reasoning・tool条件で比較します。各runはread-onlyかつephemeralで、skill比較中はhookを無効にします。まずmodelを呼ばないplanを確認してください。
 
 ```bash
-just eval-evidence-work-smoke --dry-run
-just eval-evidence-work-full --dry-run
+./skills/evidence-work/scripts/eval.ts --mode smoke --dry-run
+./skills/evidence-work/scripts/eval.ts --mode full --dry-run
 ```
 
 実行command:
 
 ```bash
 # 8 case x control/auto/forced x 1回
-just eval-evidence-work-smoke
+./skills/evidence-work/scripts/eval.ts --mode smoke
 
 # 24 case x control/auto x 3回。tokenとreview時間が大きいので重要変更時のみ
-just eval-evidence-work-full
+./skills/evidence-work/scripts/eval.ts --mode full
 
 # autoで取りこぼしたcaseだけforcedで診断
-just eval-evidence-work-forced direct-prop-amm,research-metaplanet
+./skills/evidence-work/scripts/eval.ts --mode forced --forced-cases direct-prop-amm,research-metaplanet
 
 # skill本体とは別にautoとauto+hookを比較
-just eval-evidence-work-hook
+./skills/evidence-work/scripts/eval.ts --mode hook
 ```
 
 artifactはgit管理外の`data/evaluations/evidence-work/<run-id>/`へ保存されます。`comparison.md`はarm名を隠した状態で採点し、`arm-key.json`は採点後に開きます。`ratings.jsonl`を埋めた後、次のcommandで`summary.json`へ集計します。

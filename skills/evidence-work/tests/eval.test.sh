@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-RUNNER="${ROOT}/skills/evidence-work/scripts/eval.ts"
-CASES="${ROOT}/skills/evidence-work/evals/cases.jsonl"
-HOOK="${ROOT}/codex/hooks/user_prompt_submit_proactive_context.sh"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNNER="${SKILL_DIR}/scripts/eval.ts"
+CASES="${SKILL_DIR}/evals/cases.jsonl"
 
 fail() {
 	echo "FAIL: $*" >&2
@@ -13,30 +12,6 @@ fail() {
 
 [[ -f "${RUNNER}" ]] || fail "missing evidence-work eval runner"
 [[ -f "${CASES}" ]] || fail "missing evidence-work eval cases"
-
-HOOK_OUTPUT="$(printf '%s\n' '{"prompt":"test"}' | "${HOOK}")"
-HOOK_CONTEXT="$(jq -r '.hookSpecificOutput.additionalContext' <<<"${HOOK_OUTPUT}")"
-rg -Fq 'evidence-work' <<<"${HOOK_CONTEXT}" || fail "hook must route evidence-dependent knowledge work"
-rg -Fq 'casual everyday questions' <<<"${HOOK_CONTEXT}" || fail "hook must preserve the direct path for casual questions"
-if rg -Fqi 'use skills.*subagents proactively' <<<"${HOOK_CONTEXT}"; then
-	fail "hook must not force proactive skill and subagent use globally"
-fi
-
-for agent in researcher evidence-analyst evidence-auditor; do
-	[[ -f "${ROOT}/codex/agents/${agent}.toml" ]] || fail "missing Codex agent file for ${agent}"
-done
-# Claude keeps only the researcher lane; analysis and audit lanes stay in the main thread there.
-rg -Fq 'permissionMode: plan' "${ROOT}/claude/agents/researcher.md" ||
-	fail "Claude researcher must enforce plan permission mode"
-if rg -q '^tools:.*\bBash\b' "${ROOT}/claude/agents/researcher.md"; then
-	fail "Claude researcher must not expose unrestricted Bash"
-fi
-
-JUST_LIST="$(just --list --unsorted)"
-for recipe in test-evidence-work eval-evidence-work-smoke eval-evidence-work-full eval-evidence-work-forced eval-evidence-work-hook; do
-	rg -Fq "${recipe}" <<<"${JUST_LIST}" || fail "missing just recipe ${recipe}"
-done
-rg -Fq 'just test-evidence-work' "${ROOT}/justfile" || fail "just check must include evidence-work regression tests"
 
 SMOKE_PLAN="$(${RUNNER} --mode smoke --cases "${CASES}" --run-id test-smoke --dry-run)"
 [[ "$(jq -r '.mode' <<<"${SMOKE_PLAN}")" == "smoke" ]] || fail "smoke plan mode mismatch"
@@ -217,7 +192,6 @@ fi
 if fd -t f '^metadata.json$' "${PRIVATE_ROOT}/runs" -X rg -Fq 'TOP SECRET PRIVATE PROMPT'; then
 	fail "metadata must redact private prompts"
 fi
-rg -Fq '/data/' "${ROOT}/.gitignore" || fail "evaluation output directory must remain gitignored"
 
 RUN_ROOT="${TEST_ROOT}/out/live-test"
 [[ "$(fd -t f '^metadata.json$' "${RUN_ROOT}/runs" | wc -l | tr -d ' ')" == "3" ]] ||

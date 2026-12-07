@@ -3,8 +3,8 @@
 # language lookup backed by a machine-local, gitignored file.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="${ROOT}/skills/create-pr/scripts/pr-lang.sh"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="${SKILL_DIR}/scripts/pr-lang.sh"
 
 pass=0
 fail=0

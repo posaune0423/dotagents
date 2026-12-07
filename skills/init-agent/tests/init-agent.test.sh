@@ -2,11 +2,11 @@
 # Exercise the shared initializer without installing the skill into a project.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/shared/skills" "$TMP/project with spaces/.codex"
-cp -R "$ROOT/skills/init-agent" "$TMP/shared/skills/init-agent"
+cp -R "$SKILL_DIR" "$TMP/shared/skills/init-agent"
 SCRIPT="$TMP/shared/skills/init-agent/scripts/init-agent.sh"
 SCAFFOLD=(AGENTS.md docs/PRD.md docs/STRUCTURE.md docs/TECHNOLOGY.md docs/specs/ph01.md)
 

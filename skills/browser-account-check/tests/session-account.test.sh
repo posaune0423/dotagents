@@ -2,9 +2,9 @@
 # Integration tests for browser-account-check account and native host diagnostics.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="${ROOT}/skills/browser-account-check/scripts/session-account.sh"
-HOST_CHECK="${ROOT}/skills/browser-account-check/scripts/check-chrome-native-host.sh"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="${SKILL_DIR}/scripts/session-account.sh"
+HOST_CHECK="${SKILL_DIR}/scripts/check-chrome-native-host.sh"
 
 pass=0
 fail=0

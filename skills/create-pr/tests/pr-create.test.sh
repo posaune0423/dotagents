@@ -2,7 +2,7 @@
 # Exercise the actual PR helpers with isolated repos and a stub GitHub boundary.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 pass=0
 fail=0
 fail_msg() {
@@ -19,7 +19,7 @@ assert_not_contains() {
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 mkdir -p "${TMP}/bin" "${TMP}/repo"
-cp -R "${ROOT}/skills/create-pr" "${TMP}/skill"
+cp -R "${SKILL_DIR}" "${TMP}/skill"
 SCRIPT="${TMP}/skill/scripts/gh-pr-create-with-meta.sh"
 git -C "${TMP}/repo" init -q
 cd "${TMP}/repo"

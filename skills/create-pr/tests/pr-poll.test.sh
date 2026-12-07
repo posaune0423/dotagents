@@ -5,8 +5,8 @@
 # tab-separated rows, and API pages arrive as an array of arrays.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPTS="${ROOT}/skills/create-pr/scripts"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPTS="${SKILL_DIR}/scripts"
 
 pass=0
 fail=0

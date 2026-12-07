@@ -2,8 +2,9 @@
 # Exercise the Orca worker launcher with a stubbed orca: no Orca runtime, no model call.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="${ROOT}/skills/natural-japanese-gemini/scripts/start-worker.sh"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+NATURAL_JAPANESE_DIR="$(cd "${SKILL_DIR}/../natural-japanese" && pwd)"
+SCRIPT="${SKILL_DIR}/scripts/start-worker.sh"
 TMP="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "${TMP}"' EXIT
 pass=0
@@ -62,13 +63,13 @@ expect "caller workspace" has_arg_pair --worktree current
 # The worker starts in the workspace root, so every path in the spec is absolute.
 assert_contains "${TMP}/spec" "${TMP}/docs dir/draft.md" "absolute source path"
 assert_contains "${TMP}/spec" "${TMP}/docs dir/revised.md" "absolute output path"
-assert_contains "${TMP}/spec" "${ROOT}/skills/natural-japanese/SKILL.md" "skill path"
+assert_contains "${TMP}/spec" "${NATURAL_JAPANESE_DIR}/SKILL.md" "skill path"
 assert_contains "${TMP}/spec" "newfacts.py" "report asks for the added-facts check"
 expect "source untouched" grep -qF "元の本文です" "${TMP}/docs dir/draft.md"
 
 # Execute the generated verification command with spaces in the skill and document paths.
 mkdir -p "${TMP}/skill dir"
-cp "${ROOT}/skills/natural-japanese/SKILL.md" "${TMP}/skill dir/SKILL.md"
+cp "${NATURAL_JAPANESE_DIR}/SKILL.md" "${TMP}/skill dir/SKILL.md"
 cat >"${TMP}/bin/uv" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"${STUB_DIR}/uv-args"
