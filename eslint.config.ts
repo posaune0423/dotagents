@@ -1,7 +1,11 @@
+import { includeIgnoreFile } from "@eslint/config-helpers"
 import js from "@eslint/js"
 import prettier from "eslint-config-prettier"
+import path from "node:path"
 
 export default [
+  // Skills that other tools write into skills/ are gitignored; lint only what this repo owns.
+  includeIgnoreFile(path.join(import.meta.dirname, ".gitignore"), { gitignoreResolution: true }),
   {
     ignores: [
       ".git/**",
