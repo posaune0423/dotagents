@@ -5,7 +5,7 @@ alwaysApply: false
 
 # Commit Style
 
-Use this format when committing changes and when titling pull requests (e.g. via `agent-commit-push`, the `create-pr` / `worktree-pr` skills, or manual commits).
+Use this format when committing changes and when titling pull requests (e.g. via `agent-commit-push`, the `create-pr` skill, or manual commits).
 It follows [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/).
 If the repository has its own commit command or rule (`.claude/commands/commit.md`, `.agents/commands/commit.md`, commitlint), that wins.
 

@@ -1,0 +1,99 @@
+// Owner-confirmed map from sites to Claude in Chrome extension instances (local, never committed).
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import process from "node:process"
+
+// Display names that the extension generates from connection order; they do not identify a profile.
+const GENERATED_NAME = /^Browser \d+$/
+
+export function pinsPath(env = process.env) {
+  if (env.BROWSER_PROFILES_FILE) return env.BROWSER_PROFILES_FILE
+  const xdg = join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dotagents", "browser-profiles.json")
+  return existsSync(xdg) ? xdg : join(homedir(), ".claude", "browser-profiles.json")
+}
+
+export function loadPins(file) {
+  if (!existsSync(file)) return { default: undefined, profiles: {} }
+  const map = JSON.parse(readFileSync(file, "utf8"))
+  return { ...map, profiles: map.profiles ?? {} }
+}
+
+function savePins(file, map) {
+  const tmp = `${file}.${process.pid}.tmp`
+  writeFileSync(tmp, JSON.stringify(map, null, 2) + "\n")
+  renameSync(tmp, file)
+}
+
+// Longest pin host wins; "example.com" covers "app.example.com", and a path must match whole segments.
+export function pinForUrl(map, url) {
+  let target
+  try {
+    target = new URL(url)
+  } catch {
+    return map.default
+  }
+  let best
+  let bestLength = -1
+  for (const [key, pin] of Object.entries(map.profiles)) {
+    for (const entry of pin.hosts ?? []) {
+      const [host, ...rest] = entry.split("/")
+      const path = rest.length ? `/${rest.join("/")}` : ""
+      const hostMatches = target.hostname === host || target.hostname.endsWith(`.${host}`)
+      const pathMatches = !path || target.pathname === path || target.pathname.startsWith(`${path}/`)
+      if (hostMatches && pathMatches && entry.length > bestLength) {
+        best = key
+        bestLength = entry.length
+      }
+    }
+  }
+  return best ?? map.default
+}
+
+export function pinForDevice(map, deviceId) {
+  return Object.keys(map.profiles).find(key => {
+    const pin = map.profiles[key]
+    return pin.deviceId === deviceId || (pin.previousDeviceIds ?? []).includes(deviceId)
+  })
+}
+
+// Resolve one pin against the browsers this account can see. A stale device id is moved only when
+// the answer is unambiguous: an owner-assigned name matches exactly one browser, or this is the only
+// stale pin for the account and exactly one visible browser is claimed by no other pin.
+// `elsewhere` maps device ids that other Claude accounts on this machine can see; such a pin is not
+// stale, it belongs to another account, and must never be moved onto this account's browser.
+export function resolvePin(map, key, browsers, orgId, elsewhere = new Map()) {
+  const pin = map.profiles[key]
+  if (!pin) return { status: "unknown-pin" }
+  const live = new Map(browsers.map(browser => [browser.deviceId, browser]))
+  if (pin.deviceId && live.has(pin.deviceId)) return { status: "live", deviceId: pin.deviceId }
+  if (elsewhere.has(pin.deviceId)) return { status: "other-account", where: elsewhere.get(pin.deviceId) }
+  if (pin.orgId && orgId && pin.orgId !== orgId) return { status: "other-account", where: { orgId: pin.orgId } }
+  if (pin.browser && !GENERATED_NAME.test(pin.browser)) {
+    const named = browsers.filter(browser => browser.name === pin.browser)
+    if (named.length === 1) return { status: "repaired", deviceId: named[0].deviceId, reason: "name" }
+  }
+  const claimed = new Set(Object.values(map.profiles).map(other => other.deviceId))
+  const unclaimed = browsers.filter(browser => !claimed.has(browser.deviceId))
+  const stale = Object.values(map.profiles).filter(
+    other =>
+      !live.has(other.deviceId) && !elsewhere.has(other.deviceId) && (!other.orgId || !orgId || other.orgId === orgId),
+  )
+  if (stale.length === 1 && unclaimed.length === 1) {
+    return { status: "repaired", deviceId: unclaimed[0].deviceId, reason: "only-candidate" }
+  }
+  return { status: "ambiguous", candidates: unclaimed.length ? unclaimed : browsers }
+}
+
+export function rememberPin(file, map, key, browser, orgId) {
+  const pin = { ...(map.profiles[key] ?? { hosts: [] }) }
+  if (pin.deviceId && pin.deviceId !== browser.deviceId) {
+    pin.previousDeviceIds = [...new Set([...(pin.previousDeviceIds ?? []), pin.deviceId])].slice(-5)
+  }
+  pin.deviceId = browser.deviceId
+  if (!GENERATED_NAME.test(browser.name)) pin.browser = browser.name
+  if (orgId) pin.orgId = orgId
+  const next = { ...map, profiles: { ...map.profiles, [key]: pin } }
+  savePins(file, next)
+  return next
+}

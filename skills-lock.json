@@ -38,13 +38,6 @@
       "skillPath": "experiments/mcp-genmedia/skills/genmedia-image-artist/SKILL.md",
       "computedHash": "d7b0f8d3fe24eed5747001e597ae90ad3966b5093dd066f9886dccbedfd07788"
     },
-    "grill-me": {
-      "source": "git@github.com:mattpocock/skills.git",
-      "sourceType": "git",
-      "ref": "fcf0071560d32913c9d4f820e0d7ca467c881619",
-      "skillPath": "skills/productivity/grill-me/SKILL.md",
-      "computedHash": "9cdbb4b8f7a3aeaef82e6230c9e823500d4a8a1214c726cf342cf9829d34fc7d"
-    },
     "grilling": {
       "source": "git@github.com:mattpocock/skills.git",
       "sourceType": "git",
