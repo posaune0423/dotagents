@@ -7,7 +7,7 @@ import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
-const cli = fileURLToPath(new URL("../../skills/browser-account-check/scripts/claude-browsers.mjs", import.meta.url))
+const cli = fileURLToPath(new URL("../scripts/claude-browsers.mjs", import.meta.url))
 
 test("only a successful browser list establishes an inventory", t => {
   const bin = mkdtempSync(join(tmpdir(), "claude-inventory-"))

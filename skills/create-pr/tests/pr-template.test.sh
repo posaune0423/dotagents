@@ -3,8 +3,8 @@
 # printing the repository's pull request template.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-SCRIPT="${ROOT}/skills/create-pr/scripts/pr-template.sh"
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="${SKILL_DIR}/scripts/pr-template.sh"
 
 pass=0
 fail=0
@@ -47,7 +47,7 @@ else
 	ok
 fi
 path_out="$(cd "${repo}" && bash "${SCRIPT}" --path)" || path_out="<exit $?>"
-if [[ "${path_out}" != "${ROOT}/skills/create-pr/assets/default-pr-template.md" ]]; then
+if [[ "${path_out}" != "${SKILL_DIR}/assets/default-pr-template.md" ]]; then
 	fail_msg "expected absolute path to the skill default (got: ${path_out})"
 else
 	ok

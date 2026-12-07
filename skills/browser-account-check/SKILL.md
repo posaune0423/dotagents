@@ -7,13 +7,13 @@ description: Check live Claude in Chrome or Codex Chrome connections and profile
 
 Choose the connector the task actually uses. Claude in Chrome and the Codex Chrome connector can run in the same Chrome installation. Each has its own inventory.
 
-**Claude in Chrome, from any harness or a terminal.** Run from the repository:
+**Claude in Chrome, from any harness or a terminal.** Run:
 
 ```bash
-just claude-browsers
+node "<skill directory>/scripts/claude-browsers.mjs"
 ```
 
-For an installed skill, run `node "<skill directory>/scripts/claude-browsers.mjs"`. It uses the local `claude` executable and its current config directory, without starting a model turn or opening a tab. It checks that the bundled MCP server offers `list_connected_browsers`.
+It uses the local `claude` executable and its current config directory, without starting a model turn or opening a tab. It checks that the bundled MCP server offers `list_connected_browsers`.
 
 - `connected` gives the extension display names visible to this Claude CLI account. `inUse`, when present, refers to the diagnostic connection. `none` means a successful empty list. `unavailable` (exit 1) means the CLI, transport or inventory could not be used; `stage` identifies the failed step. On an older CLI, try the session's own inventory tool if available.
 - `sessionAccount` comes from `claude auth status --json` in that environment. The extension inventory does not expose the extension user's email or Chrome's native profile name. Report `extensionAccount` and `chromeProfile` as unknown. A display name such as `Browser 1` identifies an extension instance.

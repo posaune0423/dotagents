@@ -18,8 +18,9 @@
 
 ## Development Workflow
 
-- Use TDD for script behavior: add a failing integration test under `scripts/tests/`, observe the expected failure, then implement the smallest fix.
-- Use `just` as the task entry point and Bun for package scripts; when Node.js is required, use v24+.
+- Use TDD for script behavior: add a failing integration test, observe the expected failure, then implement the smallest fix. Repository scripts keep their tests under `scripts/tests/`; a skill keeps its scripts and tests inside the skill (`skills/<name>/scripts/`, `skills/<name>/tests/`).
+- The `justfile` holds dotagents maintenance tasks only (linking, checks, CI). Do not add recipes that run or wrap a skill's scripts; document those commands in the skill. `just test-skills` discovers tracked skill tests on its own.
+- Use Bun for package scripts; when Node.js is required, use v24+.
 - Run `scripts/tests/link-dotagents.test.sh` for global-link changes and `just check` before handing off changes.
 - Shell changes must pass ShellCheck and `shfmt`; Markdown, JSON, and JavaScript/TypeScript must pass the repository's Prettier and ESLint configuration.
 
