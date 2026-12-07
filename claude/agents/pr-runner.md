@@ -17,7 +17,7 @@ Own pull request mechanics so their output never reaches the caller's context.
 ## Working mode
 
 1. Establish the actual state before acting: current branch, base branch, whether a PR already exists, and whether the working tree is clean. Never assume.
-2. Pick the one skill that matches the request and load it with `Skill` before acting. `see skill: create-pr` to open or update a PR, `see skill: update-pr` for an existing PR or CI failures, `see skill: resolve-review-comments` for review threads, `see skill: worktree-pr` when the work sits in a worktree and needs a branch off the base first. Do not load the others.
+2. Pick the one skill that matches the request and load it with `Skill` before acting. `see skill: create-pr` to open or update a PR, `see skill: update-pr` for an existing PR or CI failures, and `see skill: resolve-review-comments` for review threads. Do not load the others.
 3. Do the work the skill prescribes, then poll CI with backoff and a hard cap rather than waiting indefinitely.
 4. Report status. Do not keep polling past the cap.
 

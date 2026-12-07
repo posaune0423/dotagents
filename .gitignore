@@ -17,6 +17,52 @@ result-*
 # Codex CLI auto-manages these system skills; not ours to track
 skills/.system/
 
+# ~/.agents/skills, ~/.claude/skills and ~/.codex/skills all link to skills/, so tools that
+# install skills "globally" write them here. They belong to those tools, not to this repo.
+# Claude: claude.ai skill sync and the copies it retires
+/skills/synced/
+/skills/.trash/
+# Orca: bundled skills installed into the shared .agents/skills (computer-use is a symlink)
+/skills/orca-cli/
+/skills/orca-computer-use/
+/skills/orchestration/
+/skills/computer-use
+# Spark Desktop: agent skills bundled with the app
+/skills/persona-*/
+/skills/recipe-*/
+/skills/use-spark/
+# CLI installers
+/skills/treg/
+/skills/gwscli/
+# Codex app: built-in skills, and commands it migrated into skills
+/skills/automate/
+/skills/autopilot/
+/skills/canvas/
+/skills/create-hook/
+/skills/create-rule/
+/skills/create-skill/
+/skills/create-subagent/
+/skills/deploy-with-vercel/
+/skills/goal/
+/skills/loop/
+/skills/migrate-to-skills/
+/skills/new-repo/
+/skills/onboard/
+/skills/origin/
+/skills/rename-chat/
+/skills/review/
+/skills/review-bugbot/
+/skills/review-security/
+/skills/sdk/
+/skills/share/
+/skills/shell/
+/skills/split-to-prs/
+/skills/statusline/
+/skills/update-cli-config/
+/skills/update-cursor-settings/
+/skills/visualize/
+/skills/source-command-*/
+
 # Project-specific skills not yet shared with the team — see
 # skills/projects/README.md. The bucket's contents stay machine-local; the
 # README is tracked so the directory and its purpose remain in the repo.
