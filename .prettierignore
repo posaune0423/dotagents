@@ -6,3 +6,7 @@
 # Machine-local Claude settings: gitignored, so it varies per developer.
 # Prettier would otherwise fail `just check` on someone else's local file.
 .claude/settings.local.json
+
+# Third-party skills installed with `npx skills add` stay byte-identical to upstream, so the
+# skills-lock.json hash matches and `npx skills update` can replace them cleanly.
+skills/extract-taste/

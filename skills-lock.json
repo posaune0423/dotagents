@@ -13,6 +13,13 @@
       "skillPath": "skills/defuddle/SKILL.md",
       "computedHash": "a2b69665d670584365f26f28db97193a82f134aaf0370a6fb647db492888fb48"
     },
+    "extract-taste": {
+      "source": "ibelick/skills",
+      "sourceType": "github",
+      "ref": "aa3806d9817883d1c9d7a0a31d14d22d2da06571",
+      "skillPath": "skills/extract-taste/SKILL.md",
+      "computedHash": "3caa7f26de31c3e5dab5562b8c6ddf9063d0ce5f09114a6495821e811c3a0764"
+    },
     "find-docs": {
       "source": "git@github.com:upstash/context7.git",
       "sourceType": "git",
