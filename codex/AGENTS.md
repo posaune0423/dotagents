@@ -6,6 +6,7 @@
 - When something is ambiguous and the work is reversible, proceed on an assumption and state it in the final answer. Ask only when the answer would materially change the deliverable, or before a destructive, public, or paid action. While waiting for an answer, keep working on whatever does not depend on it.
 - Local test, lint, format, type check, and build runs, file reads, and `git status`, `git diff`, and `git log` need no per-step confirmation.
 - Before finishing, run the change and confirm it works as intended. Say so when something could not be verified.
+- After changing anything visual, such as a UI, slides, a diagram, or an image, respond so a human can check the difference at a glance. Show before and after images (screenshots or exported images) side by side, and list what changed where, from what to what. When a before image is not available, show the after image with a path or URL to check it, and say so.
 - Batch independent tool calls (searches, file reads, check runs) and run them in parallel. Run only calls that depend on an earlier result in sequence.
 - Edit existing files at the affected lines; do not rewrite whole files.
 - When the user's instructions and a skill disagree, follow the user's instructions.
