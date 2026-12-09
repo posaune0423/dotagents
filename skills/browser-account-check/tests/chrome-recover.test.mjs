@@ -223,6 +223,18 @@ test("asks for confirmation before using a live pin that records no Claude org",
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
 })
 
+test("resolves no pin, connected or stale, while this session's Claude org is unknown", t => {
+  const noOrg = { auth: { ...personal.auth, orgId: undefined }, browsers: [{ name: "Laptop", deviceId: LIVE_CHROME }] }
+  for (const deviceId of [LIVE_CHROME, OLD_VIEWER]) {
+    const pins = { profiles: { chrome: { deviceId, browser: "Laptop", orgId: "org-work", hosts: ["example.com"] } } }
+    const { env, pinsFile } = sandbox(t, { accounts: { "": noOrg }, pins })
+    const context = runHook(env, unselected("https://app.example.com/live"))
+    assert.doesNotMatch(context, /call select_browser with/i)
+    assert.match(context, /claude auth status/)
+    assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+  }
+})
+
 test("a pin recorded with --remember for a generated browser name is selected on the next run", t => {
   const { env, pinsFile } = sandbox(t, {
     accounts: { "": { ...personal, browsers: twoBrowsers } },

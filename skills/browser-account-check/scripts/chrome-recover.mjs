@@ -117,10 +117,10 @@ async function pinAdvice({ key, inventory, account, file, map, why }) {
   if (resolved.status === "org-mismatch") {
     return `Owner pin '${key}'${why} was confirmed under Claude org ${map.profiles[key].orgId}, but its deviceId ${resolved.deviceId} is now connected to this session's account (${orgLabel(account)}). The extension account behind it is not verified, so do not select it. Tell the user to run this task from an Orca workspace that uses that org, or, if they signed this Chrome profile's Claude extension into ${orgLabel(account)} on purpose, to confirm it; then record it: ${rememberHint(key, resolved.deviceId)}`
   }
+  if (resolved.status === "unknown-session-org") {
+    return `Owner pin '${key}'${why} cannot be checked: this session's Claude org could not be read, so the account behind any connected browser is not verified. Do not select a browser for this pin. Check \`claude auth status\` in this environment first.`
+  }
   if (resolved.status === "unconfirmed") {
-    if (!account?.orgId) {
-      return `Owner pin '${key}'${why} has a connected deviceId ${resolved.deviceId}, but this session's Claude org could not be read, so the account is not verified. Check \`claude auth status\` in this environment before selecting a browser.`
-    }
     return `Owner pin '${key}'${why} has a connected deviceId ${resolved.deviceId} but records no Claude org, so the account it was confirmed under is unknown. Ask the user once with AskUserQuestion whether ${describe(inventory.browsers.filter(b => b.deviceId === resolved.deviceId))} is still '${key}'. After a yes, call select_browser with it and record the confirmation: ${rememberHint(key, resolved.deviceId)}`
   }
   if (resolved.status === "repaired") {

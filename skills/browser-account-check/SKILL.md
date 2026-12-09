@@ -95,7 +95,7 @@ node "<skill directory>/scripts/chrome-recover.mjs" --error "<tool error text>" 
 ```
 
 - **Not connected:** starts Chrome in the background when it is not running, waits for the extension, and asks for a retry. If this account still sees nothing, it names the other Orca Claude account that does. Retrying cannot fix that mismatch; tell the user.
-- **Several browsers, none selected:** the pin for the target URL is the owner's choice when its `orgId` is this session's org. Call `select_browser` with its device ID instead of asking. A connected pin recorded under another org is not selected. A connected pin with no `orgId` needs one confirmation from the owner, recorded with `--remember`.
+- **Several browsers, none selected:** the pin for the target URL is the owner's choice when its `orgId` is this session's org. Call `select_browser` with its device ID instead of asking. A connected pin recorded under another org is not selected. A connected pin with no `orgId` needs one confirmation from the owner, recorded with `--remember`. While this session's Claude org cannot be read, no pin is selected or moved.
 - **Stale device ID:** an extension gets a new ID when it reconnects. The script moves a pin only when the match is unambiguous: an owner-assigned name matches one browser, or this is the account's only stale pin and exactly one browser is unclaimed. A pin whose browser another account can see is never moved. Otherwise ask the owner once, select the answer, and record it with `--remember <pin> <deviceId>`.
 - **No response:** retry once, then ask the owner to check the extension's side panel for a pending permission prompt.
 
