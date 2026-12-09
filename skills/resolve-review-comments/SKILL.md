@@ -19,6 +19,8 @@ description: Collects PR review comments and unresolved threads, applies minimal
 
 ## Workflow
 
+Shell variables do not carry over between separate tool calls. When a later block runs in a new call, set `OWNER`, `NAME`, and `PR` at its top to the values chosen in step 1; keep a PR number the user gave instead of reading the current branch's PR again.
+
 ### 1) Collect PR comments and review bodies
 
 ```bash

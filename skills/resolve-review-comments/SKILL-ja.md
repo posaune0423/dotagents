@@ -19,6 +19,8 @@ description: Collects PR review comments and unresolved threads, applies minimal
 
 ## 手順
 
+shell の変数は別々の tool 呼び出しの間では引き継がれない。後の block を新しい呼び出しで実行するときは、手順 1 で決めた `OWNER`・`NAME`・`PR` を block の先頭で設定し直す。ユーザーが指定した PR 番号は、現在の branch の PR を読み直して上書きしない。
+
 ### 1) PR のコメントとレビュー本文を回収する
 
 ```bash
