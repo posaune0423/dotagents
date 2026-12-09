@@ -4,7 +4,8 @@
 model = "gpt-6-astra"
 model_reasoning_effort = "medium"
 model_context_window = 872000
-model_auto_compact_token_limit = 610000
+# 入力が 272K tokens を超えるリクエストは全体が割増料金になるため、tool_output_token_limit 分の余裕を残して手前で compact する。
+model_auto_compact_token_limit = 260000
 tool_output_token_limit = 12000
 suppress_unstable_features_warning = true
 plan_mode_reasoning_effort = "high"
