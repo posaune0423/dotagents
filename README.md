@@ -264,6 +264,15 @@ nix develop -c just lint
 nix develop -c just check
 ```
 
+## 指示・skill 変更の A/B 比較
+
+グローバル指示や skill を変えるときは、変更前後を同じタスクセットで走らせて比べる。使い方、測るもの、隔離の方法は [`ab/README.md`](ab/README.md)。
+
+```sh
+just ab main .          # main と作業ツリーを比較
+just ab main main --n 3 # ノイズフロア
+```
+
 ## Evidence work のA/B評価
 
 `evidence-work` は、専門概念、source-backed research、対象固有の原因診断、business/personal decisionをEvidenceへ接続するskillです。日常質問と実装taskは既存flowを維持します。

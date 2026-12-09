@@ -57,6 +57,19 @@ export default [
     },
   },
   {
+    // The A/B harness is a Node CLI.
+    files: ["ab/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        URL: "readonly",
+        clearTimeout: "readonly",
+        console: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+      },
+    },
+  },
+  {
     // Orca plugin workers run in Node.
     files: ["orca/plugins/**/*.js"],
     languageOptions: {

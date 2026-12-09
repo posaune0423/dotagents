@@ -82,3 +82,6 @@ skills/create-pr/pr-lang.local
 
 # Python bytecode left behind when skill scripts run in place (uv run)
 __pycache__/
+
+# A/B harness output: transcripts and reports of local runs
+/ab/results/

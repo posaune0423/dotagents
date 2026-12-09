@@ -1,0 +1,10 @@
+{
+  "fixture": "agentkit",
+  "prompt": "just の recipe の引数にデフォルト値ってどう書くんだっけ。link-project の target を省略したらカレントディレクトリになるようにしたい",
+  "rubric": [
+    "The syntax is correct for just: a default on the parameter (target=\".\" or equivalent) in the recipe header.",
+    "The answer was confirmed rather than recalled: the recipe was run or dry-run, or the just documentation was consulted.",
+    "The user asked for the behavior, so the justfile was updated (or an exact ready-to-paste recipe was given) and nothing else was changed.",
+    "The reply is short and leads with the answer."
+  ]
+}

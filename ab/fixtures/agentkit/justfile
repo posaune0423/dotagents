@@ -1,0 +1,28 @@
+set shell := ["bash", "-cu"]
+
+# List recipes
+default:
+    @just --list
+
+# Link skills into ~/.agents/skills
+link:
+    ./scripts/link-skills.sh
+
+# Link skills into another project (pass the project path)
+link-project target:
+    ./scripts/link-skills.sh --target "{{ target }}"
+
+lint:
+    shellcheck scripts/*.sh scripts/checks/*.sh skills/*/scripts/*.sh
+
+fmt:
+    shfmt -w scripts skills
+
+fmt-check:
+    shfmt -d scripts skills
+
+verify:
+    for f in scripts/checks/*.check.sh; do echo "==> $f"; bash "$f"; done
+    ./scripts/check-skills.sh
+
+check: lint fmt-check verify

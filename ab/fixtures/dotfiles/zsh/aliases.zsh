@@ -1,0 +1,11 @@
+# Keep in sync with fish/conf.d/abbr.fish
+alias g='git'
+alias gs='git status -sb'
+alias gd='git diff'
+alias gco='git checkout'
+alias gp='git push'
+alias gl='git log --oneline --graph -20'
+alias ll='eza -la --git'
+alias v='nvim'
+alias j='just'
+alias lg='lazygit'
