@@ -47,6 +47,16 @@ export default [
     },
   },
   {
+    // Repository scripts are Bun CLIs.
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        console: "readonly",
+        process: "readonly",
+      },
+    },
+  },
+  {
     // Orca plugin workers run in Node.
     files: ["orca/plugins/**/*.js"],
     languageOptions: {
