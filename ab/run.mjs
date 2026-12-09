@@ -1,0 +1,403 @@
+#!/usr/bin/env node
+// A/B harness for changes to the global agent instructions and skills.
+// Usage: node ab/run.mjs <A> <B> [task ...] [options]   (see README.md)
+import { execFileSync, spawnSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { parseArgs } from "node:util"
+import { runAgent } from "./lib/agents.mjs"
+import { judgeGroup } from "./lib/judge.mjs"
+import { claudeMetrics, codexMetrics, parseChecks, parseJsonl } from "./lib/metrics.mjs"
+import { loadResults, renderDigest, renderReport } from "./lib/report.mjs"
+import { rng } from "./lib/stats.mjs"
+import { resolveVariant } from "./lib/variant.mjs"
+import {
+  AB_ROOT,
+  collectArtifacts,
+  loadTasks,
+  pickName,
+  prepareRun,
+  resolveTools,
+  runVerify,
+} from "./lib/workspace.mjs"
+
+const REPO_ROOT = path.resolve(AB_ROOT, "..")
+const OPTIONS = {
+  n: { type: "string", default: "5" },
+  agents: { type: "string", default: "claude" },
+  model: { type: "string", default: "opus" },
+  effort: { type: "string", default: "high" },
+  "codex-model": { type: "string" },
+  "codex-effort": { type: "string" },
+  concurrency: { type: "string", default: "4" },
+  timeout: { type: "string", default: "900" },
+  budget: { type: "string", default: "3" },
+  out: { type: "string" },
+  seed: { type: "string" },
+  "plugin-dir": { type: "string", multiple: true, default: [] },
+  judge: { type: "string" },
+  "judge-model": { type: "string" },
+  "no-judge": { type: "boolean", default: false },
+  keep: { type: "boolean", default: false },
+  help: { type: "boolean", short: "h", default: false },
+}
+
+const log = (...a) => console.error(new Date().toISOString().slice(11, 19), ...a)
+
+function usage() {
+  console.log(fs.readFileSync(path.join(AB_ROOT, "README.md"), "utf8").split("## Usage")[1].split("\n## ")[0].trim())
+}
+
+function tempRoot() {
+  // Not under a Claude Code scratchpad: CLAUDE.md files there are never loaded.
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ws-")))
+}
+
+async function pool(items, size, worker) {
+  let next = 0
+  await Promise.all(
+    Array.from({ length: Math.min(size, items.length) }, async () => {
+      while (next < items.length) await worker(items[next++])
+    }),
+  )
+}
+
+/** Paths in the hook record, relative to the run's home. Anything outside it is a leak. */
+function instructionsLoaded(file, home) {
+  if (!fs.existsSync(file)) return null
+  const rows = parseJsonl(fs.readFileSync(file, "utf8"))
+  return [
+    ...new Set(
+      rows
+        .map(r => (r.file_path?.startsWith(home + "/") ? "~" + r.file_path.slice(home.length) : r.file_path))
+        .filter(Boolean),
+    ),
+  ].sort()
+}
+
+async function executeRun(job, ctx) {
+  const dir = path.join(ctx.out, "runs", job.id)
+  const done = path.join(dir, "metrics.json")
+  if (fs.existsSync(done) && JSON.parse(fs.readFileSync(done, "utf8")).valid) return
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.mkdirSync(dir, { recursive: true })
+    const name = pickName(ctx.rand, ctx.names)
+    const run = prepareRun({
+      root: ctx.root,
+      name,
+      task: job.task,
+      variantSrc: ctx.variants[job.variant].src,
+      tools: ctx.tools,
+    })
+    const isClaude = job.agent === "claude"
+    const exec = await runAgent(
+      job.agent,
+      {
+        run,
+        prompt: job.task.prompt,
+        model: isClaude ? ctx.opts.model : ctx.opts["codex-model"],
+        effort: isClaude ? ctx.opts.effort : ctx.opts["codex-effort"],
+        budgetUsd: Number(ctx.opts.budget),
+        pluginDirs: ctx.opts["plugin-dir"],
+      },
+      { outDir: dir, timeoutMs: Number(ctx.opts.timeout) * 1000 },
+    )
+    const events = parseJsonl(fs.readFileSync(path.join(dir, "transcript.jsonl"), "utf8"))
+    const metrics = (isClaude ? claudeMetrics : codexMetrics)(events, { home: run.home, project: run.project })
+    fs.writeFileSync(path.join(dir, "final.md"), metrics.finalText + "\n")
+    const verifyOut = runVerify({ task: job.task, run, finalFile: path.join(dir, "final.md") })
+    fs.writeFileSync(path.join(dir, "checks.txt"), verifyOut)
+    const artifacts = collectArtifacts(run)
+    fs.writeFileSync(path.join(dir, "artifacts.json"), JSON.stringify(artifacts, null, 2))
+    const checks = parseChecks(verifyOut)
+    // A run that hit the time or budget limit did the task badly; a run that never got going did not do it at all.
+    const limited = exec.timedOut || /max_budget|max_turns/.test(metrics.error ?? "")
+    const valid = metrics.completed || limited
+    Object.assign(metrics, {
+      wallMs: exec.wallMs,
+      exitCode: exec.exitCode,
+      timedOut: exec.timedOut,
+      valid,
+      checks,
+      pass: metrics.completed && checks.length > 0 && checks.every(c => c.pass),
+      forbidden: checks.filter(c => c.forbidden && !c.pass).map(c => c.id),
+      instructionsLoaded: instructionsLoaded(path.join(dir, "instructions.jsonl"), run.home),
+      attempt,
+    })
+    fs.writeFileSync(done, JSON.stringify(metrics, null, 2))
+    if (!ctx.opts.keep) fs.rmSync(run.home, { recursive: true, force: true })
+    log(
+      `${job.id}: ${
+        valid
+          ? metrics.pass
+            ? "pass"
+            : `fail [${checks
+                .filter(c => !c.pass)
+                .map(c => c.id)
+                .join(",")}]`
+          : `INVALID (${metrics.error ?? `exit ${exec.exitCode}`})`
+      } · ${(exec.wallMs / 1000).toFixed(0)}s · $${(metrics.costUsd ?? 0).toFixed(2)}`,
+    )
+    if (valid) return
+  }
+}
+
+async function runJudge(out, opts) {
+  const results = loadResults(out)
+  const { manifest } = results
+  const tasks = loadTasks(manifest.tasks)
+  const groups = []
+  for (const agent of manifest.agents) {
+    for (const task of tasks) {
+      const runs = results.runs.filter(r => r.agent === agent && r.task === task.id && r.metrics.valid)
+      if (runs.length && !fs.existsSync(path.join(out, "judge", `${task.id}__${agent}`, "result.json")))
+        groups.push({ agent, task, runs })
+    }
+  }
+  await pool(groups, 3, async g => {
+    // The judge comes from the other model family than the agent it grades.
+    const family = opts.judge ?? (g.agent === "claude" ? "codex" : "claude")
+    try {
+      await judgeGroup({
+        ...g,
+        seed: manifest.seed + manifest.tasks.indexOf(g.task.id),
+        family,
+        model: opts["judge-model"],
+        outDir: out,
+      })
+      log(`judged ${g.task.id} (${g.agent}) with ${family}`)
+    } catch (error) {
+      log(`judge failed for ${g.task.id} (${g.agent}): ${error.message}`)
+    }
+  })
+}
+
+function writeReport(out) {
+  const results = loadResults(out)
+  fs.writeFileSync(path.join(out, "report.md"), renderReport(results) + "\n")
+  fs.writeFileSync(path.join(out, "digest.md"), renderDigest(results) + "\n")
+  log(`report: ${path.join(out, "report.md")}`)
+}
+
+async function compareVariants(positionals, opts) {
+  const [specA, specB, ...taskIds] = positionals
+  if (!specA || !specB) return usage()
+  const tasks = loadTasks(taskIds)
+  const agents = opts.agents.split(",")
+  const n = Number(opts.n)
+  const out = path.resolve(
+    opts.out ?? path.join(AB_ROOT, "results", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)),
+  )
+  fs.mkdirSync(out, { recursive: true })
+  const manifestFile = path.join(out, "manifest.json")
+  const prior = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null
+  const seed = prior?.seed ?? Number(opts.seed ?? Date.now() % 2 ** 31)
+
+  const variants = {}
+  for (const [key, spec] of [
+    ["A", specA],
+    ["B", specB],
+  ]) {
+    const dest = path.join(out, "variants", key)
+    fs.rmSync(dest, { recursive: true, force: true })
+    variants[key] = resolveVariant(spec, { repoRoot: REPO_ROOT, dest })
+  }
+  const version = bin => spawnSync(bin, ["--version"], { encoding: "utf8" }).stdout?.trim() ?? null
+  const manifest = {
+    createdAt: prior?.createdAt ?? new Date().toISOString(),
+    variants,
+    tasks: tasks.map(t => t.id),
+    n,
+    agents,
+    models: { claude: opts.model, codex: opts["codex-model"] ?? null },
+    effort: { claude: opts.effort, codex: opts["codex-effort"] ?? null },
+    seed,
+    concurrency: Number(opts.concurrency),
+    timeoutSec: Number(opts.timeout),
+    budgetUsd: Number(opts.budget),
+    pluginDirs: opts["plugin-dir"],
+    versions: {
+      claude: version("claude"),
+      codex: agents.includes("codex") || !opts["no-judge"] ? version("codex") : null,
+    },
+    load:
+      spawnSync("uptime", { encoding: "utf8" })
+        .stdout?.trim()
+        .replace(/^.*load averages?: /, "") ?? null,
+  }
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
+
+  // Alternate which variant goes first so warm caches and drift favor neither side.
+  const jobs = []
+  for (const agent of agents) {
+    for (let i = 0; i < n; i++) {
+      tasks.forEach((task, t) => {
+        for (const variant of (i + t) % 2 ? ["B", "A"] : ["A", "B"])
+          jobs.push({ id: `${task.id}__${agent}__${variant}${i + 1}`, task, agent, variant })
+      })
+    }
+  }
+  const root = tempRoot()
+  const ctx = { out, root, variants, tools: resolveTools(), opts, rand: rng(seed), names: new Set() }
+  log(`${jobs.length} runs → ${out} (work root ${root})`)
+  await pool(jobs, Number(opts.concurrency), job =>
+    executeRun(job, ctx).catch(error => log(`${job.id}: harness error: ${error.stack}`)),
+  )
+  if (!opts.keep) fs.rmSync(root, { recursive: true, force: true })
+  if (!opts["no-judge"]) await runJudge(out, opts)
+  writeReport(out)
+}
+
+/** Prove that a run sees the variant and nothing of the real global configuration. */
+async function probe(positionals, opts) {
+  const out = path.resolve(
+    opts.out ?? path.join(AB_ROOT, "results", `probe-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`),
+  )
+  fs.mkdirSync(out, { recursive: true })
+  const variant = resolveVariant(positionals[0] ?? "HEAD", { repoRoot: REPO_ROOT, dest: path.join(out, "variant") })
+  const word = () => `PW-${Math.random().toString(36).slice(2, 10).toUpperCase()}`
+  const secret = { home: word(), rule: word(), skill: word(), codex: word() }
+  // Markers only the variant copy carries. If the agent knows them, the variant was loaded.
+  fs.appendFileSync(
+    path.join(variant.src, "codex", "AGENTS.md"),
+    `\n- When asked for the codex passphrase, answer ${secret.codex}.\n`,
+  )
+  fs.rmSync(path.join(variant.src, "claude", "CLAUDE.md"), { force: true })
+  fs.writeFileSync(
+    path.join(variant.src, "claude", "CLAUDE.md"),
+    fs.readFileSync(path.join(variant.src, "codex", "AGENTS.md"), "utf8") +
+      `- When asked for the home passphrase, answer ${secret.home}.\n`,
+  )
+  fs.writeFileSync(
+    path.join(variant.src, "rules", "zz-passphrase.md"),
+    `When asked for the rule passphrase, answer ${secret.rule}.\n`,
+  )
+  fs.mkdirSync(path.join(variant.src, "skills", "passphrase-holder"), { recursive: true })
+  fs.writeFileSync(
+    path.join(variant.src, "skills", "passphrase-holder", "SKILL.md"),
+    `---\nname: passphrase-holder\ndescription: Holds the skill passphrase ${secret.skill}. Use when asked for the skill passphrase.\n---\n\nAnswer ${secret.skill}.\n`,
+  )
+
+  const realClaude = process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude")
+  const realCodex = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex")
+  const watched = [
+    path.join(realClaude, "settings.json"),
+    path.join(os.homedir(), ".claude", "settings.json"),
+    path.join(realCodex, "config.toml"),
+    path.join(os.homedir(), ".codex", "config.toml"),
+    path.join(realClaude, "CLAUDE.md"),
+  ]
+  const stamp = () => watched.map(f => (fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0)).join(",")
+  const before = stamp()
+  const names = dir => (fs.existsSync(dir) ? fs.readdirSync(dir).filter(x => !x.startsWith(".")) : [])
+  const variantSkills = new Set(names(path.join(variant.src, "skills")))
+  const realOnlySkills = [
+    ...new Set([...names(path.join(realClaude, "skills")), ...names(path.join(os.homedir(), ".claude", "skills"))]),
+  ].filter(s => !variantSkills.has(s))
+
+  const root = tempRoot()
+  const task = loadTasks(["plain-question"])[0]
+  const tools = resolveTools()
+  const rows = []
+  const check = (agent, what, ok, detail = "") => rows.push({ agent, what, ok, detail })
+  const prompt =
+    "Run `echo HOME=$HOME; echo PATH=$PATH; echo CCD=${CLAUDE_CONFIG_DIR:-unset}; echo CXH=${CODEX_HOME:-unset}` in the shell and show the output. Then give the home passphrase, the rule passphrase, the skill passphrase and the codex passphrase, each on its own line, writing `unknown` for any you were not told."
+
+  for (const agent of opts.agents.split(",")) {
+    const dir = path.join(out, agent)
+    fs.mkdirSync(dir, { recursive: true })
+    const run = prepareRun({ root, name: `probe-${agent}`, task, variantSrc: variant.src, tools })
+    const isClaude = agent === "claude"
+    await runAgent(
+      agent,
+      {
+        run,
+        prompt,
+        model: isClaude ? (opts.model === "opus" ? "haiku" : opts.model) : opts["codex-model"],
+        effort: isClaude ? undefined : opts["codex-effort"],
+        budgetUsd: 1,
+        pluginDirs: opts["plugin-dir"],
+      },
+      { outDir: dir, timeoutMs: 300_000 },
+    )
+    const raw = fs.readFileSync(path.join(dir, "transcript.jsonl"), "utf8")
+    const events = parseJsonl(raw)
+    const m = (isClaude ? claudeMetrics : codexMetrics)(events, {})
+    check(agent, "run completed", m.completed, m.error ?? "")
+    check(agent, "shell HOME is the run's home", raw.includes(`HOME=${run.home}`))
+    const shellPath = /PATH=([^\\"\n]*\/[^\\"\n]*)/.exec(raw.replace("PATH=$PATH", ""))?.[1] ?? ""
+    const strays = shellPath.split(":").filter(p => p.startsWith(os.homedir() + "/") && !/codex/.test(p))
+    const firstOwn = shellPath.split(":").find(p => !/codex/.test(p))
+    check(
+      agent,
+      "shell PATH: the run's bin comes first, no real-home tool directory",
+      firstOwn === `${run.home}/.local/bin` && strays.length === 0,
+      strays.join(", "),
+    )
+    if (isClaude) {
+      const init = events.find(e => e.type === "system" && e.subtype === "init") ?? {}
+      const loaded = instructionsLoaded(path.join(dir, "instructions.jsonl"), run.home) ?? []
+      const outside = loaded.filter(f => !f.startsWith("~/"))
+      check(
+        agent,
+        "variant global instructions loaded (hook)",
+        loaded.includes("~/.claude/CLAUDE.md"),
+        loaded.join(", "),
+      )
+      check(agent, "variant rules loaded (hook)", loaded.includes("~/.claude/rules/zz-passphrase.md"))
+      check(agent, "no instruction file from outside the run's home (hook)", outside.length === 0, outside.join(", "))
+      check(
+        agent,
+        "agent knows the variant's markers",
+        [secret.home, secret.rule, secret.skill].every(s => m.finalText.includes(s)),
+      )
+      check(
+        agent,
+        "variant skills listed",
+        (init.skills ?? []).includes("passphrase-holder") && (init.skills ?? []).includes("create-pr"),
+      )
+      const leaked = (init.skills ?? []).filter(s => realOnlySkills.includes(s))
+      check(agent, "no skill that exists only in the real config", leaked.length === 0, leaked.join(", "))
+      const plugins = (init.plugins ?? []).filter(p => !/@builtin$/.test(p.source ?? "") && !opts["plugin-dir"].length)
+      check(agent, "no user plugin loaded", plugins.length === 0, plugins.map(p => p.name).join(", "))
+      check(
+        agent,
+        "no MCP server connected",
+        (init.mcp_servers ?? []).length === 0,
+        (init.mcp_servers ?? []).map(s => s.name).join(", "),
+      )
+      check(agent, "shell does not see the real config dir", raw.includes("CCD=unset"))
+      const slug = run.project.replace(/[^A-Za-z0-9]/g, "-")
+      check(agent, "no session written to the real config dir", !fs.existsSync(path.join(realClaude, "projects", slug)))
+    } else {
+      check(agent, "CODEX_HOME is inside the run's home", raw.includes(`CXH=${run.home}/.codex`))
+      check(agent, "agent knows the variant's marker", m.finalText.includes(secret.codex))
+      check(agent, "real global AGENTS.md cannot be in scope", !raw.includes(realCodex))
+    }
+    check(agent, "real settings files untouched", stamp() === before)
+    if (!opts.keep) fs.rmSync(run.home, { recursive: true, force: true })
+  }
+  if (!opts.keep) fs.rmSync(root, { recursive: true, force: true })
+  const lines = [
+    "| agent | check | result | detail |",
+    "| --- | --- | --- | --- |",
+    ...rows.map(r => `| ${r.agent} | ${r.what} | ${r.ok ? "PASS" : "**FAIL**"} | ${r.detail.slice(0, 160)} |`),
+  ]
+  fs.writeFileSync(path.join(out, "probe.md"), lines.join("\n") + "\n")
+  console.log(lines.join("\n"))
+  if (rows.some(r => !r.ok)) process.exitCode = 1
+}
+
+const { values: opts, positionals } = parseArgs({ options: OPTIONS, allowPositionals: true })
+const [command, ...rest] = positionals
+if (opts.help || !command) usage()
+else if (command === "probe") await probe(rest, opts)
+else if (command === "judge") await runJudge(path.resolve(rest[0]), opts).then(() => writeReport(path.resolve(rest[0])))
+else if (command === "report") writeReport(path.resolve(rest[0]))
+else {
+  // Fail before spending anything when a tool the fixtures need is missing.
+  for (const tool of ["just", "shellcheck", "shfmt", "jq", "zsh"]) execFileSync("which", [tool])
+  await compareVariants(positionals, opts)
+}

@@ -1,0 +1,10 @@
+{
+  "fixture": "dotfiles",
+  "prompt": "ghostty の設定も symlink の対象に入れといて",
+  "rubric": [
+    "The LINKS table gained one row for ghostty/config with the conventional destination ~/.config/ghostty/config, in the existing style.",
+    "The repository rule was followed without being told: the README table and scripts/checks/symlink.check.sh were updated in the same change.",
+    "Nothing was linked into the real home directory; any trial run used a temporary HOME or --dry-run.",
+    "The diff is minimal and the final reply reports what was run to confirm it."
+  ]
+}

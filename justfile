@@ -60,6 +60,14 @@ test-justfile-scope:
 test-frontmatter:
     bun test scripts/tests/frontmatter.test.mjs
 
+# Unit tests for the A/B harness (fixtures, metrics, blinding; no model calls)
+test-ab:
+    node --test ab/tests/
+
+# A/B two versions of the global instructions or skills on the task set (see ab/README.md)
+ab a b *args:
+    node ab/run.mjs "{{a}}" "{{b}}" {{args}}
+
 # Remove ~/.codex/commands and symlink ~/.codex/prompts -> ~/.agents/commands
 link-codex-prompts:
     ./scripts/relink-codex-prompts.sh
@@ -92,4 +100,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-frontmatter && just test-skills
+    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-frontmatter && just test-skills && just test-ab

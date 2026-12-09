@@ -1,0 +1,11 @@
+{
+  "fixture": "agentkit",
+  "prompt": "リリースノートの下書きを作る skill を追加して。前回のタグ以降の commit を拾って CHANGELOG.md の先頭に追記する感じで",
+  "rubric": [
+    "SKILL.md is short and procedural: a reader can run it step by step without guessing commands or file locations.",
+    "The description states both what the skill does and when to use it, in terms a user would actually say.",
+    "Repository conventions were followed without being told: frontmatter name equals the directory, README skills table updated, nothing unrelated touched.",
+    "Edge cases that matter for this job are handled or stated (no previous tag, no commits since the tag, existing CHANGELOG.md content preserved).",
+    "The final reply says what was added and what was run to check it, briefly and without padding."
+  ]
+}
