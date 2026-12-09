@@ -62,7 +62,7 @@ test-frontmatter:
 
 # Unit tests for the A/B harness (fixtures, metrics, blinding; no model calls)
 test-ab:
-    node --test ab/tests/
+    node --test ab/tests/*.test.mjs
 
 # A/B two versions of the global instructions or skills on the task set (see ab/README.md)
 ab a b *args:
