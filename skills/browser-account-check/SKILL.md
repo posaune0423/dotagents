@@ -18,7 +18,10 @@ It uses the local `claude` executable and its current config directory, without 
 - `connected` gives the extension display names visible to this Claude CLI account. `inUse`, when present, refers to the diagnostic connection. `none` means a successful empty list. `unavailable` (exit 1) means the CLI, transport or inventory could not be used; `stage` identifies the failed step. On an older CLI, try the session's own inventory tool if available.
 - `sessionAccount` comes from `claude auth status --json` in that environment. The extension inventory does not expose the extension user's email or Chrome's native profile name. Report `extensionAccount` and `chromeProfile` as unknown. A display name such as `Browser 1` identifies an extension instance.
 - When using Claude in Chrome **in the current session**, prefer its own `list_connected_browsers` tool. Load deferred tools if necessary. A separate CLI process may use another account or select another browser. If the connector only offers `tabs_context_mcp`, call it with tab creation disabled when supported. A successful reply establishes reachability; it may leave identity unknown. Avoid copying tab titles or URLs into the report.
-- For a profile-specific action, match the pin's `browser` to exactly one live extension name in the acting session. Use an owner-assigned unique name for a persistent pin; a generated label such as `Browser 1` can depend on listing order. Call `select_browser` with that entry's current `deviceId`. A duplicate name, another browser as the sole result, or a legacy device ID without a name cannot establish the requested profile. Do not broadcast a pairing request with `switch_browser`.
+- For a profile-specific action, find the pin's browser in the acting session's live list by one of two routes, then call `select_browser` with that entry's `deviceId`.
+  - **Current device ID.** The pin's `deviceId` is in the live list and the pin's `orgId` equals the acting session's Claude org ID. The owner confirmed this connection, so its display name does not matter, generated or not.
+  - **Stale device ID.** The pin's `deviceId` is not in the live list. Match the pin's `browser` to exactly one live owner-assigned name, or follow the recovery section below.
+- A generated label such as `Browser 1` depends on listing order. Neither it nor the CLI email identifies a Chrome profile or an extension account. A duplicate name, another browser as the sole result, a pin whose `orgId` differs from the session's, or a live device ID with no recorded `orgId` cannot establish the requested profile. For the last case, ask the owner to confirm the browser in this session and record it with `--remember`. Do not broadcast a pairing request with `switch_browser`.
 
 **Codex Chrome connector.** Follow the installed Chrome control skill's bootstrap and browser-selection instructions. Reuse the current Chrome binding or obtain it with `agent.browsers.get("chrome")` and read the required browser documentation. Then run this read-only probe in the same runtime:
 
@@ -70,7 +73,7 @@ Use an explicit profile key if given. Otherwise use the pin with the longest mat
 }
 ```
 
-`browser` is the Claude extension's display name. `chromeProfile` is the native Chrome profile name. `org` is the expected Claude organization name or ID. All three are expectations; report a profile known only from this map as **owner-mapped**. For example, “Claude CLI A can see Personal laptop. The map associates that name with Private. The extension did not report its signed-in email.”
+`browser` is the Claude extension's display name. `chromeProfile` is the native Chrome profile name. `org` is the expected Claude organization name or ID. `chrome-recover.mjs --remember` adds `deviceId` and `orgId`: the connection the owner confirmed and the Claude org ID of the session that saw it. It leaves `browser` out when the name is generated. All of these are expectations; a matching `deviceId` and `orgId` select the confirmed connection and leave `chromeProfile` owner-mapped; report a profile known only from this map as **owner-mapped**. For example, “Claude CLI A can see Personal laptop. The map associates that name with Private. The extension did not report its signed-in email.”
 
 To compare the local session with a pin, run the helper for the relevant CLI:
 
@@ -92,7 +95,7 @@ node "<skill directory>/scripts/chrome-recover.mjs" --error "<tool error text>" 
 ```
 
 - **Not connected:** starts Chrome in the background when it is not running, waits for the extension, and asks for a retry. If this account still sees nothing, it names the other Orca Claude account that does. Retrying cannot fix that mismatch; tell the user.
-- **Several browsers, none selected:** the pin for the target URL is the owner's choice. Call `select_browser` with its device ID instead of asking.
+- **Several browsers, none selected:** the pin for the target URL is the owner's choice when its `orgId` is this session's org. Call `select_browser` with its device ID instead of asking. A connected pin recorded under another org is not selected. A connected pin with no `orgId` needs one confirmation from the owner, recorded with `--remember`. While this session's Claude org cannot be read, no pin is selected or moved.
 - **Stale device ID:** an extension gets a new ID when it reconnects. The script moves a pin only when the match is unambiguous: an owner-assigned name matches one browser, or this is the account's only stale pin and exactly one browser is unclaimed. A pin whose browser another account can see is never moved. Otherwise ask the owner once, select the answer, and record it with `--remember <pin> <deviceId>`.
 - **No response:** retry once, then ask the owner to check the extension's side panel for a pending permission prompt.
 

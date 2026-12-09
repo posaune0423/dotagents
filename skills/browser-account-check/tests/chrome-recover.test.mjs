@@ -88,6 +88,18 @@ const failure = (tool, error, input = {}) => ({
   error,
 })
 
+const unselected = url =>
+  failure(
+    "navigate",
+    "Multiple Chrome browsers are connected to this account and none has been selected for this session.",
+    { url },
+  )
+
+const twoBrowsers = [
+  { name: "Browser 1", deviceId: WORK_BROWSER },
+  { name: "Browser 2", deviceId: LIVE_CHROME },
+]
+
 const personal = {
   auth: {
     loggedIn: true,
@@ -184,18 +196,59 @@ test("selects the owner pin for the target host when several browsers are connec
         ],
       },
     },
-    pins: { profiles: { chrome: { deviceId: LIVE_CHROME, hosts: ["example.com"] } } },
+    pins: { profiles: { chrome: { deviceId: LIVE_CHROME, orgId: "org-personal", hosts: ["example.com"] } } },
   })
-  const context = runHook(
-    env,
-    failure(
-      "navigate",
-      "Multiple Chrome browsers are connected to this account and none has been selected for this session.",
-      { url: "https://app.example.com/live" },
-    ),
-  )
+  const context = runHook(env, unselected("https://app.example.com/live"))
   assert.match(context, new RegExp(`select_browser.*${LIVE_CHROME}`))
   assert.match(context, /chrome/)
+})
+
+test("does not select a live pin that was confirmed under another Claude org", t => {
+  const pins = { profiles: { chrome: { deviceId: LIVE_CHROME, orgId: "org-work", hosts: ["example.com"] } } }
+  const { env, pinsFile } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } }, pins })
+  const context = runHook(env, unselected("https://app.example.com/live"))
+  assert.doesNotMatch(context, /call select_browser with deviceId/i)
+  assert.match(context, /org-work/)
+  assert.match(context, /Personal/)
+  assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+})
+
+test("asks for confirmation before using a live pin that records no Claude org", t => {
+  const pins = { profiles: { chrome: { deviceId: LIVE_CHROME, hosts: ["example.com"] } } }
+  const { env, pinsFile } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } }, pins })
+  const context = runHook(env, unselected("https://app.example.com/live"))
+  assert.doesNotMatch(context, /instead of asking|without asking/)
+  assert.match(context, /AskUserQuestion/)
+  assert.match(context, new RegExp(`--remember chrome ${LIVE_CHROME}`))
+  assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+})
+
+test("resolves no pin, connected or stale, while this session's Claude org is unknown", t => {
+  const noOrg = { auth: { ...personal.auth, orgId: undefined }, browsers: [{ name: "Laptop", deviceId: LIVE_CHROME }] }
+  for (const deviceId of [LIVE_CHROME, OLD_VIEWER]) {
+    const pins = { profiles: { chrome: { deviceId, browser: "Laptop", orgId: "org-work", hosts: ["example.com"] } } }
+    const { env, pinsFile } = sandbox(t, { accounts: { "": noOrg }, pins })
+    const context = runHook(env, unselected("https://app.example.com/live"))
+    assert.doesNotMatch(context, /call select_browser with/i)
+    assert.match(context, /claude auth status/)
+    assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+  }
+})
+
+test("a pin recorded with --remember for a generated browser name is selected on the next run", t => {
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins: { profiles: { chrome: { hosts: ["example.com"] } } },
+  })
+  const run = spawnSync(process.execPath, [cli, "--remember", "chrome", LIVE_CHROME], {
+    encoding: "utf8",
+    timeout: 20000,
+    env,
+  })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(JSON.parse(readFileSync(pinsFile, "utf8")).profiles.chrome.browser, undefined)
+  const context = runHook(env, unselected("https://app.example.com/live"))
+  assert.match(context, new RegExp(`call select_browser with deviceId ${LIVE_CHROME}`))
 })
 
 test("launches Chrome in the background when it is not running and asks for a retry", t => {
