@@ -56,6 +56,10 @@ test-evidence-routing:
 test-justfile-scope:
     ./scripts/tests/justfile-scope.test.sh
 
+# Skill and Claude agent frontmatter parses, and each description survives parsing intact
+test-frontmatter:
+    bun test scripts/tests/frontmatter.test.mjs
+
 # Remove ~/.codex/commands and symlink ~/.codex/prompts -> ~/.agents/commands
 link-codex-prompts:
     ./scripts/relink-codex-prompts.sh
@@ -88,4 +92,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-skills
+    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-frontmatter && just test-skills
