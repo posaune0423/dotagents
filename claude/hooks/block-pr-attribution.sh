@@ -25,7 +25,7 @@ cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 # message or grep pattern that merely mentions it is not mistaken for one.
 GH_RE='(^|[;&|(])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+(pr[[:space:]]+(create|edit)|api[^|;&]*/pulls)'
 HELPER_RE='(gh-pr-create-with-meta|pr-body-update)\.sh'
-printf '%s' "$cmd" | grep -qE "$GH_RE|$HELPER_RE" || exit 0
+grep -qE "$GH_RE|$HELPER_RE" <<<"$cmd" || exit 0
 
 deny() {
 	jq -cn --arg r "$1" '{
@@ -40,7 +40,7 @@ deny() {
 
 reason='The PR body contains the "🤖 Generated with [Claude Code](...)" footer, which this user does not want in PRs. Remove that line (and any blank line left before it) and rerun.'
 
-printf '%s' "$cmd" | grep -qE "$FOOTER_RE" && deny "$reason"
+grep -qE "$FOOTER_RE" <<<"$cmd" && deny "$reason"
 
 # Bodies passed by file are checked through the file's contents.
 while IFS= read -r path; do

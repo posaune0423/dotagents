@@ -230,7 +230,7 @@ while IFS= read -r seg; do
 	[ -n "$seg" ] || continue
 	while IFS= read -r name; do
 		[ -n "$name" ] || continue
-		if printf '%s' "$name" | grep -qE "$BLOCKED_RE"; then
+		if grep -qE "$BLOCKED_RE" <<<"$name"; then
 			deny "Branch name \"${name}\" is prefixed with an agent or tool name, which this user's global convention forbids. Use the repository's existing convention, or Git Flow: feature/<short-kebab-case>, fix/<...>, release/<...>, hotfix/<...>. Rerun with a compliant name."
 		fi
 	done <<<"$(branch_name_from_segment "$seg")"
