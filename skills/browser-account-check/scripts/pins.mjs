@@ -57,7 +57,10 @@ export function pinForDevice(map, deviceId) {
   })
 }
 
-// Resolve one pin against the browsers this account can see. A stale device id is moved only when
+// Resolve one pin against the browsers this account can see. A connected device id is the owner's
+// confirmed choice only while the Claude org recorded with it is this session's org; a pin without a
+// recorded org, or a session whose org is unknown, needs the owner's confirmation first.
+// A stale device id is moved only when
 // the answer is unambiguous: an owner-assigned name matches exactly one browser, or this is the only
 // stale pin for the account and exactly one visible browser is claimed by no other pin.
 // `elsewhere` maps device ids that other Claude accounts on this machine can see; such a pin is not
@@ -66,7 +69,11 @@ export function resolvePin(map, key, browsers, orgId, elsewhere = new Map()) {
   const pin = map.profiles[key]
   if (!pin) return { status: "unknown-pin" }
   const live = new Map(browsers.map(browser => [browser.deviceId, browser]))
-  if (pin.deviceId && live.has(pin.deviceId)) return { status: "live", deviceId: pin.deviceId }
+  if (pin.deviceId && live.has(pin.deviceId)) {
+    if (pin.orgId && orgId && pin.orgId !== orgId) return { status: "org-mismatch", deviceId: pin.deviceId }
+    if (!pin.orgId || !orgId) return { status: "unconfirmed", deviceId: pin.deviceId }
+    return { status: "live", deviceId: pin.deviceId }
+  }
   if (elsewhere.has(pin.deviceId)) return { status: "other-account", where: elsewhere.get(pin.deviceId) }
   if (pin.orgId && orgId && pin.orgId !== orgId) return { status: "other-account", where: { orgId: pin.orgId } }
   if (pin.browser && !GENERATED_NAME.test(pin.browser)) {
