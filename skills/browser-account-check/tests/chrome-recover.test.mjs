@@ -1,71 +1,15 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
+import { LIVE_CHROME, NEW_VIEWER, OLD_VIEWER, WORK_BROWSER, personal, sandbox, twoBrowsers, work } from "./sandbox.mjs"
+
 const cli = fileURLToPath(new URL("../scripts/chrome-recover.mjs", import.meta.url))
-
-const OLD_VIEWER = "00000000-0000-4000-8000-000000000001"
-const LIVE_CHROME = "00000000-0000-4000-8000-000000000002"
-const NEW_VIEWER = "00000000-0000-4000-8000-000000000003"
-const WORK_BROWSER = "00000000-0000-4000-8000-000000000004"
-
-// A fake `claude` that answers `auth status` and the Claude in Chrome MCP inventory
-// per CLAUDE_CONFIG_DIR, plus fake `pgrep` / `open` that record whether Chrome was launched.
-function sandbox(t, { accounts, chromeRunning = true, pins }) {
-  const dir = mkdtempSync(join(tmpdir(), "chrome-recover-"))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const bin = join(dir, "bin")
-  mkdirSync(bin)
-  writeFileSync(
-    join(bin, "claude"),
-    `#!/usr/bin/env node
-const accounts = JSON.parse(process.env.STUB_ACCOUNTS)
-const account = accounts[process.env.CLAUDE_CONFIG_DIR || ""] || { auth: { loggedIn: false }, browsers: [] }
-if (process.argv.slice(2).join(" ") === "auth status --json") {
-  console.log(JSON.stringify(account.auth))
-} else if (process.argv[2] === "--claude-in-chrome-mcp") {
-  require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
-    const { id, method, params } = JSON.parse(line)
-    if (method === "notifications/initialized") return
-    let result
-    if (method === "initialize") result = { protocolVersion: params.protocolVersion, serverInfo: { name: "Claude in Chrome" } }
-    else if (method === "tools/list") result = { tools: [{ name: "list_connected_browsers" }] }
-    else if (method === "tools/call") result = { content: [{ type: "text", text: JSON.stringify(account.browsers) }] }
-    else process.exit(1)
-    console.log(JSON.stringify({ jsonrpc: "2.0", id, result }))
-  })
-} else process.exit(1)
-`,
-    { mode: 0o755 },
-  )
-  const launched = join(dir, "launched")
-  writeFileSync(join(bin, "pgrep"), `#!/bin/sh\n[ -f "${launched}" ] && exit 0\nexit ${chromeRunning ? 0 : 1}\n`, {
-    mode: 0o755,
-  })
-  writeFileSync(join(bin, "open"), `#!/bin/sh\necho "$@" > "${launched}"\n`, { mode: 0o755 })
-  const profilesRoot = join(dir, "claude-profiles")
-  for (const configDir of Object.keys(accounts)) if (configDir) mkdirSync(configDir, { recursive: true })
-  const pinsFile = join(dir, "browser-profiles.json")
-  if (pins) writeFileSync(pinsFile, JSON.stringify(pins, null, 2))
-  const inherited = { ...process.env }
-  delete inherited.CLAUDE_CONFIG_DIR
-  const env = {
-    ...inherited,
-    PATH: `${bin}:${process.env.PATH}`,
-    STUB_ACCOUNTS: JSON.stringify(accounts),
-    BROWSER_PROFILES_FILE: pinsFile,
-    CLAUDE_PROFILES_ROOT: profilesRoot,
-    CHROME_RECOVER_STATE_DIR: join(dir, "state"),
-    CHROME_RECOVER_WAIT_MS: "0",
-    CHROME_RECOVER_FORCE_PLATFORM: "darwin",
-  }
-  return { dir, env, pinsFile, launched, profilesRoot }
-}
 
 function runHook(env, payload) {
   const run = spawnSync(process.execPath, [cli, "--hook"], {
@@ -94,24 +38,6 @@ const unselected = url =>
     "Multiple Chrome browsers are connected to this account and none has been selected for this session.",
     { url },
   )
-
-const twoBrowsers = [
-  { name: "Browser 1", deviceId: WORK_BROWSER },
-  { name: "Browser 2", deviceId: LIVE_CHROME },
-]
-
-const personal = {
-  auth: {
-    loggedIn: true,
-    authMethod: "claude.ai",
-    email: "me@example.org",
-    orgId: "org-personal",
-    orgName: "Personal",
-  },
-}
-const work = {
-  auth: { loggedIn: true, authMethod: "claude.ai", email: "me@example.org", orgId: "org-work", orgName: "Work" },
-}
 
 test("ignores browser errors that are not about the connection", t => {
   const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: [] } } })
@@ -316,6 +242,79 @@ test("never moves a pin whose browser is connected to another Claude account", t
   assert.doesNotMatch(context, new RegExp(`select_browser with deviceId ${WORK_BROWSER}`))
   assert.match(context, /another Claude account/)
   assert.match(context, /Personal/)
+})
+
+const unresponsive = failure("navigate", "The Chrome extension did not respond in time. It may be offline or asleep.", {
+  url: "https://app.example.com/live",
+})
+const pageRead = {
+  hook_event_name: "PostToolUse",
+  tool_name: "mcp__claude-in-chrome__get_page_text",
+  tool_input: {},
+  tool_response: [{ type: "text", text: "page text" }],
+}
+const inventoryRead = {
+  hook_event_name: "PostToolUse",
+  tool_name: "mcp__claude-in-chrome__list_connected_browsers",
+  tool_input: {},
+  tool_response: [{ type: "text", text: "[]" }],
+}
+
+test("the second identical failure in a session is BLOCKED with one line to ask the owner", t => {
+  const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } } })
+  const first = runHook(env, unresponsive)
+  assert.match(first, /Retry once/)
+  assert.doesNotMatch(first, /BLOCKED/)
+  for (const again of [runHook(env, unresponsive), runHook(env, unresponsive)]) {
+    assert.match(again, /^Claude in Chrome BLOCKED \(unresponsive/)
+    assert.match(again, /Ask the owner: .*side panel/)
+    assert.match(again, /did not respond in time/)
+    assert.doesNotMatch(again, /[Rr]etry (once|now|the same)/)
+  }
+})
+
+test("failures are counted per session and per kind", t => {
+  const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } } })
+  runHook(env, unresponsive)
+  assert.doesNotMatch(runHook(env, { ...unresponsive, session_id: "s2" }), /BLOCKED/)
+  assert.doesNotMatch(runHook(env, unselected("https://app.example.com/live")), /BLOCKED/)
+  assert.match(runHook(env, unresponsive), /BLOCKED/)
+})
+
+test("a page call that works clears the count, a connection listing does not", t => {
+  const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } } })
+  runHook(env, unresponsive)
+  runHook(env, inventoryRead)
+  assert.match(runHook(env, unresponsive), /BLOCKED/)
+  runHook(env, pageRead)
+  assert.doesNotMatch(runHook(env, unresponsive), /BLOCKED/)
+})
+
+test("--error counts failures only when the caller names its session", t => {
+  const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } } })
+  const run = (...extra) =>
+    spawnSync(process.execPath, [cli, "--error", unresponsive.error, ...extra], {
+      encoding: "utf8",
+      timeout: 20000,
+      env,
+    }).stdout
+  assert.doesNotMatch(run(), /BLOCKED/)
+  assert.doesNotMatch(run(), /BLOCKED/)
+  assert.doesNotMatch(run("--session", "codex-1"), /BLOCKED/)
+  assert.match(run("--session", "codex-1"), /BLOCKED/)
+})
+
+test("an owner answer recorded with --remember lets the same failure be diagnosed again", t => {
+  const { env } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins: { profiles: { chrome: { hosts: ["example.com"] } } },
+  })
+  runHook(env, unselected("https://app.example.com/live"))
+  const run = spawnSync(process.execPath, [cli, "--remember", "chrome", LIVE_CHROME], { encoding: "utf8", env })
+  assert.equal(run.status, 0, run.stderr)
+  const context = runHook(env, unselected("https://app.example.com/live"))
+  assert.doesNotMatch(context, /BLOCKED/)
+  assert.match(context, new RegExp(`call select_browser with deviceId ${LIVE_CHROME}`))
 })
 
 test("--remember records a confirmed browser for a pin", t => {
