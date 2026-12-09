@@ -1,7 +1,7 @@
 # ===================== Base Config =====================
 # ローカルでは ~/.codex/config.toml とマージするか、notify / projects / MCP のパスを環境に合わせて追記してください。
 
-model = "gpt-6-astra"
+model = "gpt-6.2-astra"
 model_reasoning_effort = "medium"
 model_context_window = 872000
 model_auto_compact_token_limit = 610000
