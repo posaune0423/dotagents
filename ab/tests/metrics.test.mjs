@@ -91,6 +91,23 @@ test("claude: an error result is not completed", () => {
   assert.equal(m.error, "error_max_budget_usd")
 })
 
+test("claude: a usage limit is reported with its API status", () => {
+  const m = claudeMetrics(
+    [
+      {
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        api_error_status: 429,
+        result: "You've hit your 5-hour limit",
+      },
+    ],
+    paths,
+  )
+  assert.equal(m.completed, false)
+  assert.match(m.error, /^api 429: You've hit/)
+})
+
 test("codex: commands, exit codes and usage; cost stays unmeasured", () => {
   const events = [
     {

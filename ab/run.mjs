@@ -81,6 +81,8 @@ async function executeRun(job, ctx) {
   const done = path.join(dir, "metrics.json")
   if (fs.existsSync(done) && JSON.parse(fs.readFileSync(done, "utf8")).valid) return
   for (let attempt = 1; attempt <= 2; attempt++) {
+    // Out of usage: every further run would fail the same way. Leave them for a resume with --out.
+    if (ctx.halted) return
     fs.rmSync(dir, { recursive: true, force: true })
     fs.mkdirSync(dir, { recursive: true })
     const name = pickName(ctx.rand, ctx.names)
@@ -141,6 +143,11 @@ async function executeRun(job, ctx) {
       } · ${(exec.wallMs / 1000).toFixed(0)}s · $${(metrics.costUsd ?? 0).toFixed(2)}`,
     )
     if (valid) return
+    if (/^api (429|401|403)\b/.test(metrics.error ?? "")) {
+      if (!ctx.halted) log(`stopping: ${metrics.error}. Re-run with --out ${ctx.out} to resume.`)
+      ctx.halted = true
+      return
+    }
   }
 }
 
@@ -152,8 +159,18 @@ async function runJudge(out, opts) {
   for (const agent of manifest.agents) {
     for (const task of tasks) {
       const runs = results.runs.filter(r => r.agent === agent && r.task === task.id && r.metrics.valid)
-      if (runs.length && !fs.existsSync(path.join(out, "judge", `${task.id}__${agent}`, "result.json")))
+      // A group is judged once over all its runs; when a resume added runs, judge it again.
+      const dir = path.join(out, "judge", `${task.id}__${agent}`)
+      const labels = path.join(dir, "labels.json")
+      const judged =
+        fs.existsSync(path.join(dir, "result.json")) && fs.existsSync(labels)
+          ? Object.values(JSON.parse(fs.readFileSync(labels, "utf8")))
+          : []
+      const same = judged.length === runs.length && runs.every(r => judged.includes(r.id))
+      if (runs.length && !same) {
+        fs.rmSync(dir, { recursive: true, force: true })
         groups.push({ agent, task, runs })
+      }
     }
   }
   await pool(groups, 3, async g => {

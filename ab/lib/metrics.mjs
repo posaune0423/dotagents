@@ -149,7 +149,12 @@ export function claudeMetrics(events, paths = {}) {
     }
     if (ev.type === "result") {
       m.completed = ev.subtype === "success" && ev.is_error !== true
-      if (!m.completed) m.error = ev.subtype ?? "error"
+      if (!m.completed) {
+        // An API failure arrives as subtype "success" with is_error; keep the status so callers can tell a usage limit apart.
+        m.error = ev.api_error_status
+          ? `api ${ev.api_error_status}: ${String(ev.result ?? "").slice(0, 120)}`
+          : (ev.subtype ?? "error")
+      }
       m.turns = ev.num_turns ?? null
       m.costUsd = ev.total_cost_usd ?? null
       m.apiDurationMs = ev.duration_ms ?? null
