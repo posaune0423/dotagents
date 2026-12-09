@@ -240,7 +240,9 @@ plugin の導入は `orca plugin install "$PWD/orca/plugins/account-router"`（�
 
 Claude in Chrome の接続先は、Claude Code、Codex、通常のターミナルのどこからでも、`node skills/browser-account-check/scripts/claude-browsers.mjs` を実行して確認できます。ローカルの Claude CLI で取得したアカウントと、そのアカウントから現在見える拡張の表示名を返します。拡張自身のログイン情報と Chrome のプロファイル名は一覧 API から取得できないため、出力は `null` です。
 
-Claude in Chrome の呼び出しが失敗したときは、`skills/browser-account-check/scripts/chrome-recover.mjs` が Claude Code の hook として原因を判定し、次の手を Claude に渡します。Chrome が起動していなければ裏で起動し、古くなった deviceId の pin は対応が一意なときだけ付け替え、別アカウントにしか見えないブラウザは代用しません。hook の登録方法は [browser-account-check](skills/browser-account-check/SKILL.md) にあります。
+Claude in Chrome の呼び出しが失敗したときは、`skills/browser-account-check/scripts/chrome-recover.mjs` が Claude Code の hook として原因を判定し、次の手を Claude に渡します。Chrome が起動していなければ裏で起動し、古くなった deviceId の pin は対応が一意なときだけ付け替え、別アカウントにしか見えないブラウザは代用しません。同じ失敗がセッション内で 2 回続いたら `BLOCKED` を返し、所有者に確認する内容を 1 行で示します。hook の登録方法は [references/claude-hook.md](skills/browser-account-check/references/claude-hook.md) にあります。
+
+ログイン済みの操作に使うブラウザは `node skills/browser-account-check/scripts/pins.mjs resolve --url <URL>` が決めます。`live` / `repaired` なら返った `deviceId` を選び、`blocked` なら理由（pin なし・候補が複数・アカウント不一致）を添えて止まります。
 
 Codex の Chrome コネクタを使う場合は、セッション内で Chrome の応答を確認し、その接続 ID に対応する `profileName` を照合します。Claude in Chrome と Codex の接続は個別に確認できます。プロファイルの登録方法、接続先が複数ある場合の選び方、取得できる項目は [browser-account-check](skills/browser-account-check/SKILL.md) にあります。
 

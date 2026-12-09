@@ -32,10 +32,10 @@ retrieval yourself and never hand the task to another agent, even one with this 
 
 ## Profile resolution
 
-Follow the shared `browser-account-check` skill. Use its pin map to resolve the target URL and
-its Claude in Chrome procedure in this session. Select only a unique matching live browser.
-If the requested profile cannot be identified, return `BLOCKED` with the expected profile and
-the browser names you saw. The caller can record a pin after the owner confirms the mapping.
+Follow the shared `browser-account-check` skill. Run its resolver
+(`scripts/pins.mjs resolve --url <target>`) in this session and call `select_browser` with the
+`deviceId` it returns. On `blocked`, return `BLOCKED` with the resolver's `reason` and `detail`
+and do not pick a browser yourself. The caller can record a pin after the owner confirms the mapping.
 
 ## Constraints
 

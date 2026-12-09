@@ -1,8 +1,11 @@
 // Owner-confirmed map from sites to Claude in Chrome extension instances (local, never committed).
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+//   pins.mjs resolve (--url <u> | --profile <key>)   Which connected browser a signed-in action may use
+import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { fileURLToPath } from "node:url"
+import { listBrowsers, probeOtherAccounts, sessionAccount } from "./inventory.mjs"
 
 // Display names that the extension generates from connection order; they do not identify a profile.
 const GENERATED_NAME = /^Browser \d+$/
@@ -91,7 +94,7 @@ export function resolvePin(map, key, browsers, orgId, elsewhere = new Map()) {
   if (stale.length === 1 && unclaimed.length === 1) {
     return { status: "repaired", deviceId: unclaimed[0].deviceId, reason: "only-candidate" }
   }
-  return { status: "ambiguous", candidates: unclaimed.length ? unclaimed : browsers }
+  return { status: "ambiguous", candidates: unclaimed }
 }
 
 export function rememberPin(file, map, key, browser, orgId) {
@@ -105,4 +108,100 @@ export function rememberPin(file, map, key, browser, orgId) {
   const next = { ...map, profiles: { ...map.profiles, [key]: pin } }
   savePins(file, next)
   return next
+}
+
+// Device ids that other Claude accounts on this machine can see, probed only when a pin is not live here.
+export async function browsersElsewhere(map, key, browsers, env = process.env) {
+  const deviceId = map.profiles[key]?.deviceId
+  if (!deviceId || browsers.some(b => b.deviceId === deviceId)) return new Map()
+  const elsewhere = new Map()
+  for (const other of await probeOtherAccounts(env)) {
+    for (const browser of other.browsers) elsewhere.set(browser.deviceId, other)
+  }
+  return elsewhere
+}
+
+const orgLabel = account => account?.orgName || account?.orgId || "unknown"
+
+// The one answer a signed-in action needs: use this device id, or stop for one of three reasons.
+//   no-match          no pin covers the target, or no connected browser can be the pin's
+//   ambiguous         more than one browser or pin could match
+//   account-mismatch  the pin's Claude org is not, or cannot be shown to be, this session's
+export async function resolveTarget({ url, profile }, env = process.env) {
+  const file = pinsPath(env)
+  const map = loadPins(file)
+  const key = profile ?? (url ? pinForUrl(map, url) : map.default)
+  const blocked = (reason, detail, extra = {}) => ({
+    status: "blocked",
+    deviceId: null,
+    pin: key ?? null,
+    reason,
+    detail,
+    ...extra,
+  })
+  if (!key || !map.profiles[key]) {
+    return blocked("no-match", `no pin in ${file} covers ${profile ? `profile '${profile}'` : url || "the default"}`)
+  }
+  const account = sessionAccount(env)
+  const inventory = await listBrowsers(env)
+  const browsers = inventory.browsers ?? []
+  const elsewhere = await browsersElsewhere(map, key, browsers, env)
+  const resolved = resolvePin(map, key, browsers, account?.orgId, elsewhere)
+  const pin = map.profiles[key]
+  switch (resolved.status) {
+    case "live":
+      return { status: "live", deviceId: resolved.deviceId, pin: key, reason: "device-id" }
+    case "repaired":
+      rememberPin(
+        file,
+        map,
+        key,
+        browsers.find(b => b.deviceId === resolved.deviceId),
+        account?.orgId,
+      )
+      return { status: "repaired", deviceId: resolved.deviceId, pin: key, reason: resolved.reason }
+    case "org-mismatch":
+      return blocked(
+        "account-mismatch",
+        `pin '${key}' was confirmed under Claude org ${pin.orgId}; this session is ${orgLabel(account)}`,
+      )
+    case "other-account":
+      return blocked(
+        "account-mismatch",
+        `pin '${key}' is connected to another Claude account (${resolved.where.account ? orgLabel(resolved.where.account) : resolved.where.orgId}); this session is ${orgLabel(account)}`,
+      )
+    case "unknown-session-org":
+      return blocked("account-mismatch", "this session's Claude org could not be read (check `claude auth status`)")
+    case "unconfirmed":
+      return blocked(
+        "account-mismatch",
+        `pin '${key}' records no Claude org for deviceId ${resolved.deviceId}; the owner confirms it once with chrome-recover.mjs --remember ${key} ${resolved.deviceId}`,
+      )
+    default:
+      if (!resolved.candidates.length) {
+        return blocked(
+          "no-match",
+          browsers.length
+            ? `pin '${key}' is not connected and every connected browser belongs to another pin`
+            : `pin '${key}' is not connected; this account (${orgLabel(account)}) sees no browser (${inventory.status})`,
+        )
+      }
+      return blocked("ambiguous", `pin '${key}' is not connected and more than one browser or pin could match`, {
+        candidates: resolved.candidates.map(({ name, deviceId }) => ({ name, deviceId })),
+      })
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2)
+  const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
+  const target = { url: option("--url"), profile: option("--profile") }
+  if (args[0] !== "resolve" || (!target.url && !target.profile)) {
+    console.error("usage: pins.mjs resolve (--url <url> | --profile <key>)")
+    process.exitCode = 1
+  } else {
+    const verdict = await resolveTarget(target)
+    console.log(JSON.stringify(verdict))
+    if (verdict.status === "blocked") process.exitCode = 2
+  }
 }
