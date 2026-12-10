@@ -1,0 +1,22 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="fail" name="fail">
+    <mxGraphModel>
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="nofont" parent="1" vertex="1" value="Collector" style="rounded=1;fillColor=#ddf4ff;strokeColor=#0969da;">
+          <mxGeometry x="20" y="40" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="nofill" parent="1" vertex="1" value="Store" style="rounded=1;fontColor=#111111;">
+          <mxGeometry x="300" y="40" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="note" parent="1" vertex="1" value="free text" style="text;fontColor=#111111;">
+          <mxGeometry x="20" y="140" width="120" height="20" as="geometry"/>
+        </mxCell>
+        <mxCell id="flow" parent="1" edge="1" source="nofont" target="nofill" value="writes" style="endArrow=block;fontColor=#111111;">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

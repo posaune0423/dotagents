@@ -7,6 +7,7 @@
 主要な構成要素と、その間のデータや呼び出しの流れを1つの図で示す。
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ddf4ff", "primaryTextColor": "#111111", "primaryBorderColor": "#0969da", "lineColor": "#6e7781", "textColor": "#111111", "edgeLabelBackground": "#ffffff", "tertiaryColor": "#ffffff", "clusterBkg": "#f6f8fa", "titleColor": "#111111"}}}%%
 flowchart LR
 ```
 
