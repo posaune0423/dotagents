@@ -24,19 +24,19 @@
 
 ## リポジトリ構成（概要）
 
-| パス         | 内容                                                                                                                                                                                                                                                               |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `skills/`    | エージェントスキル（SSoT）                                                                                                                                                                                                                                         |
-| `rules/`     | ルール（`.mdc` など）                                                                                                                                                                                                                                              |
-| `commands/`  | Cursor / エージェント向けコマンド定義                                                                                                                                                                                                                              |
-| `schedules/` | Codex / Claudeなどで共通利用するscheduled task定義。home配下へsymlinkせず、各providerへ明示的に反映する                                                                                                                                                            |
-| `scripts/`   | リンク・同期・検証シェル                                                                                                                                                                                                                                           |
-| `justfile`   | 上記スクリプトと開発タスクのエントリポイント                                                                                                                                                                                                                       |
-| `.envrc`     | （任意）[direnv](https://direnv.net/) 用。`use flake` で devShell を自動適用                                                                                                                                                                                       |
-| `codex/`     | 共通global instructionの日本語正典`AGENTS-ja.md`と英訳runtime`AGENTS.md`、Codex subagent、hook、共有ベース設定。`config.toml`はreferenceであり、`~/.codex/config.toml`はhome固有のまま管理する                                                                     |
-| `claude/`    | Claude Code用global instruction bridge、subagent定義、hook（`~/.claude/hooks` へlinkされる。空でもdirectoryは保持する）、共有設定のreference。`~/.claude/settings.json` は自動linkしない（hookを登録する場合は `claude/settings.template.json` の `hooks` に置く） |
-| `gemini/`    | Gemini CLI用global instruction bridge                                                                                                                                                                                                                              |
-| `orca/`      | Orca plugin。`plugins/account-router` は repository owner ごとに Claude Code / Codex のアカウントを切り替える                                                                                                                                                      |
+| パス         | 内容                                                                                                                                                                                                                                                         |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `skills/`    | エージェントスキル（SSoT）                                                                                                                                                                                                                                   |
+| `rules/`     | ルール（`.mdc` など）                                                                                                                                                                                                                                        |
+| `commands/`  | Cursor / エージェント向けコマンド定義                                                                                                                                                                                                                        |
+| `schedules/` | Codex / Claudeなどで共通利用するscheduled task定義。home配下へsymlinkせず、各providerへ明示的に反映する                                                                                                                                                      |
+| `scripts/`   | リンク・同期・検証シェル                                                                                                                                                                                                                                     |
+| `justfile`   | 上記スクリプトと開発タスクのエントリポイント                                                                                                                                                                                                                 |
+| `.envrc`     | （任意）[direnv](https://direnv.net/) 用。`use flake` で devShell を自動適用                                                                                                                                                                                 |
+| `codex/`     | 共通global instructionの日本語正典`AGENTS-ja.md`と英訳runtime`AGENTS.md`、Codex subagent、hook、共有ベース設定。`config.toml`はreferenceであり、`~/.codex/config.toml`はhome固有のまま管理する                                                               |
+| `claude/`    | Claude Code用global instruction bridge、subagent定義、hook（`~/.claude/hooks` へlinkされる。空でもdirectoryは保持する）、共有設定のreference。`~/.claude/settings.json` は自動linkしない（hookの登録もhome側の `~/.claude/settings.json` の `hooks` で行う） |
+| `gemini/`    | Gemini CLI用global instruction bridge                                                                                                                                                                                                                        |
+| `orca/`      | Orca plugin。`plugins/account-router` は repository owner ごとに Claude Code / Codex のアカウントを切り替える                                                                                                                                                |
 
 ## 設計
 
@@ -171,12 +171,16 @@ just verify-project /path/to/your-project
 
 Codex のブランチ名ガードは `codex/hooks.json` から同じ `~/.claude/hooks/block-agent-branch-prefix.sh` を呼びます。
 標準の `--tool-links` 設定は Codex と Claude の hooks ディレクトリを両方 link するため、スクリプトを二重管理しません。
+Codex だけで使う hook は `codex/hooks/*.sh` に置き、同じく `codex/hooks.json` に登録します。
 Codex 側では新しいフックを `/hooks` で確認・承認してから使います。
 
-| hook                           | event                           | 役割                                                             |
-| ------------------------------ | ------------------------------- | ---------------------------------------------------------------- |
-| `worktree-git-wt.sh`           | WorktreeCreate / WorktreeRemove | Claude Code の worktree ライフサイクルを `git wt` に委譲する     |
-| `block-agent-branch-prefix.sh` | PreToolUse (Bash)               | `claude/` `codex/` 等の agent 名 prefix を持つ branch 作成を拒否 |
+| hook                                      | event                          | 役割                                                                                                           |
+| ----------------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `block-agent-branch-prefix.sh`            | PreToolUse (Bash)              | `claude/` `codex/` 等の agent 名 prefix を持つ branch 作成を拒否                                               |
+| `block-pr-attribution.sh`                 | PreToolUse (Bash)              | 本文に「Generated with Claude Code」フッターを含む PR の作成・編集（`gh pr create` / `gh pr edit` など）を拒否 |
+| `user_prompt_submit_proactive_context.sh` | UserPromptSubmit（Codex のみ） | `evidence-work` へのルーティング補助を追加コンテキストとして差し込む                                           |
+
+`claude/hooks/` と `codex/hooks/` の `*.sh` とこの表の対応は `just test-readme-hooks`（`just check` に含まれる）で検査します。hook を追加・削除したら表も更新します。
 
 `block-agent-branch-prefix.sh` の設計:
 

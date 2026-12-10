@@ -56,6 +56,10 @@ test-evidence-routing:
 test-justfile-scope:
     ./scripts/tests/justfile-scope.test.sh
 
+# README hook table lists exactly the hook scripts in claude/hooks and codex/hooks
+test-readme-hooks:
+    ./scripts/tests/readme-hook-table.test.sh
+
 # Skill and Claude agent frontmatter parses, and each description survives parsing intact
 test-frontmatter:
     bun test scripts/tests/frontmatter.test.mjs
@@ -100,4 +104,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-frontmatter && just test-skills && just test-ab
+    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab
