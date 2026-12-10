@@ -1,6 +1,20 @@
 {
   "version": 1,
   "skills": {
+    "cf-cli": {
+      "source": "cloudflare/skills",
+      "sourceType": "github",
+      "ref": "a1a43d22585ad23bc4e51dc45dd70be030315939",
+      "skillPath": "skills/cf-cli/SKILL.md",
+      "computedHash": "5814890eef67e07c14a75308b8f4c8ce085fb3a032a659731d7066ee7187a52b"
+    },
+    "cloudflare": {
+      "source": "cloudflare/skills",
+      "sourceType": "github",
+      "ref": "a1a43d22585ad23bc4e51dc45dd70be030315939",
+      "skillPath": "skills/cloudflare/SKILL.md",
+      "computedHash": "d860bd6cc3828b3ae88766d23fd8b551d5ce83eaa4de1bfcbca27ca938eca8d1"
+    },
     "code-review": {
       "source": "git@github.com:coderabbitai/skills.git",
       "sourceType": "git",
@@ -94,6 +108,13 @@
       "sourceType": "git",
       "skillPath": "skills/shadcn/SKILL.md",
       "computedHash": "f11752afe167097fa01e8e04feffc869099792f05bf56fd6ff0367da002c7587"
+    },
+    "wrangler": {
+      "source": "cloudflare/skills",
+      "sourceType": "github",
+      "ref": "a1a43d22585ad23bc4e51dc45dd70be030315939",
+      "skillPath": "skills/wrangler/SKILL.md",
+      "computedHash": "6e431b3ca4d91547e3d1a224bfd5e725e54843cff3537aca48ea455a81bf7e88"
     },
     "you-might-not-need-an-effect": {
       "source": "git@github.com:ryoppippi/dotfiles.git",
