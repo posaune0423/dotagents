@@ -28,13 +28,20 @@ function savePins(file, map) {
   renameSync(tmp, file)
 }
 
+// `default` is one pin key, or keys by Claude org id with an optional "*" fallback.
+export function defaultPin(map, orgId) {
+  const fallback = map.default
+  if (typeof fallback !== "object" || fallback === null) return fallback
+  return (orgId && fallback[orgId]) || fallback["*"]
+}
+
 // Longest pin host wins; "example.com" covers "app.example.com", and a path must match whole segments.
-export function pinForUrl(map, url) {
+export function pinForUrl(map, url, orgId) {
   let target
   try {
     target = new URL(url)
   } catch {
-    return map.default
+    return defaultPin(map, orgId)
   }
   let best
   let bestLength = -1
@@ -50,7 +57,7 @@ export function pinForUrl(map, url) {
       }
     }
   }
-  return best ?? map.default
+  return best ?? defaultPin(map, orgId)
 }
 
 export function pinForDevice(map, deviceId) {
@@ -130,7 +137,8 @@ const orgLabel = account => account?.orgName || account?.orgId || "unknown"
 export async function resolveTarget({ url, profile }, env = process.env) {
   const file = pinsPath(env)
   const map = loadPins(file)
-  const key = profile ?? (url ? pinForUrl(map, url) : map.default)
+  const account = sessionAccount(env)
+  const key = profile ?? (url ? pinForUrl(map, url, account?.orgId) : defaultPin(map, account?.orgId))
   const blocked = (reason, detail, extra = {}) => ({
     status: "blocked",
     deviceId: null,
@@ -142,7 +150,6 @@ export async function resolveTarget({ url, profile }, env = process.env) {
   if (!key || !map.profiles[key]) {
     return blocked("no-match", `no pin in ${file} covers ${profile ? `profile '${profile}'` : url || "the default"}`)
   }
-  const account = sessionAccount(env)
   const inventory = await listBrowsers(env)
   const browsers = inventory.browsers ?? []
   const elsewhere = await browsersElsewhere(map, key, browsers, env)

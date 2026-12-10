@@ -129,6 +129,19 @@ test("selects the owner pin for the target host when several browsers are connec
   assert.match(context, /chrome/)
 })
 
+test("without a target URL, selects the default pin for this session's Claude org", t => {
+  const pins = {
+    default: { "org-work": "work", "*": "private" },
+    profiles: {
+      private: { deviceId: LIVE_CHROME, orgId: "org-personal", hosts: ["example.com"] },
+      work: { deviceId: WORK_BROWSER, orgId: "org-work", hosts: [] },
+    },
+  }
+  const { env } = sandbox(t, { accounts: { "": { ...work, browsers: twoBrowsers } }, pins })
+  const context = runHook(env, unselected(undefined))
+  assert.match(context, new RegExp(`select_browser.*${WORK_BROWSER}`))
+})
+
 test("does not select a live pin that was confirmed under another Claude org", t => {
   const pins = { profiles: { chrome: { deviceId: LIVE_CHROME, orgId: "org-work", hosts: ["example.com"] } } }
   const { env, pinsFile } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } }, pins })

@@ -133,3 +133,59 @@ test("blocked: the pinned browser is connected to another Claude account on this
   assert.match(verdict.detail, /Personal/)
   assert.deepEqual(pinsOf(pinsFile), pins)
 })
+
+const UNMAPPED = "https://unmapped.example.net/page"
+const twoOrgPins = defaultPin => ({
+  default: defaultPin,
+  profiles: {
+    private: { deviceId: LIVE_CHROME, orgId: "org-personal", hosts: ["example.com"] },
+    work: { deviceId: WORK_BROWSER, orgId: "org-work", hosts: [] },
+  },
+})
+const sessions = {
+  personal: { ...personal, browsers: twoBrowsers },
+  work: { ...work, browsers: [{ name: "Browser 1", deviceId: WORK_BROWSER }] },
+}
+const verdictFor = (t, session, defaultPin) => {
+  const { env } = sandbox(t, { accounts: { "": sessions[session] }, pins: twoOrgPins(defaultPin) })
+  const { status, pin, reason } = resolve(env, "--url", UNMAPPED)
+  return { status, pin, reason }
+}
+
+test("a string default sends every unmapped host to that pin, and another org's session is still blocked", t => {
+  assert.deepEqual(verdictFor(t, "personal", "private"), { status: "live", pin: "private", reason: "device-id" })
+  assert.deepEqual(verdictFor(t, "work", "private"), { status: "blocked", pin: "private", reason: "account-mismatch" })
+})
+
+test("a per-org default picks the session org's pin for an unmapped host", t => {
+  const byOrg = { "org-work": "work", "org-personal": "private" }
+  assert.deepEqual(verdictFor(t, "work", byOrg), { status: "live", pin: "work", reason: "device-id" })
+  assert.deepEqual(verdictFor(t, "personal", byOrg), { status: "live", pin: "private", reason: "device-id" })
+})
+
+test("a per-org default falls back to '*' for an org it does not list, and to no-match without one", t => {
+  assert.deepEqual(verdictFor(t, "work", { "org-other": "private", "*": "work" }), {
+    status: "live",
+    pin: "work",
+    reason: "device-id",
+  })
+  assert.deepEqual(verdictFor(t, "work", { "org-personal": "private" }), {
+    status: "blocked",
+    pin: null,
+    reason: "no-match",
+  })
+})
+
+test("a per-org default does not weaken the org check: a pin confirmed under another org stays blocked", t => {
+  const pins = twoOrgPins({ "org-work": "private" })
+  const { env } = sandbox(t, { accounts: { "": { ...work, browsers: twoBrowsers } }, pins })
+  const verdict = resolve(env, "--url", UNMAPPED)
+  assert.deepEqual(
+    { status: verdict.status, pin: verdict.pin, reason: verdict.reason },
+    {
+      status: "blocked",
+      pin: "private",
+      reason: "account-mismatch",
+    },
+  )
+})
