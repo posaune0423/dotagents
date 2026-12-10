@@ -56,10 +56,6 @@ fast_default_opt_out = true
 source_type = "git"
 source = "https://github.com/anthropics/claude-plugins-official.git"
 
-[marketplaces.cloudflare]
-source_type = "git"
-source = "https://github.com/cloudflare/skills.git"
-
 [marketplaces.cursor-plugins]
 source_type = "git"
 source = "https://github.com/cursor/plugins.git"
@@ -102,9 +98,6 @@ enabled = true
 enabled = true
 
 # 外部marketplaceのplugin
-[plugins."cloudflare@cloudflare"]
-enabled = true
-
 [plugins."feature-dev@claude-plugins-official"]
 enabled = true
 

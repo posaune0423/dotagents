@@ -8,14 +8,12 @@
   "model": "fable",
   "enabledPlugins": {
     "lua-lsp@claude-plugins-official": true,
-    "coderabbit@coderabbit": true,
     "scheduler@claude-scheduler": true,
     "feature-dev@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true,
     "rust-analyzer-lsp@claude-plugins-official": true,
     "codex@openai-codex": true,
-    "pstack@cursor-plugins": true,
-    "cloudflare@cloudflare": true
+    "pstack@cursor-plugins": true
   },
   "extraKnownMarketplaces": {
     "anthropic-agent-skills": {
@@ -36,12 +34,6 @@
         "repo": "cursor/plugins"
       },
       "autoUpdate": true
-    },
-    "cloudflare": {
-      "source": {
-        "source": "github",
-        "repo": "cloudflare/skills"
-      }
     }
   },
   "effortLevel": "high",
