@@ -102,3 +102,13 @@ test("the CLI exits 0 on passing files and 1 with FAIL lines otherwise", () => {
   expect(json.text).toBe("4/4")
   expect(run().status).toBe(2)
 })
+
+test("an optional pair is checked only when its surface is set", () => {
+  const flow = `${HEADER.replace('"textColor"', '"nodeTextColor": "#111111", "textColor"')}\nflowchart LR\n  a --> b`
+  expect(failing(checkMermaid(flow, "x"))).toEqual([])
+})
+
+test("a malformed init directive is reported, not thrown", () => {
+  const checks = checkMermaid('%%{init: {"theme": "base", }}%%\nflowchart LR\n  a --> b', "x")
+  expect(failing(checks).find(c => c.element === "theme")?.problem).toContain("unreadable")
+})

@@ -105,8 +105,12 @@ function parseLooseJson(text: string): unknown {
 function readInitDirective(body: string): MermaidConfig | undefined {
   const match = /%%\{\s*(?:init|initialize)\s*:\s*([\s\S]*?)\}%%/.exec(body)
   if (!match) return undefined
-  const parsed = parseLooseJson(match[1]) as { theme?: string; themeVariables?: Record<string, string> }
-  return { theme: parsed.theme, vars: { ...parsed.themeVariables } }
+  try {
+    const parsed = parseLooseJson(match[1]) as { theme?: string; themeVariables?: Record<string, string> }
+    return { theme: parsed.theme, vars: { ...parsed.themeVariables } }
+  } catch {
+    return { theme: "unreadable (fix the %%{init}%% JSON)", vars: {} }
+  }
 }
 
 function readFrontmatter(body: string): MermaidConfig | undefined {
@@ -206,8 +210,7 @@ export function checkMermaid(body: string, source: string, canvases: readonly st
     ["nodeTextColor", "attributeBackgroundColorEven", "ER attribute (even)"],
   ]
   for (const [fg, bg, label] of optionalPairs) {
-    if (config?.vars[fg] !== undefined || config?.vars[bg] !== undefined)
-      checks.push(compare(source, `${label} (${fg} on ${bg})`, "text", v[fg], v[bg]))
+    if (config?.vars[bg] !== undefined) checks.push(compare(source, `${label} (${fg} on ${bg})`, "text", v[fg], v[bg]))
   }
 
   for (const line of body.split("\n")) {
