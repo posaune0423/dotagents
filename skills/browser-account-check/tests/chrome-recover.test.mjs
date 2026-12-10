@@ -7,7 +7,20 @@ import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
-import { LIVE_CHROME, NEW_VIEWER, OLD_VIEWER, WORK_BROWSER, personal, sandbox, twoBrowsers, work } from "./sandbox.mjs"
+import { accountHash } from "../scripts/pins.mjs"
+import {
+  LIVE_CHROME,
+  NEW_VIEWER,
+  OLD_VIEWER,
+  PRIVATE_ACCOUNT,
+  WORK_ACCOUNT,
+  WORK_BROWSER,
+  personal,
+  sandbox,
+  twoBrowsers,
+  twoProfiles,
+  work,
+} from "./sandbox.mjs"
 
 const cli = fileURLToPath(new URL("../scripts/chrome-recover.mjs", import.meta.url))
 
@@ -84,7 +97,7 @@ test("moves a single stale pin to the single unclaimed browser and records the o
   assert.equal(pin.orgId, "org-personal")
 })
 
-test("leaves pins alone and asks once when the stale pin cannot be matched uniquely", t => {
+test("leaves pins alone and asks for a Chrome profile, never a browser, when the stale pin cannot be matched", t => {
   const pins = {
     profiles: {
       chrome: { deviceId: LIVE_CHROME, hosts: ["example.com"] },
@@ -103,12 +116,51 @@ test("leaves pins alone and asks once when the stale pin cannot be matched uniqu
       },
     },
     pins,
+    localState: twoProfiles,
   })
   const context = runHook(env, failure("select_browser", `No connected browser has deviceId "${OLD_VIEWER}".`))
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
-  assert.match(context, /AskUserQuestion/)
-  assert.match(context, new RegExp(NEW_VIEWER))
-  assert.match(context, /--remember chrome-viewer <deviceId>/)
+  assert.match(context, /do not follow the tool's hint to use AskUserQuestion/)
+  assert.match(context, /'Private' \/ 'Work'/)
+  assert.doesNotMatch(context, /Browser \d/)
+  assert.doesNotMatch(context, new RegExp(NEW_VIEWER))
+})
+
+test("a stale pin with several candidates gets probe steps, and the probe answer repairs it", t => {
+  const pins = {
+    profiles: {
+      work: { deviceId: OLD_VIEWER, orgId: "org-personal", chromeProfile: "Work", hosts: ["example.com"] },
+    },
+  }
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins,
+    localState: twoProfiles,
+  })
+  const context = runHook(env, failure("select_browser", `No connected browser has deviceId "${OLD_VIEWER}".`))
+  assert.match(context, /Do not ask the owner to choose between browsers/)
+  assert.match(context, /javascript_tool/)
+  assert.match(context, new RegExp(`${WORK_BROWSER}, ${LIVE_CHROME}|${LIVE_CHROME}, ${WORK_BROWSER}`))
+  assert.doesNotMatch(context, /Browser \d/)
+  assert.doesNotMatch(context, /@example\.com/)
+  assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+
+  const salt = context.match(/--salt ([0-9a-f]+)/)[1]
+  const seen = {
+    [WORK_BROWSER]: [accountHash(salt, WORK_ACCOUNT)],
+    [LIVE_CHROME]: [accountHash(salt, PRIVATE_ACCOUNT)],
+  }
+  const command = context.match(/run: node "([^"]+)" resolve/)[1]
+  const run = spawnSync(
+    process.execPath,
+    [command, "resolve", "--profile", "work", "--salt", salt, "--seen", JSON.stringify(seen)],
+    { encoding: "utf8", timeout: 20000, env },
+  )
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(JSON.parse(run.stdout), { status: "repaired", deviceId: WORK_BROWSER, pin: "work", reason: "probe" })
+  const pin = JSON.parse(readFileSync(pinsFile, "utf8")).profiles.work
+  assert.equal(pin.deviceId, WORK_BROWSER)
+  assert.deepEqual(pin.previousDeviceIds, [OLD_VIEWER])
 })
 
 test("selects the owner pin for the target host when several browsers are connected", t => {
@@ -152,14 +204,33 @@ test("does not select a live pin that was confirmed under another Claude org", t
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
 })
 
-test("asks for confirmation before using a live pin that records no Claude org", t => {
+test("does not use a live pin that records no Claude org, and asks for its Chrome profile", t => {
   const pins = { profiles: { chrome: { deviceId: LIVE_CHROME, hosts: ["example.com"] } } }
-  const { env, pinsFile } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } }, pins })
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins,
+    localState: twoProfiles,
+  })
   const context = runHook(env, unselected("https://app.example.com/live"))
   assert.doesNotMatch(context, /instead of asking|without asking/)
-  assert.match(context, /AskUserQuestion/)
-  assert.match(context, new RegExp(`--remember chrome ${LIVE_CHROME}`))
+  assert.match(context, /Which Chrome profile is pin 'chrome' for \('Private' \/ 'Work'\)/)
+  assert.doesNotMatch(context, /Browser \d/)
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+})
+
+test("with no pin for the target, asks for a Chrome profile and not for one of the listed browsers", t => {
+  const { env } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins: { profiles: {} },
+    localState: twoProfiles,
+  })
+  const first = runHook(env, unselected("https://app.example.com/live"))
+  assert.match(first, /do not follow the tool's hint to use AskUserQuestion/)
+  assert.match(first, /'Private' \/ 'Work'/)
+  assert.doesNotMatch(first, /Browser \d/)
+  const again = runHook(env, unselected("https://app.example.com/live"))
+  assert.match(again, /BLOCKED/)
+  assert.match(again, /Name the Chrome profile, not a 'Browser N' entry/)
 })
 
 test("resolves no pin, connected or stale, while this session's Claude org is unknown", t => {

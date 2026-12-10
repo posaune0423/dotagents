@@ -1,5 +1,7 @@
 // Owner-confirmed map from sites to Claude in Chrome extension instances (local, never committed).
-//   pins.mjs resolve (--url <u> | --profile <key>)   Which connected browser a signed-in action may use
+//   pins.mjs resolve (--url <u> | --profile <key>) [--salt <s> --seen <json>]
+//     Which connected browser a signed-in action may use; --seen answers a `probe` verdict
+import { createHash, randomBytes } from "node:crypto"
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -130,59 +132,147 @@ export async function browsersElsewhere(map, key, browsers, env = process.env) {
 
 const orgLabel = account => account?.orgName || account?.orgId || "unknown"
 
-// The one answer a signed-in action needs: use this device id, or stop for one of three reasons.
-//   no-match          no pin covers the target, or no connected browser can be the pin's
-//   ambiguous         more than one browser or pin could match
-//   account-mismatch  the pin's Claude org is not, or cannot be shown to be, this session's
-export async function resolveTarget({ url, profile }, env = process.env) {
-  const file = pinsPath(env)
-  const map = loadPins(file)
-  const account = sessionAccount(env)
-  const key = profile ?? (url ? pinForUrl(map, url, account?.orgId) : defaultPin(map, account?.orgId))
-  const blocked = (reason, detail, extra = {}) => ({
-    status: "blocked",
-    deviceId: null,
-    pin: key ?? null,
-    reason,
-    detail,
-    ...extra,
-  })
-  if (!key || !map.profiles[key]) {
-    return blocked("no-match", `no pin in ${file} covers ${profile ? `profile '${profile}'` : url || "the default"}`)
+// A neutral page whose text lists the Google accounts signed in to this Chrome profile, the primary one first.
+export const PROBE_URL = "https://accounts.google.com/ListAccounts?json=standard&source=ChromiumBrowser"
+
+// Chrome profiles from Chrome's Local State: directory, display name, and signed-in Google account.
+// The account stays in memory; it is only ever compared as a salted hash.
+export function chromeProfiles(env = process.env) {
+  const file =
+    env.CHROME_LOCAL_STATE ||
+    (process.platform === "darwin"
+      ? join(homedir(), "Library", "Application Support", "Google", "Chrome", "Local State")
+      : join(homedir(), ".config", "google-chrome", "Local State"))
+  try {
+    const cache = JSON.parse(readFileSync(file, "utf8")).profile?.info_cache ?? {}
+    return Object.entries(cache).map(([dir, info]) => ({
+      dir,
+      name: typeof info.name === "string" ? info.name : dir,
+      account: typeof info.user_name === "string" && info.user_name.trim() ? info.user_name.trim().toLowerCase() : null,
+    }))
+  } catch {
+    return []
   }
-  const inventory = await listBrowsers(env)
+}
+
+const profileNames = profiles => profiles.map(p => `'${p.name}'`).join(" / ") || "its Chrome profile names"
+
+// The Google account that identifies a pin's Chrome profile, or why there is none.
+export function profileAccount(profiles, chromeProfile) {
+  if (!chromeProfile) return { why: "the pin records no chromeProfile" }
+  const named = profiles.filter(p => p.name === chromeProfile || p.dir === chromeProfile)
+  if (named.length !== 1) {
+    return {
+      why: `Chrome's Local State has ${named.length || "no"} profile${named.length > 1 ? "s" : ""} named '${chromeProfile}'`,
+    }
+  }
+  const { account } = named[0]
+  if (!account) return { why: `Chrome profile '${chromeProfile}' is not signed in to a Google account` }
+  if (profiles.filter(p => p.account === account).length > 1) {
+    return { why: `another Chrome profile is signed in to the same Google account as '${chromeProfile}'` }
+  }
+  return { account }
+}
+
+export const accountHash = (salt, account) =>
+  createHash("sha256")
+    .update(salt + account.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 16)
+
+// One expression for javascript_tool: the salted hashes of the accounts the page lists, in page order.
+export const probeScript = salt =>
+  `await (async salt => { const found = [...new Set((document.body?.innerText.match(/[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+/g) ?? []).map(e => e.toLowerCase()))]; return Promise.all(found.map(async e => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + e)))].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 16))) })(${JSON.stringify(salt)})`
+
+// The candidate whose primary Google account is the pin profile's account, when exactly one is.
+export function matchProbe({ account, salt, seen, candidates }) {
+  const want = accountHash(salt, account)
+  const hits = candidates.filter(deviceId => seen[deviceId]?.[0] === want)
+  return hits.length === 1 ? hits[0] : null
+}
+
+export function probeSteps({ pin, candidates, probe }, command = `node "${fileURLToPath(import.meta.url)}" resolve`) {
+  const seen = JSON.stringify(Object.fromEntries(candidates.map(id => [id, ["<hashes>"]])))
+  return `Identify it by the Google account its Chrome profile is signed in to. For each deviceId in ${candidates.join(", ")}: select_browser with it, tabs_create_mcp, navigate that tab to ${probe.url}, run javascript_tool on it with exactly this text and keep only the returned list: ${probe.script} Then tabs_close_mcp. Never read, screenshot, or report that page. Finally run: ${command} --profile ${pin} --salt ${probe.salt} --seen '${seen}' (each deviceId's returned list in place of ["<hashes>"]) and call select_browser with the deviceId it prints.`
+}
+
+// The verdict for one pin, given what this session can see. Blocked verdicts carry `ask`: the one fact
+// to ask the owner, always in terms of Chrome profile names, never "Browser N" names or device ids.
+//   no-match          no pin covers the target, or no connected browser can be the pin's
+//   ambiguous         the browser cannot be told apart from the others
+//   account-mismatch  the pin's Claude org is not, or cannot be shown to be, this session's
+export function decide({ file, map, key, account, inventory, elsewhere = new Map(), seen, salt }, env = process.env) {
   const browsers = inventory.browsers ?? []
-  const elsewhere = await browsersElsewhere(map, key, browsers, env)
-  const resolved = resolvePin(map, key, browsers, account?.orgId, elsewhere)
   const pin = map.profiles[key]
+  const blocked = (reason, detail, ask) => ({ status: "blocked", deviceId: null, pin: key, reason, detail, ask })
+  const repair = (deviceId, reason) => {
+    rememberPin(
+      file,
+      map,
+      key,
+      browsers.find(b => b.deviceId === deviceId),
+      account?.orgId,
+    )
+    return { status: "repaired", deviceId, pin: key, reason }
+  }
+  // Tell a stale or unconfirmed pin's browser apart by the Google account of its Chrome profile.
+  const identify = (candidates, reason, detail) => {
+    const profiles = chromeProfiles(env)
+    const known = profileAccount(profiles, pin.chromeProfile)
+    let why = known.why
+    if (known.account) {
+      if (!seen || !salt) {
+        const fresh = randomBytes(8).toString("hex")
+        return {
+          status: "probe",
+          deviceId: null,
+          pin: key,
+          reason: "identify-profile",
+          candidates,
+          probe: { url: PROBE_URL, salt: fresh, script: probeScript(fresh) },
+        }
+      }
+      const deviceId = matchProbe({ account: known.account, salt, seen, candidates })
+      if (deviceId) return repair(deviceId, "probe")
+      why = `no probed browser lists the Google account of Chrome profile '${pin.chromeProfile}' first`
+    }
+    const ask = pin.chromeProfile
+      ? `Chrome profile '${pin.chromeProfile}' could not be identified among the connected browsers. Open Chrome in profile '${pin.chromeProfile}', make sure it is signed in to its Google account and its Claude extension is connected, then retry.`
+      : `Which Chrome profile is pin '${key}' for (${profileNames(profiles)})? Add it to that pin as "chromeProfile" in ${file}.`
+    return blocked(reason, `${detail}; ${why}`, ask)
+  }
+  const resolved = resolvePin(map, key, browsers, account?.orgId, elsewhere)
   switch (resolved.status) {
     case "live":
       return { status: "live", deviceId: resolved.deviceId, pin: key, reason: "device-id" }
     case "repaired":
-      rememberPin(
-        file,
-        map,
-        key,
-        browsers.find(b => b.deviceId === resolved.deviceId),
-        account?.orgId,
-      )
-      return { status: "repaired", deviceId: resolved.deviceId, pin: key, reason: resolved.reason }
+      return repair(resolved.deviceId, resolved.reason)
     case "org-mismatch":
       return blocked(
         "account-mismatch",
         `pin '${key}' was confirmed under Claude org ${pin.orgId}; this session is ${orgLabel(account)}`,
+        `Run this task from a workspace signed in to Claude org ${pin.orgId}, or confirm that Chrome profile '${pin.chromeProfile ?? key}' now uses ${orgLabel(account)}.`,
       )
-    case "other-account":
+    case "other-account": {
+      const owner = resolved.where.account ? orgLabel(resolved.where.account) : resolved.where.orgId
+      const dir = resolved.where.dir ? ` (CLAUDE_CONFIG_DIR=${resolved.where.dir})` : ""
       return blocked(
         "account-mismatch",
-        `pin '${key}' is connected to another Claude account (${resolved.where.account ? orgLabel(resolved.where.account) : resolved.where.orgId}); this session is ${orgLabel(account)}`,
+        `pin '${key}' is connected to another Claude account (${owner}); this session is ${orgLabel(account)}`,
+        `Run this task from a workspace that uses ${owner}${dir}, or sign the Claude extension in Chrome profile '${pin.chromeProfile ?? key}' in to ${orgLabel(account)}.`,
       )
+    }
     case "unknown-session-org":
-      return blocked("account-mismatch", "this session's Claude org could not be read (check `claude auth status`)")
-    case "unconfirmed":
       return blocked(
         "account-mismatch",
-        `pin '${key}' records no Claude org for deviceId ${resolved.deviceId}; the owner confirms it once with chrome-recover.mjs --remember ${key} ${resolved.deviceId}`,
+        "this session's Claude org could not be read (check `claude auth status`)",
+        "Check `claude auth status` in this environment.",
+      )
+    case "unconfirmed":
+      return identify(
+        [resolved.deviceId],
+        "account-mismatch",
+        `pin '${key}' records no Claude org for its connected browser`,
       )
     default:
       if (!resolved.candidates.length) {
@@ -191,24 +281,54 @@ export async function resolveTarget({ url, profile }, env = process.env) {
           browsers.length
             ? `pin '${key}' is not connected and every connected browser belongs to another pin`
             : `pin '${key}' is not connected; this account (${orgLabel(account)}) sees no browser (${inventory.status})`,
+          `Open Chrome in profile '${pin.chromeProfile ?? key}' and check its Claude extension is connected and signed in to ${orgLabel(account)}.`,
         )
       }
-      return blocked("ambiguous", `pin '${key}' is not connected and more than one browser or pin could match`, {
-        candidates: resolved.candidates.map(({ name, deviceId }) => ({ name, deviceId })),
-      })
+      return identify(
+        resolved.candidates.map(b => b.deviceId),
+        "ambiguous",
+        `pin '${key}' is not connected and more than one browser could be it`,
+      )
   }
+}
+
+// The one answer a signed-in action needs: use this device id, probe the candidates, or stop.
+export async function resolveTarget({ url, profile, seen, salt }, env = process.env) {
+  const file = pinsPath(env)
+  const map = loadPins(file)
+  const account = sessionAccount(env)
+  const key = profile ?? (url ? pinForUrl(map, url, account?.orgId) : defaultPin(map, account?.orgId))
+  if (!key || !map.profiles[key]) {
+    return {
+      status: "blocked",
+      deviceId: null,
+      pin: key ?? null,
+      reason: "no-match",
+      detail: `no pin in ${file} covers ${profile ? `profile '${profile}'` : url || "the default"}`,
+      ask: `Which Chrome profile is ${profile ? `'${profile}'` : url || "this task"} for (${profileNames(chromeProfiles(env))})? Add the site to that profile's pin in ${file}.`,
+    }
+  }
+  const inventory = await listBrowsers(env)
+  const elsewhere = await browsersElsewhere(map, key, inventory.browsers ?? [], env)
+  return decide({ file, map, key, account, inventory, elsewhere, seen, salt }, env)
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2)
   const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined)
-  const target = { url: option("--url"), profile: option("--profile") }
+  const seen = option("--seen")
+  const target = {
+    url: option("--url"),
+    profile: option("--profile"),
+    salt: option("--salt"),
+    seen: seen && JSON.parse(seen),
+  }
   if (args[0] !== "resolve" || (!target.url && !target.profile)) {
-    console.error("usage: pins.mjs resolve (--url <url> | --profile <key>)")
+    console.error("usage: pins.mjs resolve (--url <url> | --profile <key>) [--salt <salt> --seen <json>]")
     process.exitCode = 1
   } else {
     const verdict = await resolveTarget(target)
     console.log(JSON.stringify(verdict))
-    if (verdict.status === "blocked") process.exitCode = 2
+    process.exitCode = { blocked: 2, probe: 3 }[verdict.status] ?? 0
   }
 }

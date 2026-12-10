@@ -7,7 +7,20 @@ import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
-import { LIVE_CHROME, NEW_VIEWER, OLD_VIEWER, WORK_BROWSER, personal, sandbox, twoBrowsers, work } from "./sandbox.mjs"
+import { PROBE_URL, accountHash, profileAccount } from "../scripts/pins.mjs"
+import {
+  LIVE_CHROME,
+  NEW_VIEWER,
+  OLD_VIEWER,
+  PRIVATE_ACCOUNT,
+  WORK_ACCOUNT,
+  WORK_BROWSER,
+  personal,
+  sandbox,
+  twoBrowsers,
+  twoProfiles,
+  work,
+} from "./sandbox.mjs"
 
 const cli = fileURLToPath(new URL("../scripts/pins.mjs", import.meta.url))
 const URL_LIVE = "https://app.example.com/live"
@@ -15,7 +28,7 @@ const URL_LIVE = "https://app.example.com/live"
 function resolve(env, ...args) {
   const run = spawnSync(process.execPath, [cli, "resolve", ...args], { encoding: "utf8", timeout: 20000, env })
   const verdict = JSON.parse(run.stdout)
-  assert.equal(run.status, verdict.status === "blocked" ? 2 : 0, run.stderr)
+  assert.equal(run.status, { blocked: 2, probe: 3 }[verdict.status] ?? 0, run.stderr)
   return verdict
 }
 
@@ -88,14 +101,165 @@ test("blocked: the pinned browser is not connected and nothing can stand in for 
   assert.equal(verdict.pin, "chrome")
 })
 
-test("blocked: more than one browser could be the stale pin", t => {
-  const pins = { profiles: { chrome: { deviceId: OLD_VIEWER, orgId: "org-personal", hosts: ["example.com"] } } }
-  const { env, pinsFile } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } }, pins })
-  const verdict = resolve(env, "--url", URL_LIVE)
-  assert.equal(verdict.status, "blocked")
-  assert.equal(verdict.reason, "ambiguous")
-  assert.deepEqual(verdict.candidates.map(c => c.deviceId).sort(), [WORK_BROWSER, LIVE_CHROME].sort())
+test("blocked: elimination is not unique and the pin names no Chrome profile to probe", t => {
+  const shapes = [
+    // one stale pin, two unpinned browsers
+    {
+      pins: { chrome: { deviceId: OLD_VIEWER, orgId: "org-personal", hosts: ["example.com"] } },
+      browsers: twoBrowsers,
+    },
+    // two stale pins in this org, one unpinned browser
+    {
+      pins: {
+        chrome: { deviceId: OLD_VIEWER, orgId: "org-personal", hosts: ["example.com"] },
+        other: { deviceId: "00000000-0000-4000-8000-0000000000ff", orgId: "org-personal", hosts: [] },
+      },
+      browsers: [{ name: "Browser 1", deviceId: NEW_VIEWER }],
+    },
+  ]
+  for (const shape of shapes) {
+    const pins = { profiles: shape.pins }
+    const { env, pinsFile } = sandbox(t, {
+      accounts: { "": { ...personal, browsers: shape.browsers } },
+      pins,
+      localState: twoProfiles,
+    })
+    const verdict = resolve(env, "--url", URL_LIVE)
+    assert.equal(verdict.status, "blocked")
+    assert.equal(verdict.reason, "ambiguous")
+    assert.equal(verdict.candidates, undefined, "device ids are never offered as choices")
+    assert.match(verdict.ask, /Which Chrome profile is pin 'chrome' for \('Private' \/ 'Work'\)/)
+    assert.deepEqual(pinsOf(pinsFile), pins)
+  }
+})
+
+test("elimination ignores and never moves a stale pin confirmed under another Claude org", t => {
+  const pins = {
+    profiles: {
+      viewer: { deviceId: OLD_VIEWER, orgId: "org-personal", hosts: ["example.com"] },
+      chrome: { deviceId: LIVE_CHROME, orgId: "org-personal", hosts: [] },
+      office: { deviceId: "00000000-0000-4000-8000-0000000000ff", orgId: "org-work", hosts: ["example.net"] },
+    },
+  }
+  const { env, pinsFile } = sandbox(t, {
+    accounts: {
+      "": {
+        ...personal,
+        browsers: [
+          { name: "Browser 1", deviceId: NEW_VIEWER },
+          { name: "Browser 2", deviceId: LIVE_CHROME },
+        ],
+      },
+    },
+    pins,
+  })
+  const office = resolve(env, "--profile", "office")
+  assert.equal(office.status, "blocked")
+  assert.equal(office.reason, "account-mismatch")
   assert.deepEqual(pinsOf(pinsFile), pins)
+  const viewer = resolve(env, "--profile", "viewer")
+  assert.deepEqual(
+    { status: viewer.status, deviceId: viewer.deviceId, reason: viewer.reason },
+    { status: "repaired", deviceId: NEW_VIEWER, reason: "only-candidate" },
+  )
+  const after = pinsOf(pinsFile)
+  assert.deepEqual(after.profiles.viewer.previousDeviceIds, [OLD_VIEWER])
+  assert.deepEqual(after.profiles.office, pins.profiles.office)
+})
+
+const AsyncFunction = (async () => {}).constructor
+const runProbeScript = (script, text) =>
+  new AsyncFunction("document", `return ${script}`)({ body: { innerText: text } })
+// Roughly what the probe page shows: a JSON list of signed-in accounts, the primary one first.
+const accountsPage = (...accounts) =>
+  JSON.stringify(["gaia.l.a.r", accounts.map((a, i) => ["gaia.l.a", 1, `Name ${i}`, a, "https://example.com/p.png"])])
+
+test("probe: a stale pin is matched to the browser whose primary Google account is its Chrome profile's", async t => {
+  const pins = {
+    profiles: {
+      work: { deviceId: OLD_VIEWER, orgId: "org-personal", chromeProfile: "Work", hosts: ["example.com"] },
+    },
+  }
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins,
+    localState: twoProfiles,
+  })
+  const run = spawnSync(process.execPath, [cli, "resolve", "--url", URL_LIVE], {
+    encoding: "utf8",
+    timeout: 20000,
+    env,
+  })
+  assert.equal(run.status, 3, run.stderr)
+  assert.doesNotMatch(run.stdout, /@example\.com/)
+  const plan = JSON.parse(run.stdout)
+  assert.equal(plan.status, "probe")
+  assert.deepEqual([...plan.candidates].sort(), [WORK_BROWSER, LIVE_CHROME].sort())
+  assert.equal(plan.probe.url, PROBE_URL)
+  assert.deepEqual(pinsOf(pinsFile), pins)
+
+  // The work account is also signed in to the private profile, but only as a secondary account.
+  const seen = {
+    [LIVE_CHROME]: await runProbeScript(plan.probe.script, accountsPage(PRIVATE_ACCOUNT, WORK_ACCOUNT)),
+    [WORK_BROWSER]: await runProbeScript(plan.probe.script, accountsPage(WORK_ACCOUNT.toUpperCase())),
+  }
+  assert.deepEqual(seen[WORK_BROWSER], [accountHash(plan.probe.salt, WORK_ACCOUNT)])
+  const verdict = resolve(env, "--url", URL_LIVE, "--salt", plan.probe.salt, "--seen", JSON.stringify(seen))
+  assert.deepEqual(verdict, { status: "repaired", deviceId: WORK_BROWSER, pin: "work", reason: "probe" })
+  assert.deepEqual(pinsOf(pinsFile).profiles.work.previousDeviceIds, [OLD_VIEWER])
+  assert.equal(resolve(env, "--url", URL_LIVE).status, "live")
+})
+
+test("probe: no unique match stops with a question that names Chrome profiles", t => {
+  const pins = {
+    profiles: { work: { deviceId: OLD_VIEWER, orgId: "org-personal", chromeProfile: "Work", hosts: ["example.com"] } },
+  }
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins,
+    localState: twoProfiles,
+  })
+  const salt = "0123456789abcdef"
+  const hash = accountHash(salt, WORK_ACCOUNT)
+  for (const seen of [{}, { [WORK_BROWSER]: [hash], [LIVE_CHROME]: [hash] }]) {
+    const verdict = resolve(env, "--url", URL_LIVE, "--salt", salt, "--seen", JSON.stringify(seen))
+    assert.equal(verdict.status, "blocked")
+    assert.equal(verdict.reason, "ambiguous")
+    assert.match(verdict.ask, /Chrome profile 'Work'/)
+    assert.doesNotMatch(JSON.stringify(verdict), /Browser \d|@example\.com/)
+  }
+  assert.deepEqual(pinsOf(pinsFile), pins)
+})
+
+test("probe: a connected pin with no recorded org is confirmed by its profile's account", t => {
+  const pins = { profiles: { work: { deviceId: WORK_BROWSER, chromeProfile: "Work", hosts: ["example.com"] } } }
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: twoBrowsers } },
+    pins,
+    localState: twoProfiles,
+  })
+  const plan = resolve(env, "--url", URL_LIVE)
+  assert.equal(plan.status, "probe")
+  assert.deepEqual(plan.candidates, [WORK_BROWSER])
+  const seen = { [WORK_BROWSER]: [accountHash(plan.probe.salt, WORK_ACCOUNT)] }
+  const verdict = resolve(env, "--url", URL_LIVE, "--salt", plan.probe.salt, "--seen", JSON.stringify(seen))
+  assert.equal(verdict.status, "repaired")
+  assert.equal(pinsOf(pinsFile).profiles.work.orgId, "org-personal")
+})
+
+test("profileAccount names why a Chrome profile cannot identify its browser", () => {
+  const profiles = [
+    { dir: "Default", name: "Private", account: "a@example.com" },
+    { dir: "Profile 1", name: "Work", account: "b@example.com" },
+    { dir: "Profile 2", name: "Shared", account: "b@example.com" },
+    { dir: "Profile 3", name: "Guest", account: null },
+  ]
+  assert.deepEqual(profileAccount(profiles, "Private"), { account: "a@example.com" })
+  assert.deepEqual(profileAccount(profiles, "Default"), { account: "a@example.com" })
+  assert.match(profileAccount(profiles, undefined).why, /no chromeProfile/)
+  assert.match(profileAccount(profiles, "Missing").why, /no profile named 'Missing'/)
+  assert.match(profileAccount(profiles, "Guest").why, /not signed in/)
+  assert.match(profileAccount(profiles, "Work").why, /same Google account/)
 })
 
 test("blocked: the pin was confirmed under another Claude org, or under none", t => {

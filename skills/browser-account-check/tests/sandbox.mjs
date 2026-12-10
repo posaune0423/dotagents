@@ -11,7 +11,8 @@ export const WORK_BROWSER = "00000000-0000-4000-8000-000000000004"
 
 // A fake `claude` that answers `auth status` and the Claude in Chrome MCP inventory
 // per CLAUDE_CONFIG_DIR, plus fake `pgrep` / `open` that record whether Chrome was launched.
-export function sandbox(t, { accounts, chromeRunning = true, pins }) {
+// `localState` is written as Chrome's Local State; without it the file is absent, so tests never read real profiles.
+export function sandbox(t, { accounts, chromeRunning = true, pins, localState }) {
   const dir = mkdtempSync(join(tmpdir(), "chrome-recover-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const bin = join(dir, "bin")
@@ -47,6 +48,8 @@ if (process.argv.slice(2).join(" ") === "auth status --json") {
   for (const configDir of Object.keys(accounts)) if (configDir) mkdirSync(configDir, { recursive: true })
   const pinsFile = join(dir, "browser-profiles.json")
   if (pins) writeFileSync(pinsFile, JSON.stringify(pins, null, 2))
+  const localStateFile = join(dir, "Local State")
+  if (localState) writeFileSync(localStateFile, JSON.stringify(localState))
   const inherited = { ...process.env }
   delete inherited.CLAUDE_CONFIG_DIR
   const env = {
@@ -54,6 +57,7 @@ if (process.argv.slice(2).join(" ") === "auth status --json") {
     PATH: `${bin}:${process.env.PATH}`,
     STUB_ACCOUNTS: JSON.stringify(accounts),
     BROWSER_PROFILES_FILE: pinsFile,
+    CHROME_LOCAL_STATE: localStateFile,
     CLAUDE_PROFILES_ROOT: profilesRoot,
     CHROME_RECOVER_STATE_DIR: join(dir, "state"),
     CHROME_RECOVER_WAIT_MS: "0",
@@ -79,3 +83,15 @@ export const twoBrowsers = [
   { name: "Browser 1", deviceId: WORK_BROWSER },
   { name: "Browser 2", deviceId: LIVE_CHROME },
 ]
+
+// Two Chrome profiles, each signed in to its own (dummy) Google account.
+export const PRIVATE_ACCOUNT = "private.owner@example.com"
+export const WORK_ACCOUNT = "work.owner@example.com"
+export const twoProfiles = {
+  profile: {
+    info_cache: {
+      Default: { name: "Private", user_name: PRIVATE_ACCOUNT },
+      "Profile 1": { name: "Work", user_name: WORK_ACCOUNT },
+    },
+  },
+}

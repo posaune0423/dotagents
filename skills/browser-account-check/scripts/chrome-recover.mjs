@@ -9,20 +9,22 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { setTimeout as sleep } from "node:timers/promises"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, URL } from "node:url"
 import { listBrowsers, probeOtherAccounts, sessionAccount } from "./inventory.mjs"
 import {
   browsersElsewhere,
+  chromeProfiles,
+  decide,
   defaultPin,
   loadPins,
   pinForDevice,
   pinForUrl,
   pinsPath,
+  probeSteps,
   rememberPin,
-  resolvePin,
 } from "./pins.mjs"
 
-const SELF = fileURLToPath(import.meta.url)
+const PINS = fileURLToPath(new URL("./pins.mjs", import.meta.url))
 const TOOL_PREFIX = "mcp__claude-in-chrome__"
 
 export function classify(text) {
@@ -45,8 +47,14 @@ const env = process.env
 const waitMs = Number(env.CHROME_RECOVER_WAIT_MS ?? 20_000)
 const platform = env.CHROME_RECOVER_FORCE_PLATFORM || process.platform
 const describe = browsers => browsers.map(b => `"${b.name}" (deviceId ${b.deviceId})`).join(", ")
+// Claude in Chrome replaces every browser name with "Browser N" before the model sees it, so the owner cannot answer a choice between them.
+const NO_BROWSER_CHOICE =
+  "Do not ask the owner to choose between browsers, and do not follow the tool's hint to use AskUserQuestion with the browser list: those names are anonymized."
+const profileList = () =>
+  chromeProfiles(env)
+    .map(p => `'${p.name}'`)
+    .join(" / ") || "by Chrome profile name"
 const orgLabel = account => account?.orgName || account?.orgId || "unknown account"
-const rememberHint = (key, deviceId = "<deviceId>") => `node "${SELF}" --remember ${key} ${deviceId}`
 
 // Launch Chrome without bringing it to the front; an extension in a closed browser never connects.
 function ensureChrome() {
@@ -69,37 +77,20 @@ function chromeNote(chrome) {
   return chrome === "launched" ? " Chrome was not running, so it was started in the background." : ""
 }
 
-// Pick the owner's pin for this call, repairing a stale device id when that is unambiguous.
+// Run the resolver for the owner's pin, repairing a stale device id when the answer is unambiguous.
 async function pinAdvice({ key, inventory, account, file, map, why }) {
   const elsewhere = await browsersElsewhere(map, key, inventory.browsers, env)
-  const resolved = resolvePin(map, key, inventory.browsers, account?.orgId, elsewhere)
-  if (resolved.status === "other-account") {
-    const owner = resolved.where.account ? orgLabel(resolved.where.account) : `org ${resolved.where.orgId}`
-    const dir = resolved.where.dir ? ` (CLAUDE_CONFIG_DIR=${resolved.where.dir})` : ""
-    return `Owner pin '${key}'${why} points to a browser connected to another Claude account: ${owner}${dir}. This session's account (${orgLabel(account)}) cannot drive it, and no other browser may stand in for it. Tell the user to run this task from an Orca workspace that uses ${owner}, or to sign that Chrome profile's Claude extension into ${orgLabel(account)}.`
+  const verdict = decide({ file, map, key, account, inventory, elsewhere }, env)
+  if (verdict.status === "live") {
+    return `Owner pin '${key}'${why} is the owner's confirmed choice: call select_browser with deviceId ${verdict.deviceId} instead of asking, then retry.`
   }
-  if (resolved.status === "live") {
-    return `Owner pin '${key}'${why} is the owner's confirmed choice: call select_browser with deviceId ${resolved.deviceId} instead of asking, then retry.`
+  if (verdict.status === "repaired") {
+    return `Owner pin '${key}'${why} pointed to a browser that is no longer connected (the extension re-registered); ${file} was updated. Call select_browser with deviceId ${verdict.deviceId} without asking, then retry.`
   }
-  if (resolved.status === "org-mismatch") {
-    return `Owner pin '${key}'${why} was confirmed under Claude org ${map.profiles[key].orgId}, but its deviceId ${resolved.deviceId} is now connected to this session's account (${orgLabel(account)}). The extension account behind it is not verified, so do not select it. Tell the user to run this task from an Orca workspace that uses that org, or, if they signed this Chrome profile's Claude extension into ${orgLabel(account)} on purpose, to confirm it; then record it: ${rememberHint(key, resolved.deviceId)}`
+  if (verdict.status === "probe") {
+    return `Owner pin '${key}'${why} is not connected under its recorded deviceId. ${NO_BROWSER_CHOICE} ${probeSteps(verdict)}`
   }
-  if (resolved.status === "unknown-session-org") {
-    return `Owner pin '${key}'${why} cannot be checked: this session's Claude org could not be read, so the account behind any connected browser is not verified. Do not select a browser for this pin. Check \`claude auth status\` in this environment first.`
-  }
-  if (resolved.status === "unconfirmed") {
-    return `Owner pin '${key}'${why} has a connected deviceId ${resolved.deviceId} but records no Claude org, so the account it was confirmed under is unknown. Ask the user once with AskUserQuestion whether ${describe(inventory.browsers.filter(b => b.deviceId === resolved.deviceId))} is still '${key}'. After a yes, call select_browser with it and record the confirmation: ${rememberHint(key, resolved.deviceId)}`
-  }
-  if (resolved.status === "repaired") {
-    const browser = inventory.browsers.find(b => b.deviceId === resolved.deviceId)
-    const old = map.profiles[key].deviceId
-    rememberPin(file, map, key, browser, account?.orgId)
-    return `Owner pin '${key}'${why} pointed to deviceId ${old}, which is no longer connected (the extension re-registered). The only matching browser now is ${describe([browser])}; ${file} was updated. Call select_browser with deviceId ${browser.deviceId} without asking, then retry.`
-  }
-  if (resolved.status === "ambiguous") {
-    return `Owner pin '${key}'${why} is stale and cannot be matched automatically. Ask the user once with AskUserQuestion which browser is '${key}' (options: ${describe(resolved.candidates.length ? resolved.candidates : inventory.browsers)}), call select_browser with the answer, then record it so this is automatic next time: ${rememberHint(key)}`
-  }
-  return null
+  return `Owner pin '${key}'${why} cannot be used (${verdict.reason}): ${verdict.detail}. Do not select a browser for it. ${NO_BROWSER_CHOICE} Ask the owner: ${verdict.ask}`
 }
 
 async function diagnose(kind, input) {
@@ -144,12 +135,12 @@ async function diagnose(kind, input) {
     const key = stale && pinForDevice(map, stale)
     if (key) return `Claude in Chrome recovery: ${await pinAdvice({ key, inventory, account, file, map, why: "" })}`
     const byUrl = input.url ? await pinAdviceForUrl(input.url, inventory, account, file, map) : ""
-    return `Claude in Chrome recovery: deviceId ${stale} is no longer connected (extension instances get a new id when they reconnect). Connected now: ${describe(inventory.browsers)}. ${byUrl || "Ask the user which one to use, then record it for the pin with " + rememberHint("<pin>")}`
+    return `Claude in Chrome recovery: deviceId ${stale} is no longer connected (extension instances get a new id when they reconnect). ${byUrl || `No pin records it. ${NO_BROWSER_CHOICE} Run the resolver with the task's URL: node "${PINS}" resolve --url <target url>. If no pin covers it, ask the owner which Chrome profile the task belongs to (${profileList()}) and add the site to that profile's pin in ${file}.`}`
   }
 
   // unselected
   const advice = await pinAdviceForUrl(input.url, inventory, account, file, map)
-  return `Claude in Chrome recovery: ${advice || `no owner pin covers this target. Ask the user as the tool says, then record the answer with ${rememberHint("<pin>")} and add the site to that pin's hosts in ${file}.`}`
+  return `Claude in Chrome recovery: ${advice || `no owner pin covers this target. ${NO_BROWSER_CHOICE} Ask the owner which Chrome profile this site belongs to (${profileList()}), add the site to that profile's pin hosts in ${file}, then run the resolver: node "${PINS}" resolve --url <target url>.`}`
 }
 
 async function pinAdviceForUrl(url, inventory, account, file, map) {
@@ -169,8 +160,10 @@ const ASK_OWNER = {
   "not-connected":
     "Open Chrome in the profile for this task, open the Claude side panel, and check it is signed in to this session's Claude account.",
   unresponsive: "Open the Claude side panel in Chrome and approve any pending permission prompt.",
-  unselected: `Which connected browser should this task use? Record the answer with ${rememberHint("<pin>")}.`,
-  "stale-device": `Which connected browser replaces the one that disconnected? Record the answer with ${rememberHint("<pin>")}.`,
+  unselected:
+    "Which Chrome profile should this task use? Name the Chrome profile, not a 'Browser N' entry; then add the site to that profile's pin.",
+  "stale-device":
+    "Open Chrome in the profile this task uses, check that its Claude extension is connected and the profile is signed in to its Google account, then retry.",
 }
 // Calls that only look at or pick a connection; their success says nothing about the page call that failed.
 const CONNECTION_TOOLS = new Set(["list_connected_browsers", "select_browser", "switch_browser"])
