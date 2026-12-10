@@ -247,6 +247,22 @@ test("probe: a connected pin with no recorded org is confirmed by its profile's 
   assert.equal(pinsOf(pinsFile).profiles.work.orgId, "org-personal")
 })
 
+test("set-profile records only a Chrome profile that Local State knows", t => {
+  const pins = { profiles: { chrome: { deviceId: OLD_VIEWER, orgId: "org-personal", hosts: ["example.com"] } } }
+  const { env, pinsFile } = sandbox(t, {
+    accounts: { "": { ...personal, browsers: [] } },
+    pins,
+    localState: twoProfiles,
+  })
+  const set = name => spawnSync(process.execPath, [cli, "set-profile", "chrome", name], { encoding: "utf8", env })
+  const unknown = set("Missing")
+  assert.equal(unknown.status, 1)
+  assert.match(unknown.stderr, /'Private' \/ 'Work'/)
+  assert.deepEqual(pinsOf(pinsFile), pins)
+  assert.equal(set("Profile 1").status, 0)
+  assert.equal(pinsOf(pinsFile).profiles.chrome.chromeProfile, "Profile 1")
+})
+
 test("profileAccount names why a Chrome profile cannot identify its browser", () => {
   const profiles = [
     { dir: "Default", name: "Private", account: "a@example.com" },

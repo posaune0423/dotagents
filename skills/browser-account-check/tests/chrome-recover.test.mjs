@@ -201,6 +201,7 @@ test("does not select a live pin that was confirmed under another Claude org", t
   assert.doesNotMatch(context, /call select_browser with deviceId/i)
   assert.match(context, /org-work/)
   assert.match(context, /Personal/)
+  assert.match(context, new RegExp(`--remember chrome ${LIVE_CHROME}`))
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
 })
 
@@ -216,6 +217,14 @@ test("does not use a live pin that records no Claude org, and asks for its Chrom
   assert.match(context, /Which Chrome profile is pin 'chrome' for \('Private' \/ 'Work'\)/)
   assert.doesNotMatch(context, /Browser \d/)
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
+
+  // The owner's answer is recorded by the command the advice names, and the next resolve probes.
+  const [, pinsCli, pin] = context.match(/node "([^"]+)" set-profile (\S+) /)
+  const set = spawnSync(process.execPath, [pinsCli, "set-profile", pin, "Work"], { encoding: "utf8", env })
+  assert.equal(set.status, 0, set.stderr)
+  const next = spawnSync(process.execPath, [pinsCli, "resolve", "--profile", pin], { encoding: "utf8", env })
+  assert.equal(next.status, 3, next.stderr)
+  assert.deepEqual(JSON.parse(next.stdout).candidates, [LIVE_CHROME])
 })
 
 test("with no pin for the target, asks for a Chrome profile and not for one of the listed browsers", t => {

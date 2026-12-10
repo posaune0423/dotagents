@@ -1,12 +1,13 @@
 // Owner-confirmed map from sites to Claude in Chrome extension instances (local, never committed).
 //   pins.mjs resolve (--url <u> | --profile <key>) [--salt <s> --seen <json>]
 //     Which connected browser a signed-in action may use; --seen answers a `probe` verdict
+//   pins.mjs set-profile <pin> <Chrome profile name>   Record the Chrome profile the owner named for a pin
 import { createHash, randomBytes } from "node:crypto"
 import { existsSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { fileURLToPath } from "node:url"
+import { fileURLToPath, URL } from "node:url"
 import { listBrowsers, probeOtherAccounts, sessionAccount } from "./inventory.mjs"
 
 // Display names that the extension generates from connection order; they do not identify a profile.
@@ -119,6 +120,16 @@ export function rememberPin(file, map, key, browser, orgId) {
   return next
 }
 
+// Record which Chrome profile a pin is for, so the probe can identify its browser. The name must be one
+// Chrome's Local State knows.
+export function rememberProfile(file, map, key, chromeProfile, profiles) {
+  if (!map.profiles[key]) throw new Error(`no pin '${key}' in ${file}`)
+  if (profiles.filter(p => p.name === chromeProfile || p.dir === chromeProfile).length !== 1) {
+    throw new Error(`Chrome's Local State has no single profile '${chromeProfile}' (known: ${profileNames(profiles)})`)
+  }
+  savePins(file, { ...map, profiles: { ...map.profiles, [key]: { ...map.profiles[key], chromeProfile } } })
+}
+
 // Device ids that other Claude accounts on this machine can see, probed only when a pin is not live here.
 export async function browsersElsewhere(map, key, browsers, env = process.env) {
   const deviceId = map.profiles[key]?.deviceId
@@ -131,6 +142,8 @@ export async function browsersElsewhere(map, key, browsers, env = process.env) {
 }
 
 const orgLabel = account => account?.orgName || account?.orgId || "unknown"
+const SELF = fileURLToPath(import.meta.url)
+const RECOVER = fileURLToPath(new URL("./chrome-recover.mjs", import.meta.url))
 
 // A neutral page whose text lists the Google accounts signed in to this Chrome profile, the primary one first.
 export const PROBE_URL = "https://accounts.google.com/ListAccounts?json=standard&source=ChromiumBrowser"
@@ -238,7 +251,7 @@ export function decide({ file, map, key, account, inventory, elsewhere = new Map
     }
     const ask = pin.chromeProfile
       ? `Chrome profile '${pin.chromeProfile}' could not be identified among the connected browsers. Open Chrome in profile '${pin.chromeProfile}', make sure it is signed in to its Google account and its Claude extension is connected, then retry.`
-      : `Which Chrome profile is pin '${key}' for (${profileNames(profiles)})? Add it to that pin as "chromeProfile" in ${file}.`
+      : `Which Chrome profile is pin '${key}' for (${profileNames(profiles)})? Record the answer with: node "${SELF}" set-profile ${key} "<Chrome profile name>", then resolve again.`
     return blocked(reason, `${detail}; ${why}`, ask)
   }
   const resolved = resolvePin(map, key, browsers, account?.orgId, elsewhere)
@@ -251,7 +264,7 @@ export function decide({ file, map, key, account, inventory, elsewhere = new Map
       return blocked(
         "account-mismatch",
         `pin '${key}' was confirmed under Claude org ${pin.orgId}; this session is ${orgLabel(account)}`,
-        `Run this task from a workspace signed in to Claude org ${pin.orgId}, or confirm that Chrome profile '${pin.chromeProfile ?? key}' now uses ${orgLabel(account)}.`,
+        `Run this task from a workspace signed in to Claude org ${pin.orgId}, or confirm that Chrome profile '${pin.chromeProfile ?? key}' now uses ${orgLabel(account)}. After a yes, record it with: node "${RECOVER}" --remember ${key} ${resolved.deviceId}`,
       )
     case "other-account": {
       const owner = resolved.where.account ? orgLabel(resolved.where.account) : resolved.where.orgId
@@ -323,8 +336,19 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
     salt: option("--salt"),
     seen: seen && JSON.parse(seen),
   }
-  if (args[0] !== "resolve" || (!target.url && !target.profile)) {
-    console.error("usage: pins.mjs resolve (--url <url> | --profile <key>) [--salt <salt> --seen <json>]")
+  if (args[0] === "set-profile" && args[1] && args[2]) {
+    const file = pinsPath()
+    try {
+      rememberProfile(file, loadPins(file), args[1], args[2], chromeProfiles())
+      console.log(JSON.stringify({ pin: args[1], chromeProfile: args[2], file }))
+    } catch (error) {
+      console.error(`pins.mjs: ${error.message}`)
+      process.exitCode = 1
+    }
+  } else if (args[0] !== "resolve" || (!target.url && !target.profile)) {
+    console.error(
+      "usage: pins.mjs resolve (--url <url> | --profile <key>) [--salt <salt> --seen <json>] | set-profile <pin> <Chrome profile name>",
+    )
     process.exitCode = 1
   } else {
     const verdict = await resolveTarget(target)
