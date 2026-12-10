@@ -20,7 +20,7 @@ Fixes #
 
 <!-- REQUIRED for UI / behavior changes: attach a BEFORE and AFTER that can easily be switched between. Prefer video when interaction matters. -->
 <!-- If there is truly no visual or interaction change, write exactly `N/A` and briefly say why. -->
-<!-- Never commit attachments to the repo; upload them (drag and drop, or `gh image`). -->
+<!-- Never commit attachments to the repo; upload them (drag and drop in the PR editor, or a `gh` extension such as `gh image` when one is installed). -->
 
 ## Testing
 
