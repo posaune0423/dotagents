@@ -57,10 +57,12 @@
 
 ### Tool
 
+- 読み取りにも書き込みにも、該当するskillと公式CLIを優先する。MCPを使うのは、userが明示的に求めたときか、CLIがその操作に対応していないときにする。どの手段でも認可の範囲を守る。
 - Task: Makefileではなく`justfile`を使用する。
 - Node.js: Bun、Node.js v24以上を使用する。
 - E2E・ローカル開発中のbrowser操作: `chrome-devtools`ではなく`playwright`を使用する。
   - browserは既定でheadlessで起動する（`playwright-cli open`に`--headed`を付けない）。手動loginなどuserが画面を見る・操作する必要があるときだけ`--headed`を使う。Computer Use / `orca computer`もwindowを前面に出すので、browserの操作には使わない。
 - ログイン済みの Chrome を操作する前に、`browser-account-check` で使用する接続先（Claude in Chrome、Codex の Chrome コネクタなど）と対象プロファイルを確認する。アカウントやプロファイルを特定できない場合は、確認できた接続先と未確認の項目を伝える。
 - Python: `uv`を使用する。
+- Cloudflareを操作するときはcf CLIを使う。projectにWranglerの設定ファイルがある場合は除く。
 - `extract-taste`の出力先は、repositoryのrootの`taste/`ではなく`docs/taste/<source-slug>/`にする。skill本文の`taste/<slug>`もこのパスに読み替える。ユーザーが別のフォルダを指定したときはそれに従う。
