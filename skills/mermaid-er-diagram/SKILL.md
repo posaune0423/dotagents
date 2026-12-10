@@ -128,9 +128,18 @@ Group related entities together:
 - Use meaningful relationship labels
 - Add comments for non-obvious columns
 
+## Light and Dark Themes
+
+Start every diagram you hand back with this header, so GitHub, VS Code, and Obsidian draw it the same way on light and dark pages. Relationship labels sit on `tertiaryColor` at 50% opacity, so keep text at `#111111`. Before handing a diagram back, run the checker from [diagram-contrast](../diagram-contrast/SKILL.md) and fix every `FAIL` line.
+
+```text
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ddf4ff", "primaryTextColor": "#111111", "primaryBorderColor": "#0969da", "lineColor": "#6e7781", "textColor": "#111111", "edgeLabelBackground": "#ffffff", "tertiaryColor": "#ffffff", "clusterBkg": "#f6f8fa", "titleColor": "#111111", "rowOdd": "#ffffff", "rowEven": "#f6f8fa"}}}%%
+```
+
 ## Complete Example
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ddf4ff", "primaryTextColor": "#111111", "primaryBorderColor": "#0969da", "lineColor": "#6e7781", "textColor": "#111111", "edgeLabelBackground": "#ffffff", "tertiaryColor": "#ffffff", "clusterBkg": "#f6f8fa", "titleColor": "#111111", "rowOdd": "#ffffff", "rowEven": "#f6f8fa"}}}%%
 erDiagram
     %% Master Tables
     users {
@@ -235,3 +244,4 @@ Before finalizing, verify:
 - [ ] Comments explain non-obvious columns
 - [ ] Indexes noted in comments where relevant
 - [ ] Tables logically grouped (masters vs transactions)
+- [ ] Theme header present, and the diagram-contrast checker reports no `FAIL`
