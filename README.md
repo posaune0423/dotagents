@@ -44,7 +44,7 @@
 - **共通のglobal instruction**: `codex/AGENTS-ja.md` を編集上の正典とする。日本語版を先に更新し、その全文を英訳した[codex/AGENTS.md](codex/AGENTS.md)へ反映する。`claude/CLAUDE.md`と`gemini/GEMINI.md`は英語runtime版への相対symlinkを維持し、home側の標準パスから各bridgeへsymlinkする
 - **このrepo固有のinstruction**: root [AGENTS.md](AGENTS.md) が正典。root `CLAUDE.md` と `GEMINI.md` は各tool向けのproject instruction bridge
 - **home固有設定**: `~/.codex/config.toml` と `~/.claude/settings.json`、認証、履歴、DB、plugin、cacheはrepoへlinkしない
-- **pluginの記録**: 使っているpluginとmarketplaceは、referenceの `claude/settings.json`（`enabledPlugins` / `extraKnownMarketplaces`）と `codex/config.toml`（`[marketplaces.*]` / `[plugins.*]`）に残す。導入は各CLIの `plugin` コマンドで行う
+- **pluginの記録**: 使っているpluginとmarketplaceは、referenceの `claude/settings.json`（`enabledPlugins` / `extraKnownMarketplaces`）と `codex/config.toml`（`[marketplaces.*]` / `[plugins.*]`）に残す。導入は各CLIの `plugin` コマンドで行う。pstackのmarketplace（`cursor-plugins`）は `autoUpdate: true` で記録してあり、home側のsettingsはlinkしないので、各マシン・profileでは `/plugin` → Marketplaces → cursor-plugins → auto-update をonにする（同じkeyがhome側のsettingsに書かれる）
 - **scheduled task**: `schedules/` で共通のcadenceとskillをGit管理し、provider固有の保存先、権限、履歴、thread関連付けはhomeまたはcloud側に残す
 - **プロジェクト固有**: `<project>/.agents` はプロジェクト内で管理（ここは自由に追加/上書き）
 - **各エージェント**: `<project>/.cursor/.codex/.claude` は `<project>/.agents` を参照するように symlink
