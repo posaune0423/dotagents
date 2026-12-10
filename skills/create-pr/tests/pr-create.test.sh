@@ -68,27 +68,46 @@ STUB
 chmod +x "${TMP}/bin/gh"
 export PATH="${TMP}/bin:${PATH}"
 cat >"${TMP}/body.md" <<'BODY'
-## Why
+## ELI5
 
 A caller needs a fix.
 
-## What changed
+## What Changed
 
 The failure is handled.
 
-## Review guide
+## Why
 
-Start with the handler.
+Smallest fix.
 
-## Verification
+## Linked Issue
+
+N/A
+
+## Visual Proof
+
+N/A: no visible change.
+
+## Testing
 
 Integration test passed.
 
-## Risk / rollout
+## Performance
+
+None, because nothing runs more often.
+
+## Risk
+
+**Level:** Low. Revert the commit.
+
+## Notes
 
 None.
-BODY
 
+## Checklist
+
+- [x] Checks pass
+BODY
 run_create() {
 	rm -f "${GH_ARGS_FILE}" "${GH_CALLS_FILE}"
 	bash "${SCRIPT}" --base main --title t --body-file "${TMP}/body.md" >"${TMP}/out" 2>"${TMP}/err"
@@ -127,7 +146,7 @@ for configured in '' other-user; do
 done
 
 printf 'Freeform body\n' >"${TMP}/bad.md"
-expect_rejected '## Why' --body-file "${TMP}/bad.md"
+expect_rejected '## ELI5' --body-file "${TMP}/bad.md"
 expect_rejected '--body-file' --body 'Freeform body'
 expect_rejected '--fill' --body-file "${TMP}/body.md" --fill
 expect_rejected 'empty' --body-file /dev/null
@@ -137,15 +156,18 @@ expect_rejected 'empty' --body-file /dev/null
 	cat "${TMP}/body.md"
 	printf '\140\140\140\n'
 } >"${TMP}/fenced.md"
-expect_rejected '## Why' --body-file "${TMP}/fenced.md"
+expect_rejected '## ELI5' --body-file "${TMP}/fenced.md"
 {
 	printf '\140\140\140\140markdown\n\140\140\140\n'
 	cat "${TMP}/body.md"
 	printf '\140\140\140\140\n'
 } >"${TMP}/long-fenced.md"
-expect_rejected '## Why' --body-file "${TMP}/long-fenced.md"
-sed '/## Verification/,$d' "${TMP}/body.md" >"${TMP}/incomplete.md"
-expect_rejected '## Verification' --body-file "${TMP}/incomplete.md"
+expect_rejected '## ELI5' --body-file "${TMP}/long-fenced.md"
+sed '/## Performance/,$d' "${TMP}/body.md" >"${TMP}/incomplete.md"
+expect_rejected '## Performance' --body-file "${TMP}/incomplete.md"
+# Every default section is required, Notes and Checklist included.
+sed '/## Notes/,/## Checklist/{/## Checklist/!d;}' "${TMP}/body.md" >"${TMP}/no-notes.md"
+expect_rejected '## Notes' --body-file "${TMP}/no-notes.md"
 # The helper is invoked by path, so the Bash hook's `gh pr create` match never sees it.
 {
 	cat "${TMP}/body.md"

@@ -45,6 +45,8 @@ git commit -m "address review: <brief description>"
 git push
 ```
 
+4. When the changes alter what the PR does, rewrite the body per `create-pr` step 2 (repository template, else its default) and save it with `bash "$CREATE_PR_SKILL_DIR/scripts/pr-body-update.sh" --file <file>`, where `CREATE_PR_SKILL_DIR` is the loaded create-pr skill's directory and the working directory stays in the target repository.
+
 ### Optional: reply or re-request review
 
 If you need to reply to specific comments:
