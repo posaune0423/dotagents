@@ -5,19 +5,21 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 README="${ROOT}/README.md"
 
-# First-column `*.sh` names of the table under the "## Hook" heading.
-documented="$(awk '
+# First-column `*.sh` names of the table under the "## Hook" heading, with or
+# without backticks.
+documented="$(awk -F'|' '
 	/^## / { in_section = /^## Hook/ }
-	in_section && /^\| `[^`]+\.sh`/ {
-		sub(/^\| `/, "")
-		sub(/`.*/, "")
-		print
+	in_section && /^\|/ {
+		name = $2
+		gsub(/[` \t]/, "", name)
+		if (name ~ /\.sh$/) print name
 	}
 ' "${README}" | sort -u)"
 
 actual="$(
 	for hook in "${ROOT}"/claude/hooks/*.sh "${ROOT}"/codex/hooks/*.sh; do
-		[[ -e "${hook}" ]] && basename "${hook}"
+		[[ -e "${hook}" ]] || continue
+		basename "${hook}"
 	done | sort -u
 )"
 
