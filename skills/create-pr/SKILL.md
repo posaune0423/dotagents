@@ -35,18 +35,20 @@ Read the whole PR, not the last commit: `git diff origin/main...` and `git log o
 The reader has ten minutes and no context. Every sentence must save them time or it goes.
 
 - **Language.** Write the title and body in the PR language above (default `en`). Template headings, code, and commands stay as they are. When the user asks to remember a language for a repo or org, run `pr-lang.sh --set <lang> [--for owner]`; it persists in the gitignored `pr-lang.local` (format: `pr-lang.local.example`).
-- **Template first.** Use the body returned by `pr-template.sh`. For a repository template, keep every heading in order and never add or drop sections. Otherwise use the skill default, retaining its required headings in order and dropping only optional sections that do not apply. Replace HTML comments with content or `N/A: <reason>`. Tick a checkbox only when it is true.
-- **Why before what.** Open with the problem in one or two sentences and link the issue or spec (`Closes #N`).
-- **Behavior, not files.** Say what changes for users and callers. The diff already lists files.
-- **Show, don't narrate.** A before/after table beats a paragraph. A Mermaid diagram (`sequenceDiagram` for request or event flows, `flowchart` for branching or state) earns its place only when the change alters a flow across three or more components; otherwise leave it out.
-- **Screenshots for UI.** Any visible change gets a before/after table. Capture them yourself when the app can run locally (a project skill such as `pr-ui-screenshot` first, then Playwright). If you cannot, leave `TODO(author)` cells and say so in the report.
-- **Review guide.** Where to start, which hunks carry the risk, what looks odd but is intentional, and what to skip (generated, moved, renamed). Telling the reviewer what to ignore saves the most time.
-- **Verification as evidence.** One row per check with its result; separate local, CI, and manual. Claim only what you ran.
-- **Risk and rollout.** Breaking changes, migrations, config or env, flags, rollback. `None` when there is none.
-- **Out of scope.** Name known gaps and follow-ups so the reviewer does not raise them.
-- Under roughly 300 words beyond the template. No marketing tone, no diff narration, no empty headings.
+- **Template first.** Use the body returned by `pr-template.sh` and keep every heading, in order, with no additions or drops. Replace each HTML comment with content or `N/A: <reason>`. Tick a checkbox only when it is true.
+- **Default template.** Without a repository template the default is [Orca's PR template](https://github.com/stablyai/orca/blob/main/.github/pull_request_template.md), generalized; every section is required.
+  - **What Changed:** before and after for users and callers, plus the mechanism changed. A before/after table beats a paragraph. Add a Mermaid diagram only when a flow across three or more components changes. Point the reviewer at the riskiest hunk and what to skip (generated, moved, renamed).
+  - **Why:** the problem in one or two sentences, and why this approach beats the alternatives you weighed.
+  - **Linked Issue:** `Fixes #N`, or `N/A`. Never leave a bare `Fixes #`.
+  - **Visual Proof:** any visible change gets before/after. Capture them yourself when the app can run locally (a project skill such as `pr-ui-screenshot` first, then Playwright); otherwise leave `TODO(author)` and say so in the report.
+  - **Testing:** each command you ran and its result, local, CI, and manual kept apart. Claim only what you ran.
+  - **Performance:** at minimum finish `None, because ...` with a real reason.
+  - **Risk:** what breaks for whom, then `**Level:** Low|Medium|High` and how to back it out.
+  - **Notes:** the concerns this repo's reviewers always check (from its AGENTS.md, CLAUDE.md, or CONTRIBUTING), known gaps, and follow-ups; `None` if there are none.
+  - **Checklist:** replace the placeholder with the repo's own check commands (for example `bun run check` or `make test`).
+- Under roughly 300 words beyond the template. No marketing tone, no diff narration.
 
-The default template's required sections are Why, What changed, Review guide, Verification, and Risk / rollout. Its conditional sections are How it works, Screenshots, and Out of scope; Screenshots is mandatory for visible UI changes. The template file is the source of truth for the layout. Scripts check required headings and order; the agent must also check the contents and conditional sections against the actual diff.
+Scripts check the template's headings and order; you check the contents against the actual diff.
 
 Title: at most 72 characters, `${type}(${scope}): ${subject}` (or `${type}: ${subject}` without a scope) per `rules/commit-style.mdc`. No emoji. With squash merges the title becomes the commit on the base branch.
 
