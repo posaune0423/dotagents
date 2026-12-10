@@ -66,7 +66,7 @@ Compare `profileName` with the pin's `chromeProfile`. A missing or different nam
 
 ## Pin map
 
-The resolver reads `BROWSER_PROFILES_FILE`, else `${XDG_CONFIG_HOME:-$HOME/.config}/dotagents/browser-profiles.json` when present, else `~/.claude/browser-profiles.json`. The map stays local. The longest matching host/path wins, then `default`.
+The resolver reads `BROWSER_PROFILES_FILE`, else `${XDG_CONFIG_HOME:-$HOME/.config}/dotagents/browser-profiles.json` when present, else `~/.claude/browser-profiles.json`. The map stays local. The longest matching host/path wins, then `default`: one pin key, or keys by Claude `orgId` with a `"*"` fallback, such as `{ "<work org id>": "work", "*": "private" }`. The chosen pin must still have been confirmed under the session's org.
 
 ```json
 {

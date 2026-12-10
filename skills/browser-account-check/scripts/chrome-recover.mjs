@@ -11,7 +11,16 @@ import process from "node:process"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { listBrowsers, probeOtherAccounts, sessionAccount } from "./inventory.mjs"
-import { browsersElsewhere, loadPins, pinForDevice, pinForUrl, pinsPath, rememberPin, resolvePin } from "./pins.mjs"
+import {
+  browsersElsewhere,
+  defaultPin,
+  loadPins,
+  pinForDevice,
+  pinForUrl,
+  pinsPath,
+  rememberPin,
+  resolvePin,
+} from "./pins.mjs"
 
 const SELF = fileURLToPath(import.meta.url)
 const TOOL_PREFIX = "mcp__claude-in-chrome__"
@@ -144,7 +153,7 @@ async function diagnose(kind, input) {
 }
 
 async function pinAdviceForUrl(url, inventory, account, file, map) {
-  const key = url ? pinForUrl(map, url) : map.default
+  const key = url ? pinForUrl(map, url, account?.orgId) : defaultPin(map, account?.orgId)
   if (!key || !map.profiles[key]) return ""
   let host = ""
   try {
