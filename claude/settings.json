@@ -34,7 +34,8 @@
       "source": {
         "source": "github",
         "repo": "cursor/plugins"
-      }
+      },
+      "autoUpdate": true
     },
     "cloudflare": {
       "source": {
