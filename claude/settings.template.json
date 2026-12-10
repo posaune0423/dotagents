@@ -50,6 +50,5 @@
   "remoteControlAtStartup": true,
   "attribution": {
     "pr": ""
-  },
-  "hooks": {}
+  }
 }
