@@ -1,5 +1,6 @@
 ---
 name: dotenvx
+disable-model-invocation: true
 description: Reference for the dotenvx environment variable management tool. Covers encryption, multi-environment support, and GitHub Actions usage examples.
 ---
 

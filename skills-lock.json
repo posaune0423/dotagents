@@ -57,13 +57,13 @@
       "sourceType": "git",
       "ref": "85f83d3fde1d3a90d5c9a657f6998c79a6c37308",
       "skillPath": "skills/productivity/grilling/SKILL.md",
-      "computedHash": "4dd886b0196bf43729d954ae326016f2bd9f5f79d892500b407c33a753362f14"
+      "computedHash": "e5b7d51c25ff450741ae60560ffe6b9025ae00e13e91e898a8597bef96c30237"
     },
     "json-canvas": {
       "source": "git@github.com:kepano/obsidian-skills.git",
       "sourceType": "git",
       "skillPath": "skills/json-canvas/SKILL.md",
-      "computedHash": "33acdf01f0bed19f3fc881a1e46f92a8ad9793d320c333f72bafd1a84ae12b47"
+      "computedHash": "26cf2ff6ce26231148a16a198333375312bc021e101464a73030fff9703678b8"
     },
     "natural-japanese": {
       "source": "coji/natural-japanese",
@@ -83,7 +83,7 @@
       "source": "git@github.com:kepano/obsidian-skills.git",
       "sourceType": "git",
       "skillPath": "skills/obsidian-bases/SKILL.md",
-      "computedHash": "cafbe516bfe8f1b8d3039b4cb5317386e3a4ac2f58331ebf965a53a7db35fb89"
+      "computedHash": "3b94e7d4d73042bffaf7b096fc2d2cd897d302329dc1b5da38b573be614138c6"
     },
     "obsidian-cli": {
       "source": "git@github.com:kepano/obsidian-skills.git",
@@ -107,7 +107,7 @@
       "source": "git@github.com:shadcn-ui/ui.git",
       "sourceType": "git",
       "skillPath": "skills/shadcn/SKILL.md",
-      "computedHash": "f11752afe167097fa01e8e04feffc869099792f05bf56fd6ff0367da002c7587"
+      "computedHash": "729188e38923651d6dcee448ef67654272d7f3a2cced57f2b1d124ffa045d8e7"
     },
     "wrangler": {
       "source": "cloudflare/skills",
@@ -121,7 +121,7 @@
       "sourceType": "git",
       "ref": "5327db223d5ebfb6ab2000259a625ebc5efd7dcd",
       "skillPath": "agents/skills/you-might-not-need-an-effect/SKILL.md",
-      "computedHash": "1e643ff477c54847c71719f20be414cefd4a4dead0087cbb86338f227a0d1dc5"
+      "computedHash": "d315ca4c1115052b78aff708a40bc5e1c62eb0e2c585318b5d561d96979de493"
     }
   }
 }
