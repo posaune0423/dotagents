@@ -1,0 +1,745 @@
+/* global Bun, fetch, TextDecoder -- serve.ts is exercised over HTTP from bun test */
+import { Database } from "bun:sqlite"
+import { Buffer } from "node:buffer"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { collect } from "../scripts/lib/graph.ts"
+import { parseClaude } from "../scripts/lib/claude.ts"
+import { parseCodex } from "../scripts/lib/codex.ts"
+import { BlobStore } from "../scripts/lib/parts.ts"
+import { renderBoard } from "../scripts/lib/render.ts"
+import { byPeriod, byProvider } from "../scripts/board/filter.ts"
+import { makeGraph } from "./fixtures/synthetic-graph.mjs"
+// One coordinator bot (Claude) dispatches a Codex worker, runs a Claude subagent and gets the worker's report;
+// an Antigravity chat lives only in Orca's journal; an older chat falls outside the range.
+const ID = {
+  coord: "c0000000-0000-4000-8000-000000000001",
+  coordNative: "aaaaaaaa-0000-4000-8000-000000000001",
+  worker: "c0000000-0000-4000-8000-000000000002",
+  workerThread: "01a00000-0000-7000-8000-000000000002",
+  agy: "c0000000-0000-4000-8000-000000000003",
+  old: "c0000000-0000-4000-8000-000000000004",
+}
+const MASCOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4"/></svg>'
+const FROM = new Date("2026-12-11T10:00:00Z")
+const TO = new Date("2026-12-11T12:00:00Z")
+const ms = iso => new Date(iso).getTime()
+let root
+let graph
+const byId = id => graph.sessions.find(s => s.id === id)
+const jsonl = (file, entries) => {
+  mkdirSync(path.dirname(file), { recursive: true })
+  writeFileSync(file, `${entries.map(e => JSON.stringify(e)).join("\n")}\n`)
+}
+const claudeUser = (at, content, extra = {}) => ({
+  type: "user",
+  timestamp: at,
+  sessionId: ID.coordNative,
+  message: { role: "user", content },
+  ...extra,
+})
+const claudeAssistant = (
+  at,
+  id,
+  content,
+  usage = { input_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200, output_tokens: 50 },
+) => ({
+  type: "assistant",
+  timestamp: at,
+  sessionId: ID.coordNative,
+  message: { id, model: "claude-opus-5-5", content, usage },
+})
+function writeClaude(projects, botDir) {
+  const dir = path.join(projects, "-tmp-bot")
+  jsonl(path.join(dir, `${ID.coordNative}.jsonl`), [
+    {
+      type: "attachment",
+      timestamp: "2026-12-11T09:29:00Z",
+      attachment: {
+        type: "prompt_snapshot",
+        systemPrompt: ["You are an agent.\n\n# Harness\nRules.\n\n# Memory\nRemember things."],
+        tools: [
+          { name: "Bash", description: "Run a shell command", input_schema: { type: "object" } },
+          { name: "Read", description: "Read a file", input_schema: { type: "object" } },
+        ],
+      },
+    },
+    {
+      type: "attachment",
+      timestamp: "2026-12-11T09:29:00Z",
+      attachment: {
+        type: "instructions",
+        files: [
+          { path: `${botDir}/CLAUDE.md`, type: "Project", content: "# Project rules\nUse bun." },
+          { path: `${botDir}/memory/MEMORY.md`, type: "AutoMem", content: "- a memory" },
+        ],
+      },
+    },
+    {
+      type: "attachment",
+      timestamp: "2026-12-11T09:29:00Z",
+      attachment: {
+        type: "skill_listing",
+        isInitial: true,
+        content: "- alpha: does alpha things\n- beta: does beta things",
+      },
+    },
+    claudeUser("2026-12-11T09:30:00Z", "old work"),
+    claudeAssistant("2026-12-11T09:31:00Z", "msg_0", [{ type: "text", text: "done with old work" }]),
+    claudeUser("2026-12-11T10:05:00Z", "ship feature X"),
+    {
+      type: "attachment",
+      timestamp: "2026-12-11T10:05:01Z",
+      attachment: { type: "hook_success", hookName: "UserPromptSubmit", content: "hook says hi" },
+    },
+    claudeAssistant("2026-12-11T10:05:30Z", "msg_1", [
+      { type: "tool_use", id: "toolu_read", name: "Read", input: { file_path: "/skills/alpha/SKILL.md" } },
+      {
+        type: "tool_use",
+        id: "toolu_sub1",
+        name: "Agent",
+        input: { description: "look around", subagent_type: "explorer" },
+      },
+    ]),
+    // The same response repeated per content block must count as one call.
+    claudeAssistant("2026-12-11T10:05:31Z", "msg_1", [{ type: "text", text: "thinking out loud" }]),
+    claudeUser("2026-12-11T10:05:40Z", [
+      { type: "tool_result", tool_use_id: "toolu_read", content: "# Alpha skill body" },
+    ]),
+    claudeUser(
+      "2026-12-11T10:07:00Z",
+      [{ type: "tool_result", tool_use_id: "toolu_sub1", content: "explorer report" }],
+      { toolUseResult: { status: "completed", agentId: "sub1" } },
+    ),
+    claudeAssistant("2026-12-11T10:08:00Z", "msg_2", [{ type: "text", text: "dispatching the worker" }], {
+      input_tokens: 20,
+      cache_read_input_tokens: 5000,
+      cache_creation_input_tokens: 0,
+      output_tokens: 80,
+    }),
+    claudeUser(
+      "2026-12-11T10:40:00Z",
+      "──── From: Worker (structworker_w1) (worker_done) ────\nSubject: done\nFeature X shipped </script><img src=x>",
+    ),
+    claudeAssistant("2026-12-11T10:41:00Z", "msg_3", [{ type: "text", text: "thanks" }]),
+    { type: "ai-title", aiTitle: "Coordinator" },
+  ])
+  const sub = path.join(dir, ID.coordNative, "subagents")
+  jsonl(path.join(sub, "agent-sub1.jsonl"), [
+    {
+      type: "user",
+      agentId: "sub1",
+      isSidechain: true,
+      timestamp: "2026-12-11T10:06:00Z",
+      message: { role: "user", content: "look around" },
+    },
+    {
+      type: "assistant",
+      agentId: "sub1",
+      isSidechain: true,
+      timestamp: "2026-12-11T10:06:30Z",
+      message: {
+        id: "msg_s1",
+        model: "claude-opus-5-5",
+        content: [{ type: "text", text: "explorer report" }],
+        usage: { input_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 300, output_tokens: 20 },
+      },
+    },
+  ])
+  writeFileSync(
+    path.join(sub, "agent-sub1.meta.json"),
+    JSON.stringify({ agentType: "explorer", description: "look around", toolUseId: "toolu_sub1" }),
+  )
+}
+function writeCodex(sessions) {
+  const at = s => `2026-12-11T10:${s}Z`
+  jsonl(path.join(sessions, "2026", "12", "11", `rollout-2026-12-11T19-10-00-${ID.workerThread}.jsonl`), [
+    {
+      timestamp: at("10:00"),
+      type: "session_meta",
+      payload: {
+        id: ID.workerThread,
+        cwd: "/tmp/wt",
+        context_window: 400000,
+        base_instructions: { text: "You are Codex.\n\n# Personality\nBe brief.\n\n# Tools\nUse them." },
+      },
+    },
+    { timestamp: at("10:00"), type: "event_msg", payload: { type: "task_started", turn_id: "t1" } },
+    {
+      timestamp: at("10:00"),
+      type: "response_item",
+      payload: {
+        type: "additional_tools",
+        tools: [
+          {
+            type: "namespace",
+            name: "functions",
+            tools: [{ name: "exec_command", description: "Run a command", parameters: {} }],
+          },
+        ],
+      },
+    },
+    {
+      timestamp: at("10:00"),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "developer",
+        content: [
+          { type: "input_text", text: "You are Codex.\n\n# Personality\nBe brief." },
+          {
+            type: "input_text",
+            text: "<skills_instructions>\n- gamma: gamma skill\n- delta: delta skill\n</skills_instructions>",
+          },
+        ],
+      },
+    },
+    {
+      timestamp: at("10:00"),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [
+          { type: "input_text", text: "# AGENTS.md instructions for /tmp/wt\n\n<INSTRUCTIONS>Be good.</INSTRUCTIONS>" },
+          { type: "input_text", text: "<environment_context>\n  <cwd>/tmp/wt</cwd>\n</environment_context>" },
+        ],
+      },
+    },
+    { timestamp: at("10:01"), type: "turn_context", payload: { turn_id: "t1", model: "gpt-6.2-sol" } },
+    {
+      timestamp: at("10:01"),
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text: "You are working inside Orca, a multi-agent IDE. You are a dispatched worker.\n\n=== TASK ===\nBuild feature X",
+          },
+        ],
+      },
+    },
+    {
+      timestamp: at("10:02"),
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call",
+        name: "exec",
+        call_id: "c1",
+        input: "await tools.exec_command({cmd: 'cat skills/gamma/SKILL.md'})",
+      },
+    },
+    {
+      timestamp: at("10:03"),
+      type: "response_item",
+      payload: {
+        type: "custom_tool_call_output",
+        call_id: "c1",
+        output: [{ type: "input_text", text: "# Gamma skill body" }],
+      },
+    },
+    {
+      timestamp: at("10:03"),
+      type: "token_usage_record",
+      payload: {
+        response_id: "r1",
+        model: "gpt-6.2-sol",
+        usage: { input_tokens: 9000, cached_input_tokens: 8000, cache_write_input_tokens: 0, output_tokens: 100 },
+      },
+    },
+    {
+      timestamp: at("10:04"),
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        name: "exec_command",
+        call_id: "c2",
+        arguments: JSON.stringify({ cmd: "bun test" }),
+      },
+    },
+    {
+      timestamp: at("10:05"),
+      type: "response_item",
+      payload: { type: "function_call_output", call_id: "c2", output: "12 pass" },
+    },
+    {
+      timestamp: at("38:00"),
+      type: "token_usage_record",
+      payload: {
+        response_id: "r2",
+        model: "gpt-6.2-sol",
+        usage: { input_tokens: 12000, cached_input_tokens: 9000, cache_write_input_tokens: 0, output_tokens: 200 },
+      },
+    },
+    {
+      timestamp: at("39:00"),
+      type: "response_item",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Feature X shipped" }] },
+    },
+  ])
+}
+function record(id, provider, handle, extra) {
+  return JSON.stringify({
+    sessionId: id,
+    provider,
+    providerHandleChain: [{ handle }],
+    location: { workspaceId: `folder:${id}` },
+    ...extra,
+  })
+}
+function writeOrca(dir, botDir) {
+  mkdirSync(dir, { recursive: true })
+  const s = new Database(path.join(dir, "agent-session-domain.db"))
+  s.run("create table agent_session_records (session_id text primary key, record_json text not null)")
+  s.run("create table journal_chat_state (session_id text primary key, epoch text)")
+  s.run(
+    "create table journal_items (session_id text, epoch text, item_id text, kind text, message_role text, hidden integer default 0, root integer default 1, sequence integer, sequence_index integer default 0, ordinal integer default 0, payload_json text)",
+  )
+  const rec = s.prepare("insert into agent_session_records values (?, ?)")
+  rec.run(
+    ID.coord,
+    record(
+      ID.coord,
+      "claude",
+      { provider: "claude", sessionId: ID.coordNative },
+      {
+        launchDirectory: botDir,
+        conversationName: "Tech lead chat",
+        createdAt: ms("2026-12-11T09:00:00Z"),
+        updatedAt: ms("2026-12-11T11:30:00Z"),
+      },
+    ),
+  )
+  rec.run(
+    ID.worker,
+    record(
+      ID.worker,
+      "codex",
+      { provider: "codex", threadId: ID.workerThread },
+      {
+        launchDirectory: "/tmp/wt",
+        conversationName: "Feature X worker",
+        createdAt: ms("2026-12-11T10:09:00Z"),
+        updatedAt: ms("2026-12-11T10:40:00Z"),
+      },
+    ),
+  )
+  rec.run(
+    ID.agy,
+    record(
+      ID.agy,
+      "antigravity",
+      { transport: "acp", agent: "antigravity", nativeId: "agy-native" },
+      {
+        conversationName: "Antigravity chat",
+        createdAt: ms("2026-12-11T10:19:00Z"),
+        updatedAt: ms("2026-12-11T10:30:00Z"),
+      },
+    ),
+  )
+  rec.run(
+    ID.old,
+    record(
+      ID.old,
+      "claude",
+      { provider: "claude", sessionId: "bbbbbbbb-0000-4000-8000-000000000009" },
+      { conversationName: "Yesterday", createdAt: ms("2026-12-11T01:00:00Z"), updatedAt: ms("2026-12-11T02:00:00Z") },
+    ),
+  )
+  s.run("insert into journal_chat_state values (?, 'e1')", [ID.agy])
+  const item = s.prepare(
+    "insert into journal_items (session_id, epoch, item_id, kind, message_role, sequence, payload_json) values (?, 'e1', ?, ?, ?, ?, ?)",
+  )
+  const blocks = text => [{ type: "text", text }]
+  item.run(
+    ID.agy,
+    "i1",
+    "message",
+    "user",
+    1,
+    JSON.stringify({
+      observedAt: ms("2026-12-11T10:20:00Z"),
+      body: { kind: "message", role: "user", blocks: blocks("translate the docs") },
+    }),
+  )
+  item.run(
+    ID.agy,
+    "i2",
+    "turn",
+    null,
+    2,
+    JSON.stringify({
+      itemId: "turn1",
+      body: {
+        kind: "turn",
+        startedAt: ms("2026-12-11T10:20:00Z"),
+        completedAt: ms("2026-12-11T10:25:00Z"),
+        contextUsage: {
+          used: {
+            usage: { inputTokens: 25000, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, outputTokens: 0 },
+          },
+          window: { tokens: 1048576 },
+        },
+      },
+    }),
+  )
+  item.run(
+    ID.agy,
+    "i3",
+    "tool-call",
+    null,
+    3,
+    JSON.stringify({
+      observedAt: ms("2026-12-11T10:21:00Z"),
+      body: {
+        kind: "tool-call",
+        name: "execute",
+        input: { command: "git status" },
+        output: { head: "On branch main", byteLength: 4000 },
+      },
+    }),
+  )
+  item.run(
+    ID.agy,
+    "i4",
+    "message",
+    "assistant",
+    4,
+    JSON.stringify({
+      observedAt: ms("2026-12-11T10:24:00Z"),
+      body: { kind: "message", role: "assistant", blocks: blocks("translated") },
+    }),
+  )
+  s.close()
+  const o = new Database(path.join(dir, "orchestration.db"))
+  o.run("create table runs (id text primary key, coordinator_orca_session_id text)")
+  o.run("create table tasks (id text primary key, task_title text, display_name text, spec text)")
+  o.run(
+    "create table dispatch_contexts (id text primary key, run_id text, task_id text, assignee_handle text, assignee_orca_session_id text, creator_orca_session_id text, creator_dispatch_id text, created_at text)",
+  )
+  o.run(
+    "create table messages (id text, from_handle text, to_handle text, subject text, body text, type text, created_at text)",
+  )
+  // run_1's coordinator was cleared when its chat closed; its dispatches still name the coordinator.
+  o.run("insert into runs values ('run_1', null)")
+  o.run("insert into tasks values ('task_1', 'Feature X', null, 'Build feature X')")
+  o.run(
+    "insert into dispatch_contexts values ('ctx_1', 'run_1', 'task_1', 'structworker_w1', ?, ?, null, '2026-12-11 10:09:00')",
+    [ID.worker, ID.coord],
+  )
+  const msg = o.prepare("insert into messages values (?, ?, ?, ?, ?, ?, ?)")
+  msg.run("m1", "structworker_w1", "run:run_1", "done", "Feature X shipped", "worker_done", "2026-12-11 10:39:58")
+  msg.run("m2", "structworker_w1", "run:run_1", "", "", "heartbeat", "2026-12-11 10:30:00")
+  msg.run(
+    "m3",
+    "orca:items",
+    `orca_session_id:${ID.coord.toUpperCase()}`,
+    "item moved",
+    "",
+    "status",
+    "2026-12-11 10:41:00",
+  )
+  msg.run("m4", "structworker_w1", "run:run_1", "too early", "", "status", "2026-12-11 08:00:00")
+  o.close()
+}
+beforeAll(async () => {
+  root = mkdtempSync(path.join(os.tmpdir(), "agent-flow-canvas-"))
+  const botDir = path.join(root, "bots", "tech-lead")
+  mkdirSync(botDir, { recursive: true })
+  writeFileSync(path.join(botDir, "bot.json"), JSON.stringify({ id: "bot-1", name: "Tech Lead", avatar: "mascot:D1" }))
+  // Orca bundles each mascot as <id>-<hash>.svg next to rim and cut-out variants.
+  const assets = path.join(root, "orca-assets")
+  mkdirSync(assets)
+  writeFileSync(path.join(assets, "D1-AbCd_12-.svg"), MASCOT)
+  writeFileSync(path.join(assets, "D1-rim-XyZ12345.webp"), "not this one")
+  writeClaude(path.join(root, "claude"), botDir)
+  writeCodex(path.join(root, "codex"))
+  writeOrca(path.join(root, "orca"), botDir)
+  graph = await collect({
+    from: FROM,
+    to: TO,
+    orcaDir: path.join(root, "orca"),
+    claudeRoots: [path.join(root, "claude")],
+    codexRoots: [path.join(root, "codex")],
+    botsDir: path.join(root, "bots"),
+    orcaAssets: path.join(root, "orca-assets"),
+  })
+})
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+describe("collect", () => {
+  test("includes sessions active in the range, with roles from Orca", () => {
+    const roles = Object.fromEntries(graph.sessions.map(s => [s.id, s.role]))
+    expect(roles).toEqual({
+      [ID.coord]: "bot",
+      [ID.worker]: "worker",
+      [ID.agy]: "chat",
+      "claude-sub:sub1": "subagent",
+      "orca:items": "system",
+    })
+    expect(byId(ID.coord).subtitle).toBe("Tech Lead")
+    expect(byId(ID.coord).avatar).toBe("mascot:D1")
+    expect(graph.images["mascot:D1"]).toBe(`data:image/svg+xml;base64,${Buffer.from(MASCOT).toString("base64")}`)
+    expect(byId(ID.worker).avatar).toBeNull()
+    expect(byId(ID.worker).parentId).toBe(ID.coord)
+    expect(byId("claude-sub:sub1").parentId).toBe(ID.coord)
+  })
+  test("keeps whole-session turn indexes and counts the turns before the range", () => {
+    const coord = byId(ID.coord)
+    expect(coord.turnsBefore).toBe(1)
+    expect(coord.turns.map(t => t.index)).toEqual([1, 2])
+    expect(coord.turns[0].prompt).toBe("ship feature X")
+    expect(Object.values(graph.blobs).some(b => b.includes("old work"))).toBe(false)
+  })
+  test("decomposes the Claude base context into system sections, tools, instructions, memory and skills", () => {
+    const base = Object.fromEntries(byId(ID.coord).base.map(p => [p.kind, p]))
+    expect(base.system.items?.map(i => i.label).sort()).toEqual(["(preamble)", "Harness", "Memory"])
+    expect(base.tools.items?.map(i => i.label).sort()).toEqual(["Bash", "Read"])
+    expect(base.instructions.items?.[0].label).toContain("CLAUDE.md")
+    expect(base.memory.items?.[0].label).toContain("MEMORY.md")
+    expect(base.skills.items?.map(i => i.label).sort()).toEqual(["alpha", "beta"])
+  })
+  test("records what each Claude turn added and its measured usage", () => {
+    const turn = byId(ID.coord).turns[0]
+    const kinds = turn.added.map(p => p.kind)
+    expect(kinds).toEqual(expect.arrayContaining(["prompt", "hook", "skill", "tool-result", "output"]))
+    expect(turn.added.find(p => p.kind === "skill")?.label).toBe("skill · alpha")
+    expect(turn.usage).toMatchObject({
+      requests: 2,
+      peak: 5020,
+      input: 20,
+      cacheRead: 5000,
+      cacheWrite: 0,
+      output: 130,
+    })
+    expect(turn.tools.map(t => t.name).sort()).toEqual(["Agent", "Read"])
+  })
+  test("decomposes the Codex worker: base instructions, tools, skills, AGENTS.md, and the real prompt", () => {
+    const worker = byId(ID.worker)
+    const kinds = worker.base.map(p => p.kind).sort()
+    expect(kinds).toEqual(["environment", "instructions", "skills", "system", "tools"])
+    expect(
+      worker.base
+        .find(p => p.kind === "skills")
+        ?.items?.map(i => i.label)
+        .sort(),
+    ).toEqual(["delta", "gamma"])
+    const [turn] = worker.turns
+    expect(turn.prompt).toBe("Build feature X")
+    const dispatch = turn.added.find(p => p.kind === "message")
+    expect(dispatch?.items?.map(i => i.label).sort()).toEqual(["Orca worker preamble", "task"])
+    expect(turn.tools).toEqual(
+      expect.arrayContaining([
+        { name: "exec:exec_command", count: 1 },
+        { name: "exec_command", count: 1 },
+      ]),
+    )
+    expect(turn.added.find(p => p.kind === "skill")?.label).toBe("skill · gamma")
+    expect(turn.usage).toMatchObject({
+      requests: 2,
+      peak: 12000,
+      cacheRead: 9000,
+      input: 3000,
+      output: 300,
+      window: 400000,
+    })
+  })
+  test("reads Antigravity turns from Orca's journal", () => {
+    const [turn] = byId(ID.agy).turns
+    expect(byId(ID.agy).source).toBe("orca-journal")
+    expect(turn.prompt).toBe("translate the docs")
+    expect(turn.tools).toEqual([{ name: "execute", count: 1 }])
+    expect(turn.usage).toMatchObject({ peak: 25000, window: 1048576 })
+    expect(turn.added.find(p => p.kind === "tool-result")?.tokens).toBe(1000)
+  })
+  test("anchors dispatch and report edges to the turns that sent and received them", () => {
+    const edge = kind => graph.edges.find(e => e.kind === kind)
+    expect(edge("dispatch")).toMatchObject({
+      from: ID.coord,
+      to: ID.worker,
+      fromTurn: 1,
+      toTurn: 0,
+      subject: "Feature X",
+    })
+    expect(graph.blobs[edge("dispatch").blob]).toBe("Build feature X")
+    expect(edge("worker_done")).toMatchObject({
+      from: ID.worker,
+      to: ID.coord,
+      fromTurn: 0,
+      toTurn: 2,
+      subject: "done",
+    })
+    expect(byId(ID.coord).turns[1].from).toBe(ID.worker)
+    expect(byId(ID.coord).turns[1].prompt).toStartWith("Subject: done")
+    expect(graph.edges.filter(e => e.kind === "status").map(e => e.from)).toEqual(["orca:items"])
+  })
+  test("links a Claude subagent both ways", () => {
+    expect(graph.edges.find(e => e.kind === "subagent")).toMatchObject({
+      from: ID.coord,
+      to: "claude-sub:sub1",
+      fromTurn: 1,
+      toTurn: 0,
+    })
+    expect(graph.edges.find(e => e.kind === "subagent_done")).toMatchObject({
+      from: "claude-sub:sub1",
+      to: ID.coord,
+      toTurn: 1,
+    })
+    expect(byId("claude-sub:sub1")).toMatchObject({ title: "look around", subtitle: "explorer" })
+  })
+  test("every blob a part or edge points at is present", () => {
+    const keys = [
+      ...graph.sessions
+        .flatMap(s => [...s.base, ...s.turns.flatMap(t => t.added)])
+        .flatMap(p => [p.blob, ...(p.items ?? []).map(i => i.blob)]),
+      ...graph.edges.map(e => e.blob),
+    ].filter(k => k !== null)
+    for (const k of keys) expect(graph.blobs[k]).toBeString()
+    expect(Object.keys(graph.blobs).length).toBe(new Set(keys).size)
+  })
+})
+
+describe("renderBoard", () => {
+  const dataOf = html => {
+    const m = /<script type="application\/json" id="graph-data">([\s\S]*?)<\/script>/.exec(html)
+    return m && JSON.parse(m[1])
+  }
+
+  test("inlines the graph so it round-trips, and transcript text cannot close the script tag", async () => {
+    const html = await renderBoard(graph)
+    expect(dataOf(html)).toEqual(graph)
+    expect(Object.values(graph.blobs).some(b => b.includes("</script><img"))).toBe(true)
+    expect(html).not.toContain("</script><img")
+  })
+
+  test("produces one self-contained file with the bundled board", async () => {
+    const html = await renderBoard(makeGraph({ sessions: 12, seed: 3 }))
+    expect(html).not.toContain('src="board.js"')
+    expect(html).not.toContain('href="board.css"')
+    for (const logo of ["claude.svg", "codex.svg", "antigravity.png", "opencode.svg"]) {
+      const bytes = readFileSync(path.join(import.meta.dirname, "..", "scripts", "board", "logos", logo))
+      expect(html).toContain(bytes.toString("base64"))
+    }
+    expect(dataOf(html).sessions).toHaveLength(12)
+  })
+})
+
+describe("turn previews", () => {
+  const lines = entries => entries.map(e => JSON.stringify(e)).join("\n")
+
+  test("a Codex child thread shows the task mail it was started with", () => {
+    const s = parseCodex(
+      "rollout-2026-12-11T19-00-00-01a00000-0000-7000-8000-000000000009.jsonl",
+      lines([
+        {
+          timestamp: "2026-12-11T10:00:00Z",
+          type: "session_meta",
+          payload: {
+            id: "child",
+            source: {
+              subagent: {
+                thread_spawn: { parent_thread_id: "parent", agent_nickname: "Galileo", agent_role: "explorer" },
+              },
+            },
+          },
+        },
+        { timestamp: "2026-12-11T10:00:01Z", type: "event_msg", payload: { type: "task_started", turn_id: "t1" } },
+        {
+          timestamp: "2026-12-11T10:00:02Z",
+          type: "response_item",
+          payload: {
+            type: "agent_message",
+            author: "/root",
+            content: [
+              { type: "input_text", text: "Message Type: NEW_TASK\nTask name: /root/routes\n" },
+              { type: "encrypted_content", encrypted_content: "gAAA" },
+            ],
+          },
+        },
+      ]),
+      new BlobStore(),
+    )
+    expect(s).toMatchObject({ parentNativeId: "parent", subtitle: "Galileo · explorer" })
+    expect(s.turns[0].prompt).toBe("Message Type: NEW_TASK Task name: /root/routes (payload encrypted)")
+  })
+
+  test("a Claude task notification shows its summary", () => {
+    const notice =
+      "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command finished</summary>\n</task-notification>"
+    const s = parseClaude(
+      "s.jsonl",
+      lines([{ type: "user", timestamp: "2026-12-11T10:00:00Z", message: { role: "user", content: notice } }]),
+      new BlobStore(),
+    )
+    expect(s.turns[0].prompt).toBe("task notification: Background command finished")
+  })
+})
+
+describe("serve.ts", () => {
+  let proc
+  let base
+
+  beforeAll(async () => {
+    const script = path.join(import.meta.dirname, "..", "scripts", "serve.ts")
+    proc = Bun.spawn(
+      ["bun", script, "--port", "0", "--orca-dir", path.join(root, "orca"), "--claude-dir", path.join(root, "claude")]
+        .concat(["--codex-dir", path.join(root, "codex"), "--bots-dir", path.join(root, "bots")])
+        .concat(["--orca-app", path.join(root, "no-orca-app")]),
+      { stdout: "pipe", stderr: "inherit" },
+    )
+    const reader = proc.stdout.getReader()
+    let out = ""
+    while (!/board\s+(\S+)/.test(out)) {
+      const { value, done } = await reader.read()
+      if (done) throw new Error(`serve.ts exited: ${out}`)
+      out += new TextDecoder().decode(value)
+    }
+    base = /board\s+(\S+)/.exec(out)[1]
+  })
+
+  afterAll(() => proc?.kill())
+
+  test("collects the period the board asks for", async () => {
+    const res = await fetch(`${base}graph.json?from=${FROM.toISOString()}&to=${TO.toISOString()}`)
+    const g = await res.json()
+    expect(g.range).toEqual({ from: FROM.toISOString(), to: TO.toISOString() })
+    expect(g.sessions.map(s => s.id)).toContain(ID.coord)
+    const early = await (await fetch(`${base}graph.json?from=2026-12-11T09:00:00Z&to=2026-12-11T09:45:00Z`)).json()
+    expect(early.sessions.map(s => s.id)).toEqual([ID.coord])
+  })
+
+  test("serves the board marked live, and rejects a range it cannot read", async () => {
+    const html = await (await fetch(`${base}?from=${FROM.toISOString()}&to=${TO.toISOString()}`)).text()
+    expect(html).toContain('id="graph-data" data-live="1"')
+    const bad = await fetch(`${base}graph.json?from=yesterday-ish`)
+    expect(bad.status).toBe(400)
+    expect((await bad.json()).error).toContain("yesterday-ish")
+  })
+})
+
+describe("board filters", () => {
+  test("a period keeps the overlapping turns, counts the cut ones, and drops edges sent outside it", () => {
+    expect(byPeriod(graph, graph.range)).toBe(graph)
+    const cut = byPeriod(graph, { from: "2026-12-11T10:30:00Z", to: "2026-12-11T12:00:00Z" })
+    const coord = cut.sessions.find(s => s.id === ID.coord)
+    expect(coord.turns.map(t => t.index)).toEqual([2])
+    expect(coord.turnsBefore).toBe(2)
+    const ids = new Set(cut.sessions.map(s => s.id))
+    for (const e of cut.edges) {
+      expect(e.at >= "2026-12-11T10:30:00Z" && e.at <= "2026-12-11T12:00:00Z").toBe(true)
+      expect(ids.has(e.from) && ids.has(e.to)).toBe(true)
+    }
+    expect(cut.edges.map(e => e.kind)).toContain("worker_done")
+    expect(cut.edges.map(e => e.kind)).not.toContain("dispatch")
+  })
+
+  test("hiding a provider removes its sessions and every edge that touches them", () => {
+    const noCodex = byProvider(graph, new Set(["codex"]))
+    expect(noCodex.sessions.some(s => s.provider === "codex")).toBe(false)
+    expect(noCodex.edges.some(e => e.from === ID.worker || e.to === ID.worker)).toBe(false)
+    expect(noCodex.edges.some(e => e.kind === "subagent")).toBe(true)
+  })
+})

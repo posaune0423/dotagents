@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent flow</title>
+    <link rel="icon" href="data:," />
+    <!-- prettier-ignore -->
+    <link rel="stylesheet" href="board.css">
+  </head>
+  <body>
+    <main id="board"><div id="world"></div></main>
+    <header id="hud"></header>
+    <div id="cal" role="dialog" aria-label="Pick the days to show" hidden></div>
+    <div id="zoom">
+      <button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+      <button type="button" data-zoom="reset" id="zoom-pct" aria-label="Zoom to 100%" title="Zoom to 100%">100%</button>
+      <button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+      <button type="button" data-zoom="fit" aria-label="Fit all (F)">
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.5" />
+        </svg>
+      </button>
+    </div>
+    <aside id="panel" hidden></aside>
+    <div id="tip" hidden></div>
+    <!-- prettier-ignore -->
+    <script type="application/json" id="graph-data">{}</script>
+    <script src="board.js"></script>
+  </body>
+</html>
