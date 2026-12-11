@@ -67,6 +67,11 @@ git -C "$repo" worktree add --quiet --detach "$nested"
 git -C "$repo" worktree add --quiet --detach "$elsewhere"
 git init -q "$unrelated"
 
+if bash "$linker" --target "$repo" --project example --existing-under "$unrelated"; then
+	echo 'A parent with no matching worktrees was accepted' >&2
+	exit 1
+fi
+
 bash "$linker" --target "$repo" --project example --existing-under "$workspace_dir"
 for checkout in "$existing" "$nested"; do
 	[[ -f "$checkout/.agents/skills/private-skill/SKILL.md" ]]

@@ -29,18 +29,22 @@ bash /path/to/main/dotagents/scripts/link-project-skills.sh --target "$ORCA_WORK
 
 Orca の設定はリポジトリごとに一度必要。Git の `post-checkout` を使う構成なら Git CLI での新規作成も対象になるが、`core.hooksPath` が指す先への組み込みと既存フックとの合成が必要になる。作成済み worktree への一括リンクはいずれの方式でも必要。[Git フックの仕様](https://git-scm.com/docs/githooks)
 
-## グローバルでも読み込む個人用スキル
+## 配置
 
 ```text
 skills/
 ├── projects/
 │   ├── README.md                        ← これ（tracked）
 │   └── <repo名>/
-│       └── <skill名>/
-│           ├── SKILL.md
-│           └── scripts/…
-└── <skill名> -> projects/<repo名>/<skill名>   ← symlink（必須）
+│       ├── .skills/
+│       │   └── <プロジェクト専用skill名>/
+│       │       └── SKILL.md
+│       └── <グローバルskill名>/
+│           └── SKILL.md
+└── <グローバルskill名> -> projects/<repo名>/<グローバルskill名>
 ```
+
+## グローバルでも読み込む個人用スキル
 
 ### Claude Code でグローバルに読み込む条件
 
@@ -54,12 +58,11 @@ Claude Code のグローバル探索は `skills/<name>/SKILL.md` を見る。`pr
 | `skills/projects/<repo>/<name>/SKILL.md`   | ❌   |
 | `skills/<name>` → `projects/<repo>/<name>` | ✅   |
 
-## 追加手順
+### グローバル用スキルの追加手順
 
 1. 実体を `skills/projects/<repo名>/<skill名>/` に作る
 2. `ln -sfn projects/<repo名>/<skill名> skills/<skill名>` で symlink を張る
-3. ルートの `.gitignore` に symlink の行（`/skills/<skill名>`）を足す
-   — バケット側（`/skills/projects/*`）は既に ignore 済み
+3. dotagents のローカルな Git 除外設定（`git rev-parse --git-path info/exclude`）に `/skills/<skill名>` を追加する。実体は `/skills/projects/*` で除外済み。
 
 ## 依存パッケージ
 
@@ -72,4 +75,4 @@ devDependency を cwd 起点で借りる**実装にして、解決できない�
 - **そのプロジェクト固有のまま共有する**: プロジェクト側リポジトリの `.claude/skills/` に移して
   commit する。dotagents の実体と、それを参照する個人用リンクを片付ける
 - **どのプロジェクトでも使える形に一般化する**: `skills/<skill名>/` に実体を移し、
-  `.gitignore` の symlink の行を消して commit する
+  ローカルな Git 除外設定から旧リンクのパスを消して commit する

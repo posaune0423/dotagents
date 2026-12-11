@@ -87,15 +87,23 @@ if [[ $# == 4 ]]; then
 	link_workspace "$target"
 else
 	parent="$(cd -- "${6:?Expected a parent directory}" && pwd -P)"
-	git -C "$target" worktree list --porcelain -z |
+	git -C "$target" worktree list --porcelain -z | {
+		processed=0
 		while IFS= read -r -d '' field; do
 			case "$field" in
 			"worktree $parent/"*)
 				workspace="${field#worktree }"
 				if [[ -d "$workspace" ]]; then
 					link_workspace "$(cd -- "$workspace" && pwd -P)"
+					printf 'Processed worktree: %s\n' "$workspace"
+					processed=$((processed + 1))
 				fi
 				;;
 			esac
 		done
+		if [[ $processed == 0 ]]; then
+			echo "No registered worktrees found under $parent" >&2
+			exit 1
+		fi
+	}
 fi
