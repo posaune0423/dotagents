@@ -122,13 +122,10 @@ export type Hit =
 /** What is under a world point: the topmost card, else the nearest edge within tol world units. */
 export function hitAt(w: World, x: number, y: number, tol: number): Hit | null {
   const at = { x0: x, y0: y, x1: x, y1: y }
-  let top: Card | null = null
-  let topZ = -1
-  for (const c of w.cardGrid.query(at)) {
-    if (!overlaps(boxOf(c), at)) continue
-    const z = w.raised.indexOf(c)
-    if (z > topZ || !top) [top, topZ] = [c, z]
-  }
+  // Raised cards first, topmost first, by where they are now: one moved mid-drag is filed in the grid
+  // only once it rests, so the grid may still hold its old box.
+  let top: Card | null = w.raised.findLast(c => overlaps(boxOf(c), at)) ?? null
+  if (!top) for (const c of w.cardGrid.query(at)) if (overlaps(boxOf(c), at)) top = c
   if (top) return { kind: "card", card: top, row: rowAt(top, y - top.y) }
   let best: EdgeView | null = null
   let bestD = tol

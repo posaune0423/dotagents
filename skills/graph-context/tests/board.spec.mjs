@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { carryAfter } from "../scripts/lib/contract.ts"
 import { byPeriod, keepTarget } from "../scripts/board/filter.ts"
 import { viewSession } from "../scripts/board/model.ts"
-import { buildWorld, hitAt } from "../scripts/board/world.ts"
+import { buildWorld, hitAt, moved, raise } from "../scripts/board/world.ts"
 import { ROW_H } from "../scripts/board/cards.ts"
 import { slice, visiblePart } from "../scripts/board/edges.ts"
 import { makeGraph } from "./fixtures/synthetic-graph.mjs"
@@ -173,6 +173,16 @@ describe("board geometry", () => {
     expect(p.rows[hit.row]).toEqual({ kind: "turn", pos: 2 })
     expect(hitAt(world, p.x + 100, p.y + 10, 6)).toEqual({ kind: "card", card: p, row: null })
     expect(hitAt(world, p.x - 500, p.y - 500, 6)).toBeNull()
+  })
+
+  test("a card dragged to a new place is hit there before it is filed again", () => {
+    const fresh = buildWorld(graph([parent, child], edges), 16 / 9)
+    const card = fresh.cards.get("c")
+    raise(fresh, card)
+    const [x, y] = [card.x - 5000, card.y - 5000]
+    Object.assign(card, { x, y })
+    moved(fresh, card, false) // mid-drag: the grid still holds the old box
+    expect(hitAt(fresh, x + 50, y + 10, 6)).toEqual({ kind: "card", card, row: null })
   })
 
   test("rows are evenly spaced and the card is as tall as its rows", () => {
