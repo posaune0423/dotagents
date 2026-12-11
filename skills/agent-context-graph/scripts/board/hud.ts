@@ -69,7 +69,7 @@ export function createHud(hud: HTMLElement, cal: HTMLElement, actions: HudAction
     periodBtn.append(`${fmtDayClock(period.from)} → ${fmtDayClock(period.to)}`, h("i", "caret"))
     periodBtn.addEventListener("click", () => (cal.hidden ? openCalendar(periodBtn) : closeCalendar()))
 
-    const items: HTMLElement[] = [h("b", null, "agent flow"), periodBtn]
+    const items: HTMLElement[] = [h("b", null, "agent context graph"), periodBtn]
     if (next.error) {
       const err = h("span", "err", "could not load")
       err.title = next.error

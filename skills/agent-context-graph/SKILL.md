@@ -1,9 +1,9 @@
 ---
-name: agent-flow-canvas
-description: Render every local agent conversation in a time range (Orca chats, bots, workers, Claude Code and Codex subagents, Antigravity, OpenCode) as one zoomable board showing who dispatched or messaged whom and what each turn's context window held. Use to see agent-to-agent flow or find what filled a context.
+name: agent-context-graph
+description: Render every local agent conversation in a time range (Orca chats, bots, workers, Claude Code and Codex subagents, Antigravity, OpenCode) as one zoomable graph showing who dispatched or messaged whom and what each turn's context window held. Use to see agent-to-agent flow or find what filled a context.
 ---
 
-# Agent flow canvas
+# Agent context graph
 
 Serve the board and pick periods from its calendar:
 
@@ -21,7 +21,7 @@ bun "<skill directory>/scripts/collect.ts" --last 6h --open
 bun "<skill directory>/scripts/collect.ts" --from "2026-12-10 09:00" --to 2026-12-10 --out /tmp/board.html
 ```
 
-Times are local. A bare date in `--to` means the end of that day; with no range the last 24 hours are used. `collect.ts` writes to `~/.cache/agent-flow-canvas/<from>_<to>.html` by default and prints counts, warnings and the path; `--json <file>` also writes the graph. `--help` on either lists the source-directory overrides.
+Times are local. A bare date in `--to` means the end of that day; with no range the last 24 hours are used. `collect.ts` writes to `~/.cache/agent-context-graph/<from>_<to>.html` by default and prints counts, warnings and the path; `--json <file>` also writes the graph. `--help` on either lists the source-directory overrides.
 
 The board holds transcript text, prompts and tool output. Keep it local: do not publish, upload or attach it unless the owner asks for that file to be shared.
 
