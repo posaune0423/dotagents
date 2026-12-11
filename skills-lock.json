@@ -32,7 +32,7 @@
       "sourceType": "github",
       "ref": "aa3806d9817883d1c9d7a0a31d14d22d2da06571",
       "skillPath": "skills/extract-taste/SKILL.md",
-      "computedHash": "3caa7f26de31c3e5dab5562b8c6ddf9063d0ce5f09114a6495821e811c3a0764"
+      "computedHash": "96b8bef588f7d8fac87a347fbab10dab7229c27fde4edb319b2613150a3830f3"
     },
     "find-docs": {
       "source": "git@github.com:upstash/context7.git",
@@ -50,7 +50,7 @@
       "source": "GoogleCloudPlatform/genmedia-creative-studio",
       "sourceType": "github",
       "skillPath": "experiments/mcp-genmedia/skills/genmedia-image-artist/SKILL.md",
-      "computedHash": "d7b0f8d3fe24eed5747001e597ae90ad3966b5093dd066f9886dccbedfd07788"
+      "computedHash": "7cf046fc3b4f14b996aa5c23a9460bf62a5a15f2038c4dc26ad8e430b1ce19b1"
     },
     "grilling": {
       "source": "git@github.com:mattpocock/skills.git",
@@ -89,13 +89,13 @@
       "source": "git@github.com:kepano/obsidian-skills.git",
       "sourceType": "git",
       "skillPath": "skills/obsidian-cli/SKILL.md",
-      "computedHash": "f46ae626875f7e47c410c2ee93896c4526024ebe127719e8fb430261b5677edc"
+      "computedHash": "fdce11d86813707ebd21a128115292243a2275775be6d5c5a898a8bfd617451f"
     },
     "obsidian-markdown": {
       "source": "git@github.com:kepano/obsidian-skills.git",
       "sourceType": "git",
       "skillPath": "skills/obsidian-markdown/SKILL.md",
-      "computedHash": "aa81685c82310196cc40e70a3b99051e305024e3d98477051fa54166e6babe58"
+      "computedHash": "fc77b4a71c5127f1954bce5f01feba7fd6af20673cda124ae0b1cc52207bf595"
     },
     "playwright-cli": {
       "source": "git@github.com:microsoft/playwright-cli.git",

@@ -58,16 +58,27 @@ test("every skill and Claude agent in this repository has a usable frontmatter",
   expect(checkRepo(ROOT)).toEqual([])
 })
 
-test.each(["dotenvx", "grilling", "json-canvas", "obsidian-bases", "shadcn", "you-might-not-need-an-effect"])(
-  "%s stays available for manual invocation only",
-  name => {
-    const dir = path.join(ROOT, "skills", name)
-    const markdown = readFileSync(path.join(dir, "SKILL.md"), "utf8")
-    const frontmatter = YAML.parse(markdown.split(/^---\r?$/m)[1])
-    expect(frontmatter["disable-model-invocation"]).toBe(true)
-    expect(frontmatter["user-invocable"] ?? true).toBe(true)
+test.each([
+  "dotenvx",
+  "extract-taste",
+  "genmedia-image-artist",
+  "graph-context",
+  "grilling",
+  "init-agent",
+  "json-canvas",
+  "obsidian-bases",
+  "obsidian-cli",
+  "obsidian-markdown",
+  "shadcn",
+  "xai-x-search",
+  "you-might-not-need-an-effect",
+])("%s stays available for manual invocation only", name => {
+  const dir = path.join(ROOT, "skills", name)
+  const markdown = readFileSync(path.join(dir, "SKILL.md"), "utf8")
+  const frontmatter = YAML.parse(markdown.split(/^---\r?$/m)[1])
+  expect(frontmatter["disable-model-invocation"]).toBe(true)
+  expect(frontmatter["user-invocable"] ?? true).toBe(true)
 
-    const codex = YAML.parse(readFileSync(path.join(dir, "agents/openai.yaml"), "utf8"))
-    expect(codex.policy?.allow_implicit_invocation).toBe(false)
-  },
-)
+  const codex = YAML.parse(readFileSync(path.join(dir, "agents/openai.yaml"), "utf8"))
+  expect(codex.policy?.allow_implicit_invocation).toBe(false)
+})

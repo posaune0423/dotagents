@@ -1,5 +1,6 @@
 ---
 name: init-agent
+disable-model-invocation: true
 description: >
   Initialize a repository for agents: scaffold AGENTS.md and docs/
   (PRD, STRUCTURE, TECHNOLOGY, specs/ph01) from templates, link
