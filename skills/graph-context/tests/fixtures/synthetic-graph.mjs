@@ -80,7 +80,7 @@ const SKILLS = [
     "find-docs", "find-skills", "defuddle", "dotenvx", "cf-cli", "cloudflare", "wrangler", "notion-cli", "obsidian-cli",
     "obsidian-markdown", "obsidian-bases", "json-canvas", "shadcn", "grilling", "evidence-work", "extract-taste",
     "init-agent", "browser-account-check", "genmedia-image-artist", "playwright-test", "you-might-not-need-an-effect",
-    "discord-reader", "agent-context-graph", "daily-report", "pr-ui-screenshot", "inspect-spec", "treg",
+    "discord-reader", "graph-context", "daily-report", "pr-ui-screenshot", "inspect-spec", "treg",
 ];
 // prettier-ignore
 const CLAUDE_TOOLS = [

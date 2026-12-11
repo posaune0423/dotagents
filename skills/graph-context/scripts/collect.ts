@@ -12,7 +12,7 @@ import { renderBoard } from "./lib/render"
 const USAGE = `Usage: bun scripts/collect.ts [--from <time>] [--to <time>] [--last <N>m|h|d] [--out <file.html>] [--json <file.json>] [--open]
 
 Times are local: 2026-12-11, "2026-12-11 09:30", or ISO 8601. A bare date in --to means the end of that day.
-Default range: the last 24 hours. Default output: ~/.cache/agent-context-graph/<from>_<to>.html
+Default range: the last 24 hours. Default output: ~/.cache/graph-context/<from>_<to>.html
 To pick periods from the board's calendar instead, run scripts/serve.ts.
 
 ${SOURCE_USAGE}`
@@ -50,7 +50,7 @@ const stamp = (d: Date) => {
 const graph: Graph = await collect({ from, to, ...sources(args) })
 
 const out = path.resolve(
-  args.out ?? path.join(os.homedir(), ".cache", "agent-context-graph", `${stamp(from)}_${stamp(to)}.html`),
+  args.out ?? path.join(os.homedir(), ".cache", "graph-context", `${stamp(from)}_${stamp(to)}.html`),
 )
 mkdirSync(path.dirname(out), { recursive: true })
 await Bun.write(out, await renderBoard(graph))

@@ -447,7 +447,7 @@ function writeOrca(dir, botDir) {
   o.close()
 }
 beforeAll(async () => {
-  root = mkdtempSync(path.join(os.tmpdir(), "agent-context-graph-"))
+  root = mkdtempSync(path.join(os.tmpdir(), "graph-context-"))
   const botDir = path.join(root, "bots", "tech-lead")
   mkdirSync(botDir, { recursive: true })
   writeFileSync(path.join(botDir, "bot.json"), JSON.stringify({ id: "bot-1", name: "Tech Lead", avatar: "mascot:D1" }))
