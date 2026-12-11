@@ -87,17 +87,28 @@ export function route(v: EdgeView) {
   }
 }
 
-const STEPS = 24
+/**
+ * Points along the curve as x, y pairs, enough that the polyline stays within half a world unit of the
+ * curve (|B''| bound: chord error ≤ max|B''| / (8 n²)), so picking with any tolerance ≥ 1 hits what is drawn.
+ */
+const sampled = new WeakMap<number[], number[]>() // per control-point array; a moved edge gets a new one
 
-/** Points along the curve, STEPS + 1 of them, as x, y pairs. */
 export function samples(p: number[]): number[] {
+  const known = sampled.get(p)
+  if (known) return known
+  const d2 = Math.max(
+    Math.hypot(p[0] - 2 * p[2] + p[4], p[1] - 2 * p[3] + p[5]),
+    Math.hypot(p[2] - 2 * p[4] + p[6], p[3] - 2 * p[5] + p[7]),
+  )
+  const steps = Math.min(512, Math.max(8, Math.ceil(Math.sqrt((6 * d2) / (8 * 0.5)))))
   const out: number[] = []
-  for (let i = 0; i <= STEPS; i++) {
-    const t = i / STEPS
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps
     const u = 1 - t
     const [w0, w1, w2, w3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
     out.push(w0 * p[0] + w1 * p[2] + w2 * p[4] + w3 * p[6], w0 * p[1] + w1 * p[3] + w2 * p[5] + w3 * p[7])
   }
+  sampled.set(p, out)
   return out
 }
 
@@ -169,11 +180,13 @@ export function visiblePart(q: number[], b: Box, period: number): number[] | nul
     1024,
     Math.max(
       16,
+      // Whole sample counts, so the last sample is t = 1 and the curve's end is never cut off.
       Math.ceil(
-        Math.hypot(q[2] - q[0], q[3] - q[1]) +
+        (Math.hypot(q[2] - q[0], q[3] - q[1]) +
           Math.hypot(q[4] - q[2], q[5] - q[3]) +
-          Math.hypot(q[6] - q[4], q[7] - q[5]),
-      ) / 32,
+          Math.hypot(q[6] - q[4], q[7] - q[5])) /
+          32,
+      ),
     ),
   )
   const len = [0]

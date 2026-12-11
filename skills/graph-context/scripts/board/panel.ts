@@ -95,6 +95,12 @@ const swatch = (color: string) => {
 // is dropped, so it can retry.
 type Fetch = { promise: Promise<string | null>; start: () => void }
 const fetches = new Map<string, Fetch>()
+
+/** The period the loaded graph covers: the server collects it again when a blob fell out of its cache. */
+let blobRange = ""
+export function blobsFrom(range: { from: string; to: string }) {
+  blobRange = `?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`
+}
 let queue: string[] = []
 let active = 0
 const PREFETCHING = 4
@@ -111,12 +117,14 @@ function fetchOf(key: string): Fetch {
       if (started) return
       started = true
       active++
-      const req = fetch(`blob/${encodeURIComponent(key)}`).then(res => {
+      const req = fetch(`blob/${encodeURIComponent(key)}${blobRange}`).then(res => {
         if (res.status === 404) return null
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         return res.text()
       })
       req
+        // Only text is kept: a miss or an error is asked again next time the part opens.
+        .then(text => text === null && fetches.delete(key))
         .catch(() => fetches.delete(key))
         .finally(() => {
           active--

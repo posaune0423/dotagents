@@ -23,6 +23,7 @@ const ID = {
   workerThread: "01a00000-0000-7000-8000-000000000002",
   agy: "c0000000-0000-4000-8000-000000000003",
   old: "c0000000-0000-4000-8000-000000000004",
+  codexChild: "01a00000-0000-7000-8000-00000000000b",
 }
 const MASCOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4"/></svg>'
 const FROM = new Date("2026-12-11T10:00:00Z")
@@ -181,6 +182,39 @@ function writeOrphanChild(projects) {
     path.join(sub, "agent-orphan1.meta.json"),
     JSON.stringify({ description: "late child", toolUseId: "toolu_late" }),
   )
+}
+
+// A Codex child of the worker that is still running: it never recorded task_complete.
+function writeCodexChild(sessions) {
+  jsonl(path.join(sessions, "2026", "12", "11", `rollout-2026-12-11T19-20-00-${ID.codexChild}.jsonl`), [
+    {
+      timestamp: "2026-12-11T10:20:00Z",
+      type: "session_meta",
+      payload: {
+        id: ID.codexChild,
+        source: {
+          subagent: {
+            thread_spawn: { parent_thread_id: ID.workerThread, agent_nickname: "Galileo", agent_role: "explorer" },
+          },
+        },
+      },
+    },
+    { timestamp: "2026-12-11T10:20:01Z", type: "event_msg", payload: { type: "task_started", turn_id: "c1" } },
+    {
+      timestamp: "2026-12-11T10:20:02Z",
+      type: "response_item",
+      payload: {
+        type: "agent_message",
+        author: "/root",
+        content: [{ type: "input_text", text: "Message Type: NEW_TASK\n" }],
+      },
+    },
+    {
+      timestamp: "2026-12-11T10:22:00Z",
+      type: "response_item",
+      payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "still looking" }] },
+    },
+  ])
 }
 
 function writeCodex(sessions) {
@@ -504,6 +538,7 @@ beforeAll(async () => {
   writeClaude(path.join(root, "claude"), botDir)
   writeOrphanChild(path.join(root, "claude"))
   writeCodex(path.join(root, "codex"))
+  writeCodexChild(path.join(root, "codex"))
   writeOrca(path.join(root, "orca"), botDir)
   graph = await collect({
     from: FROM,
@@ -525,6 +560,7 @@ describe("collect", () => {
       [ID.agy]: "chat",
       "claude-sub:sub1": "subagent",
       "claude-sub:orphan1": "subagent",
+      [`codex:${ID.codexChild}`]: "subagent",
       "orca:items": "system",
     })
     expect(byId(ID.coord).subtitle).toBe("Tech Lead")
@@ -970,5 +1006,76 @@ describe("review fixes", () => {
     expect(run.exitCode).toBe(0)
     expect(statSync(out).mode & 0o777).toBe(0o600)
     expect(statSync(json).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe("second review round", () => {
+  const lines = entries => entries.map(e => JSON.stringify(e)).join("\n")
+
+  test("a Codex child that has not recorded finishing gets its spawn edge but no return", () => {
+    const child = `codex:${ID.codexChild}`
+    expect(graph.edges.filter(e => e.from === child || e.to === child).map(e => e.kind)).toEqual(["subagent"])
+  })
+
+  test("a SKILL.md read through the shell is still a skill", () => {
+    const s = parseClaude(
+      "s.jsonl",
+      lines([
+        { type: "user", timestamp: "2026-12-11T10:00:00Z", message: { role: "user", content: "go" } },
+        {
+          type: "assistant",
+          timestamp: "2026-12-11T10:00:01Z",
+          message: {
+            id: "m",
+            content: [
+              { type: "tool_use", id: "t1", name: "Bash", input: { command: "cat /tmp/skills/delta/SKILL.md" } },
+            ],
+          },
+        },
+        {
+          type: "user",
+          timestamp: "2026-12-11T10:00:02Z",
+          message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "# Delta" }] },
+        },
+      ]),
+      new BlobStore(),
+    )
+    expect(s.turns[0].added.find(p => p.kind === "skill")?.label).toBe("skill · delta")
+  })
+
+  test("a listing's count leaves out its preamble", () => {
+    expect(byId(ID.worker).base.find(p => p.kind === "skills")?.label).toBe("skills (2)")
+  })
+
+  test("serve.ts collects the page's period again when a text is not in its cache", async () => {
+    const script = path.join(import.meta.dirname, "..", "scripts", "serve.ts")
+    const proc = Bun.spawn(
+      [
+        "bun",
+        script,
+        "--port",
+        "0",
+        "--orca-dir",
+        path.join(root, "orca"),
+        "--claude-dir",
+        path.join(root, "claude"),
+      ].concat(["--codex-dir", path.join(root, "codex"), "--bots-dir", path.join(root, "bots")]),
+      { stdout: "pipe", stderr: "inherit" },
+    )
+    try {
+      const reader = proc.stdout.getReader()
+      let out = ""
+      while (!/board\s+(\S+)/.test(out)) out += new TextDecoder().decode((await reader.read()).value)
+      const base = /board\s+(\S+)/.exec(out)[1]
+      const key = graph.edges.find(e => e.kind === "dispatch").blob
+      // A fresh server holds no text yet.
+      expect((await fetch(`${base}blob/${encodeURIComponent(key)}`)).status).toBe(404)
+      const res = await fetch(
+        `${base}blob/${encodeURIComponent(key)}?from=${FROM.toISOString()}&to=${TO.toISOString()}`,
+      )
+      expect(await res.text()).toBe("Build feature X")
+    } finally {
+      proc.kill()
+    }
   })
 })

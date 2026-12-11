@@ -32,6 +32,8 @@ export type RawSession = {
   returns: Return[]
   /** Codex child threads name their parent thread; Claude subagents use meta.json instead. */
   parentNativeId: string | null
+  /** When the transcript records that its task finished (Codex task_complete); null while it may still run. */
+  finishedAt?: string | null
   subtitle: string | null
 }
 

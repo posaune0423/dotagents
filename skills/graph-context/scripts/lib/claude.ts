@@ -1,7 +1,18 @@
 // Claude Code transcripts: <config>/projects/<cwd-slug>/<session>.jsonl and <session>/subagents/agent-<id>.jsonl.
 import path from "node:path"
 import type { ContextPart, PartKind } from "./contract"
-import { BlobStore, cut, item, LIMITS, listingItems, part, sectionItems, splitPart, toolResultPart } from "./parts"
+import {
+  BlobStore,
+  cut,
+  entries,
+  item,
+  LIMITS,
+  listingItems,
+  part,
+  sectionItems,
+  splitPart,
+  toolResultPart,
+} from "./parts"
 import {
   parseFromHeader,
   promptPart,
@@ -69,7 +80,7 @@ function reminderParts(store: BlobStore, text: string): ContextPart[] {
     const items = listingItems(store, text)
     return [
       items
-        ? part(store, "skills", `skills (${items.length})`, null, { items })
+        ? part(store, "skills", `skills (${entries(items)})`, null, { items })
         : part(store, "skills", "skill listing", text),
     ]
   }
@@ -99,7 +110,7 @@ function attachmentParts(store: BlobStore, a: Entry): ContextPart[] {
       const items = listingItems(store, text)
       return [
         items
-          ? part(store, "skills", `skills (${items.length})`, null, { items })
+          ? part(store, "skills", `skills (${entries(items)})`, null, { items })
           : part(store, "skills", "skills", text),
       ]
     }
@@ -254,7 +265,8 @@ export function parseClaude(file: string, text: string, store: BlobStore): RawSe
           const name = b.name === "Skill" && b.input?.skill ? `Skill:${b.input.skill}` : b.name
           t.tool(name)
           // The skill name comes from the full path: the display label is clipped and may lose "SKILL.md".
-          const skill = /\/([\w.-]+)\/SKILL\.md$/.exec(String(b.input?.file_path ?? b.input?.path ?? ""))?.[1] ?? null
+          const source = String(b.input?.file_path ?? b.input?.path ?? b.input?.command ?? b.input?.cmd ?? "")
+          const skill = /\/([\w.-]+)\/SKILL\.md\b/.exec(source)?.[1] ?? null
           toolUses.set(b.id ?? "", { name, label: summarizeInput(b.name, b.input), skill })
           if ((b.name === "Agent" || b.name === "Task") && b.id) spawns.push({ toolUseId: b.id, turn: done.length, at })
         }

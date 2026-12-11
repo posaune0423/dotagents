@@ -318,17 +318,12 @@ export async function collect(o: CollectOptions): Promise<Graph> {
         child.title,
       ),
     )
-    edges.push(
-      link(
-        "subagent_done",
-        child,
-        parent,
-        child.endedAt,
-        child.turns.at(-1)!.index,
-        turnAt(parent, child.endedAt),
-        child.title,
-      ),
-    )
+    // The return only when the child recorded finishing; a child still running has not returned anything.
+    const done = raw.finishedAt
+    if (done && done <= to)
+      edges.push(
+        link("subagent_done", child, parent, done, child.turns.at(-1)!.index, turnAt(parent, done), child.title),
+      )
   }
 
   // 5. Orca mail and dispatches, anchored to the turns that sent and received them.

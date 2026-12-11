@@ -10,7 +10,17 @@ import { edgeStyle } from "./edges"
 import { byPeriod, byProvider, keepTarget, type Period, providerCounts } from "./filter"
 import { createHud } from "./hud"
 import { fmtEst, GROUPS, turnKey } from "./model"
-import { type BarData, bars, edgePanel, type PanelCtx, prefetch, sessionPanel, type Target, turnPanel } from "./panel"
+import {
+  type BarData,
+  bars,
+  blobsFrom,
+  edgePanel,
+  type PanelCtx,
+  prefetch,
+  sessionPanel,
+  type Target,
+  turnPanel,
+} from "./panel"
 import { bounds, buildWorld, type Hit, hitAt, moved, raise, type World } from "./world"
 
 const MIN_K = 0.01
@@ -47,6 +57,7 @@ const ctx = canvas.getContext("2d", { alpha: false }) as CanvasRenderingContext2
 
 // Filter state: the loaded graph, cut to the period, minus hidden providers, is what the world holds.
 let loaded = parseGraph(JSON.parse(data.textContent || "{}") as Partial<Graph>)
+blobsFrom(loaded.range)
 data.textContent = "" // the parsed graph is the copy that counts
 let period: Period = loaded.range
 const hidden = new Set<Provider>()
@@ -77,7 +88,8 @@ function rebuild() {
   hideTip()
   hover = null
   focus = null
-  if (gesture) gesture.card = null
+  // A press that began on the old world must not act on it after the swap.
+  if (gesture) [gesture.card, gesture.hit] = [null, null]
   world = buildWorld(byProvider(inPeriod, hidden), innerWidth / Math.max(1, innerHeight - HUD_H))
   select(keepTarget(selected, world.graph))
   renderHud()
@@ -112,6 +124,7 @@ async function load(p: Period) {
     // A body that did not read as a graph keeps the old board up and reports, rather than showing nothing.
     if (!Array.isArray(body?.sessions)) throw new Error("the server sent no graph")
     loaded = parseGraph(body)
+    blobsFrom(loaded.range)
     period = loaded.range
     history.replaceState(history.state, "", `?${q}`)
     loading = null
@@ -602,10 +615,11 @@ canvas.addEventListener("keydown", e => {
     if (c) next = { card: c, row: null }
   } else if (e.key === "Enter" || e.key === " ") {
     e.preventDefault()
+    // Opening or closing a list moves its "more" row; keep the focus on it, judged before the rows change.
+    const wasMore = row !== null && card.rows[row]?.kind === "more"
     click({ kind: "card", card, row })
-    // Opening or closing a list moves its "more" row; keep the focus on it.
     const more = card.rows.findIndex(r => r.kind === "more")
-    if (row !== null && card.rows[row]?.kind !== "turn" && more >= 0) focus = { card, row: more }
+    if (wasMore && more >= 0) focus = { card, row: more }
     return focus && say(focus)
   } else return
   e.preventDefault()

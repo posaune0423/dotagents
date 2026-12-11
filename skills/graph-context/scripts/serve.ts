@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Serve the board on localhost so its calendar can load any period: GET / renders, GET /graph.json collects,
-// GET /blob/<key> returns one transcript text the panel asks for.
+// GET /blob/<key>?from=&to= returns one transcript text the panel asks for, collecting the period again on a miss.
 import { parseArgs } from "node:util"
 import { RANGE_OPTIONS, range, SOURCE_OPTIONS, SOURCE_USAGE, sources } from "./lib/cli"
 import type { Graph } from "./lib/contract"
@@ -61,18 +61,42 @@ function keep(graph: Graph): Graph {
     else blobChars += text.length
     blobs.set(key, text)
   }
+  // Oldest first, but never the text of the graph being sent: its page will ask for it.
   for (const [key, text] of blobs) {
     if (blobChars <= BLOB_CAP) break
+    if (key in graph.blobs) continue
     blobs.delete(key)
     blobChars -= text.length
   }
   return { ...graph, blobs: {} }
 }
 
+/** Collections in flight per period, so a page asking for many evicted blobs collects its period once. */
+const refills = new Map<string, Promise<unknown>>()
+
+/** Text for a key; on a miss, collect the page's period again (its text may have been evicted since). */
+async function blobText(key: string, url: URL): Promise<string | undefined> {
+  const known = blobs.get(key)
+  if (known !== undefined || !url.searchParams.get("from")) return known
+  const period = range({ from: url.searchParams.get("from"), to: url.searchParams.get("to") })
+  const id = `${period.from.toISOString()}/${period.to.toISOString()}`
+  let refill = refills.get(id)
+  if (!refill) {
+    refill = collect({ ...period, ...roots })
+      .then(keep)
+      .finally(() => refills.delete(id))
+    refills.set(id, refill)
+  }
+  await refill
+  return blobs.get(key)
+}
+
 /** Only loopback names with this port: a page that rebinds its own host name to 127.0.0.1 is refused. */
 function fromLoopback(req: Request): boolean {
   const host = req.headers.get("host") ?? ""
-  return ["127.0.0.1", "localhost", "[::1]"].some(name => host === `${name}:${server.port}`)
+  // Clients leave out the default port, so on port 80 a bare loopback name is this server too.
+  const ports = server.port === 80 ? [":80", ""] : [`:${server.port}`]
+  return ["127.0.0.1", "localhost", "[::1]"].some(name => ports.some(port => host === `${name}${port}`))
 }
 
 async function handle(req: Request): Promise<Response> {
@@ -80,7 +104,12 @@ async function handle(req: Request): Promise<Response> {
   const url = new URL(req.url)
   if (req.method !== "GET") return new Response("not found", { status: 404 })
   if (url.pathname.startsWith("/blob/")) {
-    const text = blobs.get(decodeURIComponent(url.pathname.slice("/blob/".length)))
+    let text: string | undefined
+    try {
+      text = await blobText(decodeURIComponent(url.pathname.slice("/blob/".length)), url)
+    } catch (err) {
+      return Response.json({ error: (err as Error).message }, { status: 400 })
+    }
     return text === undefined
       ? new Response("not found", { status: 404 })
       : new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } })

@@ -5,7 +5,7 @@ import { byPeriod, keepTarget } from "../scripts/board/filter.ts"
 import { viewSession } from "../scripts/board/model.ts"
 import { buildWorld, hitAt, moved, raise } from "../scripts/board/world.ts"
 import { ROW_H } from "../scripts/board/cards.ts"
-import { slice, visiblePart } from "../scripts/board/edges.ts"
+import { distance, slice, visiblePart } from "../scripts/board/edges.ts"
 import { makeGraph } from "./fixtures/synthetic-graph.mjs"
 
 const T0 = Date.parse("2026-12-10T00:00:00.000Z")
@@ -258,5 +258,17 @@ describe("long dashed edges", () => {
 
   test("are left out when no part is on screen", () => {
     expect(visiblePart([5000, 0, 6000, 0, 7000, 900, 8000, 900], screen, 8)).toBeNull()
+  })
+
+  test("keep a short tail that ends on screen, whatever the curve's length", () => {
+    // 6015 units long: a fractional sample count used to stop short of t = 1 and drop this tail.
+    expect(
+      visiblePart([-6000, 100, -2992.5, 100, -2992.5, 100, 15, 100], { x0: 0, y0: 0, x1: 1000, y1: 1000 }, 8),
+    ).not.toBeNull()
+  })
+
+  test("are picked anywhere along a long bend, within a unit of the drawn curve", () => {
+    const v = { p: [560, 100, 816, 100, 818, 20100, 562, 20100] }
+    for (const t of [1 / 48, 0.1, 0.5, 0.93]) expect(distance(v, ...point(v.p, t))).toBeLessThan(1)
   })
 })

@@ -104,6 +104,9 @@ export function listingItems(store: BlobStore, text: string): PartItem[] | undef
   return preamble.trim() ? [item(store, "(preamble)", preamble.trimEnd()), ...items] : items
 }
 
+/** How many listed entries a listing part holds, leaving out its preamble. */
+export const entries = (items: PartItem[]) => items.filter(i => i.label !== "(preamble)").length
+
 /** One part per turn for all tool output, with one item per call. */
 export function toolResultPart(results: PartItem[]): ContextPart | null {
   if (!results.length) return null

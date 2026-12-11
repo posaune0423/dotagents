@@ -1,7 +1,18 @@
 // Codex rollouts: <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-<local time>-<thread id>.jsonl.
 import type { ContextPart, PartKind } from "./contract"
 import { blockText, summarizeInput } from "./claude"
-import { BlobStore, cut, item, LIMITS, listingItems, part, sectionItems, splitPart, toolResultPart } from "./parts"
+import {
+  BlobStore,
+  cut,
+  entries,
+  item,
+  LIMITS,
+  listingItems,
+  part,
+  sectionItems,
+  splitPart,
+  toolResultPart,
+} from "./parts"
 import { parseFromHeader, promptPart, promptPreview, type RawSession, TurnBuilder } from "./raw"
 
 type Entry = Record<string, any>
@@ -31,12 +42,12 @@ function classify(store: BlobStore, text: string, role: "developer" | "user"): C
   if (head.startsWith("<permissions instructions>")) return kind("environment", "permissions")
   if (head.startsWith("<skills_instructions>")) {
     const items = listingItems(store, text)
-    return items ? part(store, "skills", `skills (${items.length})`, null, { items }) : kind("skills", "skills")
+    return items ? part(store, "skills", `skills (${entries(items)})`, null, { items }) : kind("skills", "skills")
   }
   if (head.startsWith("<tools>")) {
     const items = listingItems(store, text)
     return items
-      ? part(store, "mcp", `tool namespaces (${items.length})`, null, { items })
+      ? part(store, "mcp", `tool namespaces (${entries(items)})`, null, { items })
       : kind("mcp", "tool namespaces")
   }
   if (head.startsWith("## Memory") || head.startsWith("<memory")) return kind("memory", "memory")
@@ -148,6 +159,7 @@ export function parseCodex(file: string, text: string, store: BlobStore): RawSes
       }
       continue
     }
+    if (e.type === "event_msg" && (p.type === "task_complete" || p.type === "turn_complete")) session.finishedAt = at
     if (e.type === "event_msg" && (p.type === "task_started" || p.type === "turn_started")) {
       if (!p.turn_id || p.turn_id !== turnId) {
         finish()
