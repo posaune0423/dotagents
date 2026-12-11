@@ -12,7 +12,13 @@
 **中身は `.gitignore` 対象**。この README だけ tracked にしてディレクトリと意図を残している
 （そのため `.gitkeep` は置いていない）。手元でだけ使い、共有はしない。
 
-## 構成
+## プロジェクト内のセッションでだけ読み込む
+
+1. 実体をメインチェックアウトの `skills/projects/<repo名>/.skills/<skill名>/` に置く。Codex は `skills/` の下を再帰的に探索するので、`.skills/` に入れてグローバルの探索対象から外す。
+2. dotagents で `scripts/link-project-skills.sh --target /path/to/worktree --project <repo名>` を実行する。Claude Code 用の `.claude/skills/` と Codex 用の `.agents/skills/` に個別のリンクを作る。既存のプロジェクトスキルが同名なら、そのまま使う。
+3. グローバルから移す場合は、プロジェクトで読み込めることを確認してから `skills/<skill名>` の旧リンクを外す。各 worktree で手順 2 を実行し、個人用のリンクは `git rev-parse --git-path info/exclude` が示すファイルで除外する。
+
+## グローバルでも読み込む個人用スキル
 
 ```text
 skills/
@@ -25,10 +31,9 @@ skills/
 └── <skill名> -> projects/<repo名>/<skill名>   ← symlink（必須）
 ```
 
-### symlink が必須な理由
+### Claude Code でグローバルに読み込む条件
 
-skill 探索は **`skills/<name>/SKILL.md` の 1 階層しか見ない**。`projects/` の下に置いただけでは
-認識されないので、`skills/<skill名>` から symlink を張る。
+Claude Code のグローバル探索は `skills/<name>/SKILL.md` を見る。`projects/` に実体を置いたスキルは、`skills/<skill名>` から symlink を張ると読み込まれる。
 
 実測（`claude -p` で確認）:
 
@@ -54,6 +59,6 @@ devDependency を cwd 起点で借りる**実装にして、解決できない�
 ## team に共有する段になったら
 
 - **そのプロジェクト固有のまま共有する**: プロジェクト側リポジトリの `.claude/skills/` に移して
-  commit する。dotagents からは実体と symlink を消す
+  commit する。dotagents の実体と、それを参照する個人用リンクを片付ける
 - **どのプロジェクトでも使える形に一般化する**: `skills/<skill名>/` に実体を移し、
   `.gitignore` の symlink の行を消して commit する

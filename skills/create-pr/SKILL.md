@@ -40,7 +40,7 @@ The reader has ten minutes and no context. Every sentence must save them time or
   - **What Changed:** before and after for users and callers, plus the mechanism changed. A before/after table beats a paragraph. Add a Mermaid diagram only when a flow across three or more components changes. When you include one, follow [diagram-contrast](../diagram-contrast/SKILL.md) so it reads in light and dark mode. Point the reviewer at the riskiest hunk and what to skip (generated, moved, renamed).
   - **Why:** the problem in one or two sentences, and why this approach beats the alternatives you weighed.
   - **Linked Issue:** `Fixes #N`, or `N/A`. Never leave a bare `Fixes #`.
-  - **Visual Proof:** any visible change gets before/after. Capture them yourself when the app can run locally (a project skill such as `pr-ui-screenshot` first, then Playwright); otherwise leave `TODO(author)` and say so in the report.
+  - **Visual Proof:** any visible change gets before/after. Capture them yourself when the app can run locally. Use the project's screenshot skill when available, or use Playwright. Otherwise leave `TODO(author)` and say so in the report.
   - **Testing:** each command you ran and its result, local, CI, and manual kept apart. Claim only what you ran.
   - **Performance:** at minimum finish `None, because ...` with a real reason.
   - **Risk:** what breaks for whom, then `**Level:** Low|Medium|High` and how to back it out.

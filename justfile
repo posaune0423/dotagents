@@ -12,9 +12,9 @@ link-global:
 verify-global:
     ./scripts/link-dotagents.sh --verify
 
-# Integration tests for global link topology and home-local config preservation
+# Integration tests for global and project skill links
 test-links:
-    ./scripts/tests/link-dotagents.test.sh
+    ./scripts/tests/link-dotagents.test.sh && ./scripts/tests/project-links.test.sh
 
 # Integration test for the Claude Code on the web setup (links and the refresh hook)
 test-cloud-setup:
@@ -104,4 +104,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab
+    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab

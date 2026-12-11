@@ -126,6 +126,7 @@ just link-project /path/to/your-project
 ```
 
 - このとき、デフォルトで `~/.agents/{skills,commands,rules}` の中身を `<project>/.agents/{...}` に「足りない分だけ」symlink で取り込みます（**ローカルが優先**）。
+- 特定のリポジトリのセッションでだけ読み込む個人用スキルは、[プロジェクト専用スキルの手順](skills/projects/README.md#プロジェクト内のセッションでだけ読み込む)で個別にリンクします。
 
 ### Claude Code on the web
 
