@@ -1,5 +1,13 @@
 // What the board derives from the graph before it touches the DOM: per-turn context composition and indexes.
-import type { ContextPart, Edge, Graph, PartKind, Session, Turn } from "../lib/contract"
+import {
+  carryAfter,
+  type ContextPart,
+  type Edge,
+  type Graph,
+  type PartKind,
+  type Session,
+  type Turn,
+} from "../lib/contract"
 
 /**
  * Fifteen context kinds cannot each get a hue a reader can tell apart, so bars color by group and the panel
@@ -107,9 +115,9 @@ export function fold(parts: ContextPart[], order: Group[]): Seg[] {
 export function viewSession(s: Session): SessionView {
   const base = fold(s.base, BASE_ORDER)
   const baseTokens = sum(base)
-  // History carried into the next turn. A measured peak resets it, so compaction and truncated
-  // history do not let the sum of past additions grow past what the provider actually sent.
-  let carried = 0
+  // History carried into each turn: what the turns before the range left (carriedIn), then carryAfter's rule,
+  // so compaction and truncated history never grow it past what the provider actually sent.
+  let carried = s.carriedIn
   const turns = s.turns.map((turn, pos): TurnView => {
     const added = fold(turn.added, ADDED_ORDER)
     const addedTokens = sum(added)
@@ -122,7 +130,7 @@ export function viewSession(s: Session): SessionView {
     if (peak !== null && peak > estimate) {
       segs.push({ group: "rest", tokens: peak - estimate, kinds: [["unattributed", peak - estimate]] })
     }
-    carried = peak === null ? carried + addedTokens : Math.max(0, peak - baseTokens)
+    carried = carryAfter(carried, baseTokens, turn)
     return {
       turn,
       pos,
@@ -142,7 +150,7 @@ export function viewSession(s: Session): SessionView {
     maxTotal: Math.max(1, ...turns.map(t => t.total)),
     peak: top?.peak ?? baseTokens,
     peakMeasured: top?.measured ?? false,
-    window: s.turns.find(t => t.usage?.window)?.usage?.window ?? null,
+    window: top?.turn.usage?.window ?? null, // the peak turn's own window, so "peak / window" is one call's numbers
   }
 }
 

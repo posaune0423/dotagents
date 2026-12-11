@@ -28,7 +28,7 @@ The board holds transcript text, prompts and tool output. Keep it local: do not 
 ## Reading the board
 
 - Each card is a session; each row is a turn with its context bar. Edges run from the sending turn to the turn they started: dispatch, worker report, question, handoff, status, subagent and its return.
-- Drag the background to pan, drag a card to move it, wheel or pinch to zoom, `f` or double-click to fit. The header filters by period (calendar) and by provider; ⌥-click a provider to show only it. Click a card, turn or edge for its detail; `Esc` closes it.
+- Drag the background to pan, drag a card to move it, wheel or pinch to zoom, `f` or double-click to fit. The header filters by period (calendar) and by provider; ⌥-click a provider to show only it. Click a card, turn or edge for its detail; `Esc` closes it. From the keyboard: `Tab` moves between cards, arrows through a card's rows, `Enter` opens, `Shift+1` fits, `Shift+0` goes to 100%.
 - Bar segments: the session's base context (system prompt, persona, instructions, skills, tools, MCP, memory, environment), earlier turns, then what this turn added. `≈` marks estimates; usage numbers are measured. The gap between them shows as unattributed.
 
 ## When something is missing

@@ -29,7 +29,7 @@ button {
   color: inherit;
 }
 
-/* Board */
+/* Board: one canvas draws the cards, rows and edges (draw.ts); everything else is DOM on top of it. */
 
 #board {
   position: fixed;
@@ -38,129 +38,33 @@ button {
   cursor: grab;
   touch-action: none;
   user-select: none;
-  background-image: radial-gradient(circle at 1px 1px, var(--dot) 1px, transparent 1.3px);
 }
-#board.dragging {
-  cursor: grabbing;
+#canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none; /* the focused card or row gets its ring on the canvas */
 }
-#world {
+.sr-only {
   position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-}
-#world.moving {
-  will-change: transform;
-}
-#edges {
-  position: absolute;
-  pointer-events: none;
-}
-
-/* Cards keep one size at every zoom level: fixed header and row heights, so layout and edge anchors hold. */
-
-.card {
-  --accent: #8a8a8a;
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 560px;
-  box-sizing: border-box;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-top: 2px solid var(--accent);
-  border-radius: 6px;
-  font: 10px/18px var(--mono);
-  contain: layout style;
-  cursor: default;
-}
-.p-claude {
-  --accent: #d97757;
-}
-.p-codex {
-  --accent: #1f3d30;
-}
-.p-antigravity {
-  --accent: #3b7ddd;
-}
-.p-opencode {
-  --accent: #8a8a8a;
-}
-.p-cursor {
-  --accent: #2b2b2b;
-}
-.p-copilot {
-  --accent: #6e7781;
-}
-.p-orca {
-  --accent: #0f766e;
-}
-.r-subagent {
-  border: 1px dashed var(--purple);
-  border-top: 2px dashed var(--accent);
-  background: #fcfbff;
-}
-.card.sel {
-  box-shadow:
-    0 0 0 2px var(--focus),
-    0 6px 24px rgba(0, 0, 0, 0.08);
-}
-
-.head {
-  height: 46px;
-  box-sizing: border-box;
-  padding: 5px 10px 4px;
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  cursor: grab;
-}
-.l1,
-.l2 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  white-space: nowrap;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-/* Provider mark and bot picture: images, so they read at every zoom level. */
-.prov {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
+/* A drag holds the grabbing hand everywhere and never selects text it passes over. */
+body.dragging,
+body.dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
 }
+
+/* Identity marks the panel reuses: bot name and model chip tinted by family. */
+
 .prov-text {
-  width: auto;
-  height: auto;
-  color: var(--accent);
-  font-weight: 600;
-}
-.avatar {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px var(--line);
-}
-.role {
-  padding: 0 4px;
-  border: 1px solid var(--line);
-  border-radius: 3px;
   color: var(--ink2);
-  font-size: 8.5px;
-  line-height: 14px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.r-subagent .role {
-  color: var(--purple);
-  border-color: #d9d0f7;
-}
-.r-bot .role {
-  color: #b4532a;
-  border-color: #f2d6c8;
+  font-weight: 600;
 }
 .who {
   flex: 0 1 auto;
@@ -170,7 +74,6 @@ button {
   text-overflow: ellipsis;
   font: 600 12px/18px var(--sans);
 }
-/* The model, tinted by family so it reads before its letters do. */
 .model {
   --m-bg: #f0f0ee;
   --m-fg: #555;
@@ -201,78 +104,6 @@ button {
   --m-fg: #2459b8;
   --m-line: #c8d8f5;
 }
-.title {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font: 600 12px/18px var(--sans);
-}
-.r-bot .title {
-  font-weight: 400;
-  color: var(--ink2);
-}
-.n {
-  color: var(--ink3);
-}
-.l2 {
-  color: var(--ink3);
-  font-size: 9.5px;
-  line-height: 16px;
-}
-.l2 .peak {
-  margin-left: auto;
-  color: var(--ink2);
-}
-
-.rows {
-  padding: 4px 0;
-}
-.row,
-.note,
-.more {
-  height: 18px;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 0 10px;
-  white-space: nowrap;
-  overflow: hidden;
-}
-.row:hover {
-  background: var(--hover);
-}
-.row.sel {
-  background: #eaf2fd;
-  box-shadow: inset 2px 0 var(--focus);
-}
-.note {
-  color: var(--ink3);
-  font-style: italic;
-}
-.more {
-  color: var(--focus);
-  cursor: pointer;
-}
-.more:hover {
-  background: var(--hover);
-}
-.ti {
-  flex: none;
-  width: 26px;
-  color: var(--ink3);
-}
-.tm {
-  flex: none;
-  width: 32px;
-  color: var(--ink3);
-}
-.ex {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .from-pic {
   width: 11px;
   height: 11px;
@@ -280,145 +111,6 @@ button {
   border-radius: 50%;
   vertical-align: -2px;
   object-fit: contain;
-}
-.from {
-  display: inline-block;
-  max-width: 84px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: top;
-  margin-right: 5px;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: #f1edfd;
-  color: var(--purple);
-  font-size: 9px;
-  line-height: 14px;
-  margin-top: 2px;
-}
-.bar {
-  flex: none;
-  position: relative;
-  width: 84px;
-  height: 6px;
-  border-radius: 3px;
-  background: #efefec;
-  overflow: hidden;
-}
-.fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: 3px;
-}
-.pk {
-  flex: none;
-  width: 42px;
-  text-align: right;
-  color: var(--ink2);
-  font-variant-numeric: tabular-nums;
-}
-.chips {
-  flex: none;
-  width: 108px;
-  display: flex;
-  gap: 3px;
-  overflow: hidden;
-}
-.chip {
-  flex: none;
-  padding: 0 4px;
-  border: 1px solid #d3e8d8;
-  border-radius: 3px;
-  background: #f4faf5;
-  color: #2d7442;
-  font-size: 9px;
-  line-height: 13px;
-}
-
-/* Semantic zoom: a level class on each card hides detail; sizes stay put. */
-
-.z-mid .ex,
-.z-mid .chips {
-  display: none;
-}
-.z-mid .bar {
-  flex: 1 1 auto;
-}
-.z-far .head {
-  padding: 0 14px;
-}
-.z-far .l1 {
-  gap: 10px;
-}
-.z-far .l2,
-.z-far .l1 > :not(.title, .prov, .avatar, .who, .model) {
-  display: none;
-}
-.z-far .prov {
-  width: 30px;
-  height: 30px;
-}
-.z-far .avatar {
-  width: 36px;
-  height: 36px;
-}
-.z-far .title,
-.z-far .who {
-  font-size: 30px;
-  line-height: 40px;
-}
-.z-far .who {
-  max-width: 55%;
-}
-.z-far .model {
-  max-width: 230px;
-  padding: 0 8px;
-  border-radius: 6px;
-  font-size: 20px;
-  line-height: 30px;
-}
-.z-far .row > :not(.bar) {
-  display: none;
-}
-.z-far .note,
-.z-far .more {
-  visibility: hidden;
-}
-.z-far .bar {
-  flex: 1 1 auto;
-  height: 13px;
-  background: transparent;
-}
-
-/* Selection dims what is not connected. */
-
-.dimmed .card:not(.lit) {
-  opacity: 0.25;
-}
-.dimmed .edge:not(.lit) {
-  opacity: 0.08;
-}
-
-/* Edges: strokes stay the same on screen at any zoom. */
-
-.edge .line {
-  fill: none;
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
-}
-.edge .hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: 12;
-  vector-effect: non-scaling-stroke;
-  pointer-events: stroke;
-  cursor: pointer;
-}
-.edge:hover .line,
-.edge.sel .line {
-  stroke-width: 3;
 }
 
 /* Overlays */
@@ -706,6 +398,11 @@ body.panel-open #hud {
 #tip .lg.on {
   font-weight: 600;
 }
+#tip .edge-tip {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
 #tip .foot {
   margin-top: 4px;
   padding-top: 4px;
@@ -840,6 +537,20 @@ body.panel-open #hud {
 .lnk:hover {
   text-decoration: underline;
 }
+.erow.off {
+  cursor: default;
+}
+.erow.off:hover {
+  background: none;
+}
+.u-scope {
+  margin: 8px 0 2px;
+  color: var(--ink3);
+  font-size: 10.5px;
+}
+.u-scope:first-child {
+  margin-top: 0;
+}
 .from-line {
   margin-bottom: 6px;
   color: var(--ink2);
@@ -857,9 +568,18 @@ pre.blob {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-pre.blob.missing {
+pre.blob.missing,
+pre.blob.loading {
   color: var(--ink3);
   font-style: italic;
+}
+pre.blob.loading {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
 }
 .empty {
   color: var(--ink3);

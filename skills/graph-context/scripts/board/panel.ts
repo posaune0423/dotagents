@@ -1,6 +1,6 @@
-// The detail panel for a selected session, turn or edge. Built on demand; blob text loads when opened.
+// The detail panel for a selected session, turn or edge. Built on demand. Blob text is in the graph of a
+// static board; a live board's graph leaves it out, and the panel fetches each body from the server by key.
 import type { ContextPart, Edge, Graph, PartItem, Session } from "../lib/contract"
-import { bars, type BarData } from "./cards"
 import { h } from "./dom"
 import { avatar, identity, providerMark, providerName } from "./logos"
 import { edgeStyle } from "./edges"
@@ -22,8 +22,13 @@ export type Target =
   | { kind: "turn"; id: string; index: number }
   | { kind: "edge"; id: string }
 
+/** What a stacked bar draws, kept per element so the tooltip can name the stretch under the pointer. */
+export type BarData = { segs: Seg[]; total: number; peak: number; measured: boolean }
+export const bars = new WeakMap<Element, BarData>()
+
 export type PanelCtx = {
   graph: Graph
+  live: boolean // blobs not in the graph can be fetched
   index: Index
   views: Map<string, SessionView>
   edges: Map<string, Edge>
@@ -64,7 +69,16 @@ function meta(rows: [string, Node | string | null][]): HTMLElement {
   return dl
 }
 
+/** Whether the target is on the board now; the filters may have left it out. */
+function shown(ctx: PanelCtx, t: Target): boolean {
+  if (t.kind === "edge") return ctx.edges.has(t.id)
+  const view = ctx.views.get(t.id)
+  return t.kind === "session" ? view !== undefined : (view?.turns.some(x => x.turn.index === t.index) ?? false)
+}
+
+/** A link to the target, or plain text when the filters hide it, so no link leads to an empty panel. */
 function link(ctx: PanelCtx, text: string, target: Target): HTMLElement {
+  if (!shown(ctx, target)) return h("span", "lnk-off", text)
   const b = h("button", "lnk", text)
   b.addEventListener("click", () => ctx.go(target))
   return b
@@ -76,9 +90,93 @@ const swatch = (color: string) => {
   return el
 }
 
+// Blob bodies fetched by key. What the reader opens starts at once; prefetches wait in one queue, a few at a
+// time, so an open never sits behind a long list. null is a body the server does not have; a failed request
+// is dropped, so it can retry.
+type Fetch = { promise: Promise<string | null>; start: () => void }
+const fetches = new Map<string, Fetch>()
+let queue: string[] = []
+let active = 0
+const PREFETCHING = 4
+
+function fetchOf(key: string): Fetch {
+  const known = fetches.get(key)
+  if (known) return known
+  let started = false
+  let settle: (p: Promise<string | null>) => void = () => {}
+  const promise = new Promise<string | null>(resolve => (settle = resolve))
+  const f: Fetch = {
+    promise,
+    start: () => {
+      if (started) return
+      started = true
+      active++
+      const req = fetch(`blob/${encodeURIComponent(key)}`).then(res => {
+        if (res.status === 404) return null
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.text()
+      })
+      req
+        .catch(() => fetches.delete(key))
+        .finally(() => {
+          active--
+          pump()
+        })
+      settle(req)
+    },
+  }
+  fetches.set(key, f)
+  return f
+}
+
+function pump() {
+  while (active < PREFETCHING && queue.length) fetchOf(queue.shift() as string).start()
+}
+
+function fetchBlob(key: string): Promise<string | null> {
+  const f = fetchOf(key)
+  f.start()
+  return f.promise
+}
+
+/**
+ * Queue the bodies a target's panel shows, so they are there when it opens or a part expands: the parts'
+ * own text, and with deep (a selection, not a hover) every item inside them. A newer call replaces the queue.
+ */
+export function prefetch(graph: Graph, target: Target, deep: boolean) {
+  queue = blobKeys(graph, target, deep).filter(key => !Object.hasOwn(graph.blobs, key) && !fetches.has(key))
+  pump()
+}
+
+function blobKeys(graph: Graph, t: Target, deep: boolean): string[] {
+  const ofParts = (parts: ContextPart[]) => [
+    ...parts.map(p => p.blob),
+    ...(deep ? parts.flatMap(p => (p.items ?? []).map(it => it.blob)) : []),
+  ]
+  let keys: (string | null)[] = []
+  if (t.kind === "edge") keys = [graph.edges.find(e => e.id === t.id)?.blob ?? null]
+  else {
+    const s = graph.sessions.find(x => x.id === t.id)
+    if (s) keys = ofParts(t.kind === "session" ? s.base : (s.turns.find(x => x.index === t.index)?.added ?? []))
+  }
+  return keys.filter((k): k is string => k !== null)
+}
+
 function blobText(ctx: PanelCtx, key: string | null): HTMLElement {
-  const known = key !== null && Object.hasOwn(ctx.graph.blobs, key)
-  return h("pre", known ? "blob" : "blob missing", known ? ctx.graph.blobs[key] : "(not captured)")
+  if (key !== null && Object.hasOwn(ctx.graph.blobs, key)) return h("pre", "blob", ctx.graph.blobs[key])
+  if (key === null || !ctx.live) return h("pre", "blob missing", "(not captured)")
+  const pre = h("pre", "blob loading", "loading…")
+  fetchBlob(key).then(
+    text => {
+      pre.className = text === null ? "blob missing" : "blob"
+      pre.textContent = text ?? "(not captured)"
+    },
+    (e: unknown) => {
+      pre.className = "blob missing"
+      pre.textContent = `(could not load: ${e instanceof Error ? e.message : String(e)})`
+    },
+  )
+  return pre
 }
 
 /** A <details> whose body is built the first time it opens. */
@@ -215,32 +313,23 @@ function usageRows(view: SessionView, pos: number): HTMLElement {
     el.append(h("div", "empty", "The provider recorded no usage for this turn; numbers here are estimates."))
     return el
   }
-  const rows: [string, string | null, number][] = [
-    ["Fresh input", "#257de0", u.input],
-    ["Cache read", "#008a17", u.cacheRead],
-    ["Cache write", "#f2a600", u.cacheWrite],
-    ["Output", "#ee7fac", u.output],
-  ]
-  for (const [label, color, n] of rows) {
-    const r = h("div", "u")
-    r.append(color ? swatch(color) : h("i"), h("span", "l", label), h("span", "t", fmtTokens(n)))
-    el.append(r)
+  // Input and cache are the largest call's; output and requests add up the whole turn. Two scopes, two blocks.
+  const row = (label: string, value: string, color: string | null = null, cls = "u") => {
+    const r = h("div", cls)
+    r.append(color ? swatch(color) : h("i"), h("span", "l", label), h("span", "t", value))
+    return r
   }
-  const total = h("div", "u total")
-  total.append(
-    h("i"),
-    h("span", "l", "Total"),
-    h("span", "t", fmtTokens(u.input + u.cacheRead + u.cacheWrite + u.output)),
+  el.append(
+    h("div", "u-scope", "Peak call: the largest context sent in one request"),
+    row("Fresh input", fmtTokens(u.input), "#257de0"),
+    row("Cache read", fmtTokens(u.cacheRead), "#008a17"),
+    row("Cache write", fmtTokens(u.cacheWrite), "#f2a600"),
+    row("Context", `${fmtTokens(u.peak)}${u.window ? ` / ${fmtTokens(u.window)}` : ""}`, null, "u total"),
+    h("div", "u-scope", "Whole turn"),
+    row("Output", fmtTokens(u.output), "#ee7fac"),
+    row("Requests", String(u.requests)),
+    row("Left after the turn", fmtTokens(u.after)),
   )
-  const req = h("div", "u")
-  req.append(h("i"), h("span", "l", "Requests"), h("span", "t", String(u.requests)))
-  const peak = h("div", "u")
-  peak.append(
-    h("i"),
-    h("span", "l", "Peak context"),
-    h("span", "t", `${fmtTokens(u.peak)}${u.window ? ` / ${fmtTokens(u.window)}` : ""}`),
-  )
-  el.append(total, req, peak)
   return el
 }
 
@@ -251,7 +340,8 @@ function edgeRow(ctx: PanelCtx, e: Edge, self: string, index: number | null): HT
   const title = ctx.index.sessions.get(other)?.title ?? other
   const target: Target =
     otherTurn === null ? { kind: "session", id: other } : { kind: "turn", id: other, index: otherTurn }
-  const row = h("button", "erow")
+  const live = shown(ctx, target)
+  const row = h(live ? "button" : "div", live ? "erow" : "erow off")
   const kind = h("span", "ek", e.kind)
   kind.style.color = edgeStyle(e.kind).color
   row.append(
@@ -260,7 +350,7 @@ function edgeRow(ctx: PanelCtx, e: Edge, self: string, index: number | null): HT
     h("span", "l", `${title}${otherTurn === null ? "" : ` · T${otherTurn + 1}`}`),
     h("span", "sub", e.subject),
   )
-  row.addEventListener("click", () => ctx.go(target))
+  if (live) row.addEventListener("click", () => ctx.go(target))
   return row
 }
 

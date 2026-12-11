@@ -9,7 +9,19 @@
     <link rel="stylesheet" href="board.css">
   </head>
   <body>
-    <main id="board"><div id="world"></div></main>
+    <main id="board">
+      <canvas
+        id="canvas"
+        tabindex="0"
+        role="application"
+        aria-label="Agent sessions"
+        aria-describedby="board-help"
+      ></canvas>
+    </main>
+    <p id="board-help" class="sr-only">
+      Tab and the arrow keys move between sessions and their turns, Enter opens the details, Escape closes them.
+    </p>
+    <div id="announce" class="sr-only" aria-live="polite"></div>
     <header id="hud"></header>
     <div id="cal" role="dialog" aria-label="Pick the days to show" hidden></div>
     <div id="zoom">

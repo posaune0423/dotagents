@@ -33,6 +33,9 @@ function img(cls: string, src: string, name: string): HTMLImageElement {
 
 export const providerName = (p: Provider) => NAMES[p] ?? p
 
+/** The provider's mark as a data URL, for the canvas; undefined for a provider without one. */
+export const logoSrc = (p: Provider): string | undefined => LOGOS[p]
+
 /** The provider's mark; an unknown provider falls back to its name as text. */
 export function providerMark(p: Provider, cls = "prov"): HTMLElement {
   return LOGOS[p] ? img(cls, LOGOS[p], providerName(p)) : h("span", `${cls} prov-text`, p)

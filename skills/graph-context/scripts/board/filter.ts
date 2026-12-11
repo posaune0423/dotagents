@@ -1,5 +1,6 @@
 // What the board shows: the loaded graph cut to a period and to the providers left on. Pure.
-import type { Graph, Provider, Session } from "../lib/contract"
+import { carryAfter, type Graph, type Provider, type Session } from "../lib/contract"
+import type { Target } from "./panel"
 
 /** ISO 8601 instants, both inclusive. */
 export type Period = { from: string; to: string }
@@ -29,11 +30,15 @@ export function byPeriod(graph: Graph, period: Period): Graph {
       sessions.push(s)
       continue
     }
-    const before = s.turns.filter(t => Date.parse(t.endedAt) < a).length
+    // Turns cut from the front still carry their history into the first one kept, as the collector does for
+    // turns before the range, so a narrower period leaves every kept turn's composition as it was.
+    const before = s.turns.indexOf(turns[0])
+    const base = s.base.reduce((n, p) => n + p.tokens, 0)
     sessions.push({
       ...s,
       turns,
       turnsBefore: s.turnsBefore + before,
+      carriedIn: s.turns.slice(0, before).reduce((c, t) => carryAfter(c, base, t), s.carriedIn),
       startedAt: turns[0].startedAt,
       endedAt: turns.reduce((end, t) => (t.endedAt > end ? t.endedAt : end), turns[0].endedAt),
     })
@@ -52,4 +57,17 @@ export function byProvider(graph: Graph, hidden: ReadonlySet<Provider>): Graph {
   const sessions = graph.sessions.filter(s => !hidden.has(s.provider))
   const ids = new Set(sessions.map(s => s.id))
   return { ...graph, sessions, edges: graph.edges.filter(e => ids.has(e.from) && ids.has(e.to)) }
+}
+
+/**
+ * What a selection becomes in a rebuilt graph: the same item when it is still there, a turn's session when only
+ * the turn is gone, else nothing.
+ */
+export function keepTarget(t: Target | null, graph: Graph): Target | null {
+  if (!t) return null
+  if (t.kind === "edge") return graph.edges.some(e => e.id === t.id) ? t : null
+  const s = graph.sessions.find(x => x.id === t.id)
+  if (!s) return null
+  if (t.kind === "turn" && !s.turns.some(x => x.index === t.index)) return { kind: "session", id: t.id }
+  return t
 }

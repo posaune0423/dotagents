@@ -282,6 +282,7 @@ export function makeGraph({ sessions = 12, seed = 1 } = {}) {
       nativeId: o.role === "system" ? null : native,
       source,
       turnsBefore: o.turnsBefore ?? 0,
+      carriedIn: 0,
       base: o.role === "system" ? [] : baseFor(o.provider, o.role, o.cwd, o.persona ?? null, times[0].start),
       turns: [],
     }
@@ -624,6 +625,7 @@ export function makeGraph({ sessions = 12, seed = 1 } = {}) {
     const s = dr.s
     let context = s.base.reduce((sum, p) => sum + p.tokens, 0)
     const hidden = s.turnsBefore * d.int(1500, 4000)
+    s.carriedIn = hidden
     s.turns = dr.times.map((t, i) => {
       const inbound = dr.inbox.get(i)
       const text = inbound?.body ?? (s.role === "system" ? "" : fill(d.pick(PERSON_PROMPTS)))
@@ -681,6 +683,7 @@ export function makeGraph({ sessions = 12, seed = 1 } = {}) {
           cacheWrite,
           output,
           window: dr.model.window,
+          after: peak + output,
         }
       }
       context += added.reduce((sum, p) => sum + p.tokens, 0)
