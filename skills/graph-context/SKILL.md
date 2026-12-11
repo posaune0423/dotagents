@@ -1,5 +1,6 @@
 ---
 name: graph-context
+disable-model-invocation: true
 description: Render every local agent conversation in a time range (Orca chats, bots, workers, Claude Code and Codex subagents, Antigravity, OpenCode) as one zoomable graph showing who dispatched or messaged whom and what each turn's context window held. Use to see agent-to-agent flow or find what filled a context.
 ---
 
