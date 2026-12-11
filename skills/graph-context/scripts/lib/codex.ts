@@ -165,6 +165,7 @@ export function parseCodex(file: string, text: string, store: BlobStore): RawSes
         finish()
         turnId = p.turn_id ?? null
       }
+      session.finishedAt = null
       window = p.model_context_window ?? window
       current(at)
       continue

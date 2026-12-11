@@ -1017,6 +1017,19 @@ describe("second review round", () => {
     expect(graph.edges.filter(e => e.from === child || e.to === child).map(e => e.kind)).toEqual(["subagent"])
   })
 
+  test("a Codex thread is finished only until it starts another turn", () => {
+    const meta = { timestamp: "2026-12-11T10:00:00Z", type: "session_meta", payload: { id: "t" } }
+    const event = (at, type, turn) => ({
+      timestamp: `2026-12-11T${at}Z`,
+      type: "event_msg",
+      payload: { type, turn_id: turn },
+    })
+    const done = [meta, event("10:00:01", "task_started", "a"), event("10:01:00", "task_complete", "a")]
+    expect(parseCodex("r.jsonl", lines(done), new BlobStore()).finishedAt).toBe("2026-12-11T10:01:00Z")
+    const resumed = [...done, event("10:05:00", "task_started", "b")]
+    expect(parseCodex("r.jsonl", lines(resumed), new BlobStore()).finishedAt).toBeNull()
+  })
+
   test("a SKILL.md read through the shell is still a skill", () => {
     const s = parseClaude(
       "s.jsonl",
