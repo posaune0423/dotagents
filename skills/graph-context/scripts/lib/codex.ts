@@ -43,7 +43,8 @@ function classify(store: BlobStore, text: string, role: "developer" | "user"): C
   if (/^You are .*(bot|agent) that runs in Orca/.test(head))
     return splitPart(store, "persona", "bot persona", text, sectionItems(store, text))
   if (role === "developer" && head.startsWith("You are Codex")) return "skip" // base_instructions repeated
-  if (role === "developer" || head.startsWith("<") || head.startsWith("[Orca") || head.startsWith("[")) {
+  // Developer text is always harness; from the user only what Orca or Codex inject, so "[urgent] Fix it" stays a prompt.
+  if (role === "developer" || head.startsWith("[Orca") || /^<(turn_aborted|user_shell_command)\b/.test(head)) {
     const tag = /^<([\w-]+)/.exec(head)?.[1] ?? cut(head, 50)
     return kind("harness", tag, { limit: LIMITS.item })
   }
@@ -118,7 +119,11 @@ export function parseCodex(file: string, text: string, store: BlobStore): RawSes
     }
     const at: string = e.timestamp ?? turn?.endedAt ?? ""
     const p: Entry = e.payload ?? {}
-    turn?.touch(at)
+    // A record that opens the next turn must not stretch the current one.
+    const opensTurn =
+      (e.type === "turn_context" && p.turn_id && p.turn_id !== turnId) ||
+      (e.type === "event_msg" && (p.type === "task_started" || p.type === "turn_started") && p.turn_id !== turnId)
+    if (!opensTurn) turn?.touch(at)
 
     if (e.type === "session_meta") {
       session.nativeId = p.id ?? session.nativeId
@@ -265,6 +270,6 @@ export function parseCodex(file: string, text: string, store: BlobStore): RawSes
     }
   }
   finish()
-  session.turns = done.filter(t => t.prompt || t.usage || t.added.length)
+  session.turns = done.filter(t => t.prompt || t.reply || t.usage || t.added.length)
   return session
 }

@@ -76,6 +76,7 @@ export class TurnBuilder {
   build(resultPart: (items: PartItem[]) => ContextPart | null): RawTurn {
     const calls = [...this.calls.values()]
     const peak = calls.reduce<(typeof calls)[number] | null>((a, c) => (!a || c.context > a.context ? c : a), null)
+    const last = calls.at(-1)
     const tools = [...this.toolCounts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count)
     const results = resultPart(this.results)
     const output = calls.reduce((s, c) => s + c.output, 0)
@@ -97,6 +98,7 @@ export class TurnBuilder {
             cacheWrite: peak.cacheWrite,
             output,
             window: this.window,
+            after: last ? last.context + last.output : 0,
           }
         : null,
       added,
@@ -109,7 +111,7 @@ function mergeRepeats(parts: ContextPart[]): ContextPart[] {
   const out: ContextPart[] = []
   const seen = new Map<string, { part: ContextPart; n: number; label: string }>()
   for (const p of parts) {
-    const key = `${p.kind}\u0000${p.label}`
+    const key = `${p.kind}\u0000${p.label}\u0000${p.blob}` // same text only: distinct reminders stay separate
     const prev = p.items ? undefined : seen.get(key)
     if (prev) {
       prev.n += 1

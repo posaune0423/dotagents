@@ -1,12 +1,14 @@
-/* global Bun, fetch, TextDecoder -- serve.ts is exercised over HTTP from bun test */
+/* global Bun, fetch, TextDecoder, URL, process -- serve.ts is exercised over HTTP from bun test */
 import { Database } from "bun:sqlite"
 import { Buffer } from "node:buffer"
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { collect } from "../scripts/lib/graph.ts"
 import { parseClaude } from "../scripts/lib/claude.ts"
+import { parseTime, range } from "../scripts/lib/cli.ts"
+import { TurnBuilder } from "../scripts/lib/raw.ts"
 import { parseCodex } from "../scripts/lib/codex.ts"
 import { BlobStore } from "../scripts/lib/parts.ts"
 import { renderBoard } from "../scripts/lib/render.ts"
@@ -153,6 +155,34 @@ function writeClaude(projects, botDir) {
     JSON.stringify({ agentType: "explorer", description: "look around", toolUseId: "toolu_sub1" }),
   )
 }
+// A parent whose only turn is before the range, with a child that runs inside it.
+function writeOrphanChild(projects) {
+  const parent = "cccccccc-0000-4000-8000-000000000007"
+  const dir = path.join(projects, "-tmp-other")
+  jsonl(path.join(dir, `${parent}.jsonl`), [
+    {
+      type: "user",
+      timestamp: "2026-12-11T08:00:00Z",
+      sessionId: parent,
+      message: { role: "user", content: "start a long job" },
+    },
+  ])
+  const sub = path.join(dir, parent, "subagents")
+  jsonl(path.join(sub, "agent-orphan1.jsonl"), [
+    {
+      type: "user",
+      agentId: "orphan1",
+      isSidechain: true,
+      timestamp: "2026-12-11T10:50:00Z",
+      message: { role: "user", content: "keep going" },
+    },
+  ])
+  writeFileSync(
+    path.join(sub, "agent-orphan1.meta.json"),
+    JSON.stringify({ description: "late child", toolUseId: "toolu_late" }),
+  )
+}
+
 function writeCodex(sessions) {
   const at = s => `2026-12-11T10:${s}Z`
   jsonl(path.join(sessions, "2026", "12", "11", `rollout-2026-12-11T19-10-00-${ID.workerThread}.jsonl`), [
@@ -414,6 +444,18 @@ function writeOrca(dir, botDir) {
       body: { kind: "message", role: "assistant", blocks: blocks("translated") },
     }),
   )
+  // The next prompt arrives later; it must not stretch the first turn past its recorded completion.
+  item.run(
+    ID.agy,
+    "i5",
+    "message",
+    "user",
+    5,
+    JSON.stringify({
+      observedAt: ms("2026-12-11T11:30:00Z"),
+      body: { kind: "message", role: "user", blocks: blocks("and the README") },
+    }),
+  )
   s.close()
   const o = new Database(path.join(dir, "orchestration.db"))
   o.run("create table runs (id text primary key, coordinator_orca_session_id text)")
@@ -456,7 +498,11 @@ beforeAll(async () => {
   mkdirSync(assets)
   writeFileSync(path.join(assets, "D1-AbCd_12-.svg"), MASCOT)
   writeFileSync(path.join(assets, "D1-rim-XyZ12345.webp"), "not this one")
+  // A sibling whose folder name is a prefix of tech-lead must not claim its sessions.
+  mkdirSync(path.join(root, "bots", "tech"))
+  writeFileSync(path.join(root, "bots", "tech", "bot.json"), JSON.stringify({ id: "bot-0", name: "Tech" }))
   writeClaude(path.join(root, "claude"), botDir)
+  writeOrphanChild(path.join(root, "claude"))
   writeCodex(path.join(root, "codex"))
   writeOrca(path.join(root, "orca"), botDir)
   graph = await collect({
@@ -478,6 +524,7 @@ describe("collect", () => {
       [ID.worker]: "worker",
       [ID.agy]: "chat",
       "claude-sub:sub1": "subagent",
+      "claude-sub:orphan1": "subagent",
       "orca:items": "system",
     })
     expect(byId(ID.coord).subtitle).toBe("Tech Lead")
@@ -526,7 +573,7 @@ describe("collect", () => {
         .find(p => p.kind === "skills")
         ?.items?.map(i => i.label)
         .sort(),
-    ).toEqual(["delta", "gamma"])
+    ).toEqual(["(preamble)", "delta", "gamma"])
     const [turn] = worker.turns
     expect(turn.prompt).toBe("Build feature X")
     const dispatch = turn.added.find(p => p.kind === "message")
@@ -714,9 +761,30 @@ describe("serve.ts", () => {
   test("serves the board marked live, and rejects a range it cannot read", async () => {
     const html = await (await fetch(`${base}?from=${FROM.toISOString()}&to=${TO.toISOString()}`)).text()
     expect(html).toContain('id="graph-data" data-live="1"')
+    expect(html).toContain('"blobs":{}')
     const bad = await fetch(`${base}graph.json?from=yesterday-ish`)
     expect(bad.status).toBe(400)
     expect((await bad.json()).error).toContain("yesterday-ish")
+  })
+
+  test("sends graphs without transcript text and serves each text on request", async () => {
+    const q = `from=${FROM.toISOString()}&to=${TO.toISOString()}`
+    const full = await (await fetch(`${base}graph.json?${q}`)).json()
+    const light = await (await fetch(`${base}graph.json?${q}&blobs=0`)).json()
+    expect(light.blobs).toEqual({})
+    expect(light.sessions).toEqual(full.sessions)
+    const key = light.edges.find(e => e.kind === "dispatch").blob
+    const text = await fetch(`${base}blob/${encodeURIComponent(key)}`)
+    expect(text.headers.get("content-type")).toContain("text/plain")
+    expect(await text.text()).toBe("Build feature X")
+    expect((await fetch(`${base}blob/not-a-key`)).status).toBe(404)
+  })
+
+  test("refuses a request whose Host is not this loopback address", async () => {
+    const port = new URL(base).port
+    const res = await fetch(`${base}graph.json`, { headers: { host: `attacker.example:${port}` } })
+    expect(res.status).toBe(403)
+    expect((await fetch(`http://localhost:${port}/blob/not-a-key`)).status).toBe(404)
   })
 })
 
@@ -741,5 +809,166 @@ describe("board filters", () => {
     expect(noCodex.sessions.some(s => s.provider === "codex")).toBe(false)
     expect(noCodex.edges.some(e => e.from === ID.worker || e.to === ID.worker)).toBe(false)
     expect(noCodex.edges.some(e => e.kind === "subagent")).toBe(true)
+  })
+})
+
+describe("review fixes", () => {
+  const lines = entries => entries.map(e => JSON.stringify(e)).join("\n")
+
+  test("a bot folder whose name is a prefix of another does not claim its sessions", () => {
+    expect(byId(ID.coord).subtitle).toBe("Tech Lead")
+  })
+
+  test("a Claude child inside the range is kept when its parent's turns are all before it", () => {
+    const child = byId("claude-sub:orphan1")
+    expect(child.parentId).toBeNull()
+    expect(graph.edges.some(e => e.from === child.id || e.to === child.id)).toBe(false)
+  })
+
+  test("history from turns before the range is carried into the first turn shown", () => {
+    const coord = byId(ID.coord)
+    const base = coord.base.reduce((n, p) => n + p.tokens, 0)
+    // The left-out turn's final call: 10 + 1000 + 200 in context, 50 out.
+    expect(coord.carriedIn).toBe(Math.max(0, 1260 - base))
+  })
+
+  test("an Orca journal turn keeps its completion time when the next prompt comes later", () => {
+    const [first, second] = byId(ID.agy).turns
+    expect(first.endedAt).toBe("2026-12-11T10:25:00.000Z")
+    expect(second.prompt).toBe("and the README")
+  })
+
+  test("an unreadable Orca store leaves the native transcripts and a warning", async () => {
+    const broken = path.join(root, "broken-orca")
+    mkdirSync(broken)
+    new Database(path.join(broken, "agent-session-domain.db")).close()
+    const g = await collect({
+      from: FROM,
+      to: TO,
+      orcaDir: broken,
+      claudeRoots: [path.join(root, "claude")],
+      codexRoots: [path.join(root, "codex")],
+      botsDir: path.join(root, "bots"),
+      orcaAssets: null,
+    })
+    expect(g.sessions.map(s => s.id)).toContain(`claude:${ID.coordNative}`)
+    expect(g.warnings.some(w => w.startsWith("Orca sessions:"))).toBe(true)
+  })
+
+  test("Codex turns end where their own records end, keep reply-only turns, and keep bracketed prompts", () => {
+    const s = parseCodex(
+      "rollout-2026-12-11T19-00-00-01a00000-0000-7000-8000-00000000000a.jsonl",
+      lines([
+        { timestamp: "2026-12-11T10:00:00Z", type: "event_msg", payload: { type: "task_started", turn_id: "a" } },
+        {
+          timestamp: "2026-12-11T10:00:01Z",
+          type: "response_item",
+          payload: { type: "message", role: "user", content: [{ type: "input_text", text: "[urgent] Fix the test" }] },
+        },
+        {
+          timestamp: "2026-12-11T10:01:00Z",
+          type: "response_item",
+          payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Fixed" }] },
+        },
+        { timestamp: "2026-12-11T13:00:00Z", type: "event_msg", payload: { type: "task_started", turn_id: "b" } },
+        {
+          timestamp: "2026-12-11T13:00:05Z",
+          type: "response_item",
+          payload: {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "Only a reply was recorded" }],
+          },
+        },
+      ]),
+      new BlobStore(),
+    )
+    expect(s.turns.map(t => [t.prompt, t.endedAt])).toEqual([
+      ["[urgent] Fix the test", "2026-12-11T10:01:00Z"],
+      ["", "2026-12-11T13:00:05Z"],
+    ])
+    expect(s.turns[1].reply).toBe("Only a reply was recorded")
+  })
+
+  test("a SKILL.md read under a long path is still a skill", () => {
+    const deep = `/${"very-long-checkout-folder/".repeat(5)}skills/delta/SKILL.md`
+    const s = parseClaude(
+      "s.jsonl",
+      lines([
+        { type: "user", timestamp: "2026-12-11T10:00:00Z", message: { role: "user", content: "go" } },
+        {
+          type: "assistant",
+          timestamp: "2026-12-11T10:00:01Z",
+          message: { id: "m", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: deep } }] },
+        },
+        {
+          type: "user",
+          timestamp: "2026-12-11T10:00:02Z",
+          message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "# Delta" }] },
+        },
+      ]),
+      new BlobStore(),
+    )
+    expect(s.turns[0].added.find(p => p.kind === "skill")?.label).toBe("skill · delta")
+  })
+
+  test("repeated injections fold only when their text matches", () => {
+    const t = new TurnBuilder("2026-12-11T10:00:00Z")
+    const part = blob => ({ kind: "harness", label: "reminder", tokens: 5, blob })
+    t.added.push(part("a"), part("a"), part("b"))
+    expect(t.build(() => null).added.map(p => [p.label, p.blob])).toEqual([
+      ["reminder ×2", "a"],
+      ["reminder", "b"],
+    ])
+  })
+
+  test("a day ends at its own local 23:59:59.999, and impossible dates or durations are refused", () => {
+    const tz = process.env.TZ
+    process.env.TZ = "America/New_York"
+    try {
+      for (const day of ["2026-11-01", "2026-03-08"]) {
+        const end = parseTime(day, true)
+        expect([end.getDate(), end.getHours(), end.getMinutes(), end.getMilliseconds()]).toEqual([
+          Number(day.slice(8)),
+          23,
+          59,
+          999,
+        ])
+      }
+    } finally {
+      process.env.TZ = tz
+    }
+    expect(() => parseTime("2026-02-30", false)).toThrow("No such date")
+    expect(() => range({ to: "2026-12-11T12:00:00Z", last: "2500000000h" })).toThrow("--last")
+  })
+
+  test("collect.ts writes the board and the graph owner-only, also over a wider existing file", () => {
+    const out = path.join(root, "board.html")
+    const json = path.join(root, "graph.json")
+    writeFileSync(out, "old")
+    chmodSync(out, 0o644)
+    const run = Bun.spawnSync([
+      "bun",
+      path.join(import.meta.dirname, "..", "scripts", "collect.ts"),
+      "--from",
+      FROM.toISOString(),
+      "--to",
+      TO.toISOString(),
+      "--out",
+      out,
+      "--json",
+      json,
+      "--orca-dir",
+      path.join(root, "orca"),
+      "--claude-dir",
+      path.join(root, "claude"),
+      "--codex-dir",
+      path.join(root, "codex"),
+      "--bots-dir",
+      path.join(root, "bots"),
+    ])
+    expect(run.exitCode).toBe(0)
+    expect(statSync(out).mode & 0o777).toBe(0o600)
+    expect(statSync(json).mode & 0o777).toBe(0o600)
   })
 })

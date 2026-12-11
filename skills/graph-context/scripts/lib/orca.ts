@@ -57,7 +57,12 @@ export class Orca {
 
   constructor(dir: string) {
     this.sessions = open(path.join(dir, "agent-session-domain.db"))
-    this.orchestration = open(path.join(dir, "orchestration.db"))
+    try {
+      this.orchestration = open(path.join(dir, "orchestration.db"))
+    } catch (err) {
+      this.sessions?.close()
+      throw err
+    }
   }
 
   /** Sessions whose lifetime overlaps the range. */
@@ -112,8 +117,10 @@ export class Orca {
       const payload = JSON.parse(row.payload_json)
       const body = payload.body ?? {}
       const at = iso(payload.observedAt)
-      turn?.touch(at)
-      if (row.kind === "message" && row.message_role === "user") {
+      const startsTurn = row.kind === "message" && row.message_role === "user"
+      // A new prompt ends the previous turn; its time must not stretch that turn.
+      if (!startsTurn) turn?.touch(at)
+      if (startsTurn) {
         const text = blockText(body.blocks)
         if (turn) done.push(turn.build(toolResultPart))
         turn = new TurnBuilder(at)

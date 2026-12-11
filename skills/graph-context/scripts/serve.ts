@@ -1,7 +1,9 @@
 #!/usr/bin/env bun
-// Serve the board on localhost so its calendar can load any period: GET / renders, GET /graph.json collects.
+// Serve the board on localhost so its calendar can load any period: GET / renders, GET /graph.json collects,
+// GET /blob/<key> returns one transcript text the panel asks for.
 import { parseArgs } from "node:util"
 import { RANGE_OPTIONS, range, SOURCE_OPTIONS, SOURCE_USAGE, sources } from "./lib/cli"
+import type { Graph } from "./lib/contract"
 import { collect } from "./lib/graph"
 import { renderBoard } from "./lib/render"
 
@@ -43,11 +45,47 @@ function requested(url: URL) {
   return from || to ? range({ from, to }) : range(args)
 }
 
-async function handle(req: Request): Promise<Response> {
-  const url = new URL(req.url)
-  if (req.method !== "GET" || (url.pathname !== "/" && url.pathname !== "/graph.json")) {
-    return new Response("not found", { status: 404 })
+/**
+ * Transcript text the board has been sent keys for. Pages get graphs without it and fetch each blob when a
+ * panel opens, so a week of history loads as a graph of a few MB instead of 100+ MB. Keys are content hashes,
+ * so one map serves every period; the oldest text goes first once it holds BLOB_CAP characters.
+ */
+const BLOB_CAP = 400_000_000
+const blobs = new Map<string, string>()
+let blobChars = 0
+
+function keep(graph: Graph): Graph {
+  for (const [key, text] of Object.entries(graph.blobs)) {
+    if (blobs.has(key))
+      blobs.delete(key) // re-insert as newest
+    else blobChars += text.length
+    blobs.set(key, text)
   }
+  for (const [key, text] of blobs) {
+    if (blobChars <= BLOB_CAP) break
+    blobs.delete(key)
+    blobChars -= text.length
+  }
+  return { ...graph, blobs: {} }
+}
+
+/** Only loopback names with this port: a page that rebinds its own host name to 127.0.0.1 is refused. */
+function fromLoopback(req: Request): boolean {
+  const host = req.headers.get("host") ?? ""
+  return ["127.0.0.1", "localhost", "[::1]"].some(name => host === `${name}:${server.port}`)
+}
+
+async function handle(req: Request): Promise<Response> {
+  if (!fromLoopback(req)) return new Response("forbidden", { status: 403 })
+  const url = new URL(req.url)
+  if (req.method !== "GET") return new Response("not found", { status: 404 })
+  if (url.pathname.startsWith("/blob/")) {
+    const text = blobs.get(decodeURIComponent(url.pathname.slice("/blob/".length)))
+    return text === undefined
+      ? new Response("not found", { status: 404 })
+      : new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } })
+  }
+  if (url.pathname !== "/" && url.pathname !== "/graph.json") return new Response("not found", { status: 404 })
   let period: { from: Date; to: Date }
   try {
     period = requested(url)
@@ -56,8 +94,10 @@ async function handle(req: Request): Promise<Response> {
   }
   try {
     const graph = await collect({ ...period, ...roots })
-    if (url.pathname === "/graph.json") return Response.json(graph)
-    return new Response(await renderBoard(graph, { live: true }), {
+    if (url.pathname === "/graph.json") {
+      return Response.json(url.searchParams.get("blobs") === "0" ? keep(graph) : graph)
+    }
+    return new Response(await renderBoard(keep(graph), { live: true }), {
       headers: { "content-type": "text/html; charset=utf-8" },
     })
   } catch (err) {

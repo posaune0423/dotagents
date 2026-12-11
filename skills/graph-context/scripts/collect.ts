@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Collect local agent conversations in a time range and write the board as one HTML file.
-import { mkdirSync, statSync } from "node:fs"
+import { closeSync, fchmodSync, mkdirSync, openSync, statSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
@@ -52,9 +52,20 @@ const graph: Graph = await collect({ from, to, ...sources(args) })
 const out = path.resolve(
   args.out ?? path.join(os.homedir(), ".cache", "graph-context", `${stamp(from)}_${stamp(to)}.html`),
 )
-mkdirSync(path.dirname(out), { recursive: true })
-await Bun.write(out, await renderBoard(graph))
-if (args.json) await Bun.write(path.resolve(args.json), JSON.stringify(graph))
+/** Transcript text is private: owner-only, also when the file already existed with wider permissions. */
+function writePrivate(file: string, text: string) {
+  const fd = openSync(file, "w", 0o600)
+  try {
+    fchmodSync(fd, 0o600)
+    writeFileSync(fd, text)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 }) // mode applies only to folders created here
+writePrivate(out, await renderBoard(graph))
+if (args.json) writePrivate(path.resolve(args.json), JSON.stringify(graph))
 
 const count = <T>(xs: T[], key: (x: T) => string) =>
   Object.entries(Object.groupBy(xs, key))

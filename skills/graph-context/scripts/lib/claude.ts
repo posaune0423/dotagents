@@ -189,7 +189,7 @@ export function parseClaude(file: string, text: string, store: BlobStore): RawSe
   let turn = null as TurnBuilder | null // assigned in closures, so TS must not narrow it to null
   let replied = false
   const have = { system: false, tools: false }
-  const toolUses = new Map<string, { name: string; label: string }>()
+  const toolUses = new Map<string, { name: string; label: string; skill: string | null }>()
   const spawns: Spawn[] = []
   const returns: Return[] = []
   const finish = () => {
@@ -253,7 +253,9 @@ export function parseClaude(file: string, text: string, store: BlobStore): RawSe
         if (b.type === "tool_use" && b.name) {
           const name = b.name === "Skill" && b.input?.skill ? `Skill:${b.input.skill}` : b.name
           t.tool(name)
-          toolUses.set(b.id ?? "", { name, label: summarizeInput(b.name, b.input) })
+          // The skill name comes from the full path: the display label is clipped and may lose "SKILL.md".
+          const skill = /\/([\w.-]+)\/SKILL\.md$/.exec(String(b.input?.file_path ?? b.input?.path ?? ""))?.[1] ?? null
+          toolUses.set(b.id ?? "", { name, label: summarizeInput(b.name, b.input), skill })
           if ((b.name === "Agent" || b.name === "Task") && b.id) spawns.push({ toolUseId: b.id, turn: done.length, at })
         }
       }
@@ -271,8 +273,7 @@ export function parseClaude(file: string, text: string, store: BlobStore): RawSe
       for (const b of blocks.filter(b => b.type === "tool_result")) {
         const use = toolUses.get(b.tool_use_id ?? "")
         const out = blockText(b.content)
-        const skillFile = use && /\/([\w.-]+)\/SKILL\.md\b/.exec(use.label)
-        if (skillFile) t.added.push(part(store, "skill", `skill · ${skillFile[1]}`, out, { limit: LIMITS.skill }))
+        if (use?.skill) t.added.push(part(store, "skill", `skill · ${use.skill}`, out, { limit: LIMITS.skill }))
         else t.results.push(item(store, use?.label ?? "tool result", out, { limit: LIMITS.result }))
         const async = e.toolUseResult?.status === "async_launched"
         if (b.tool_use_id && spawns.some(s => s.toolUseId === b.tool_use_id) && !async) {

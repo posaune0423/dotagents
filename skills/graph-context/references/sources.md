@@ -14,7 +14,7 @@
 | `~/.orca/bots/<slug>/bot.json`                                       | `lib/graph.ts`  | Bot names; a session launched in a bot folder is a bot chat                                          |
 | `/Applications/Orca.app/…/renderer/assets/<mascot>-<hash>.svg`       | `lib/graph.ts`  | The bot picture: `bot.json` `avatar: "mascot:D1"` → `D1-<hash>.svg`, embedded once in `Graph.images` |
 
-Orca profile homes (`orca/claude-profiles/*/home/projects`, `orca/codex-accounts/*/home/sessions`) usually link back to `~/.claude/projects` and `~/.codex/sessions`; the collector dedupes by real path. Transcripts written in the range that Orca does not track show as `external`.
+Default transcript roots: `$CLAUDE_CONFIG_DIR/projects` (when set), `~/.claude/projects` and each Orca `claude-profiles/*/home/projects` for Claude; `$CODEX_HOME/sessions` (when set), `~/.codex/sessions`, `~/.codex/archived_sessions` and each Orca `codex-accounts/*/home/sessions` for Codex. Most profile homes link back to `~/.claude` and `~/.codex`; the collector dedupes by real path. `--claude-dir` or `--codex-dir` replaces that provider's whole default list. Transcripts written in the range that Orca does not track show as `external`.
 
 ## Context decomposition
 

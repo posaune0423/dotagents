@@ -70,6 +70,7 @@ export type Session = {
   nativeId: string | null // provider session or thread id
   source: string | null // transcript path, or "orca-journal"
   turnsBefore: number // turns before range.from that are left out
+  carriedIn: number // estimated history those left-out turns carry into the first turn shown (see carryAfter)
   base: ContextPart[] // context present from the first request
   turns: Turn[]
 }
@@ -94,6 +95,7 @@ export type Usage = {
   cacheWrite: number
   output: number // summed over the turn
   window: number | null // model context window when the source records it
+  after: number // context left after the turn: the final call's context plus its output
 }
 
 export type ContextPart = {
@@ -116,6 +118,15 @@ export type Edge = {
   at: string
   subject: string
   blob: string | null // body
+}
+
+/**
+ * History a turn carries into the next one, beyond the base context. A measured turn resets it to what was
+ * left after its final call; an unmeasured turn adds what it put into the window.
+ */
+export function carryAfter(carried: number, baseTokens: number, turn: Pick<Turn, "usage" | "added">): number {
+  if (turn.usage) return Math.max(0, turn.usage.after - baseTokens)
+  return carried + turn.added.reduce((n, p) => n + p.tokens, 0)
 }
 
 const CJK = /[　-鿿가-힯＀-￯]/gu

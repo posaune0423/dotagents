@@ -91,12 +91,17 @@ export function sectionItems(store: BlobStore, text: string, heading = /^#{1,2} 
 /** Items from a "- name: description" listing, one per skill. */
 export function listingItems(store: BlobStore, text: string): PartItem[] | undefined {
   const entries: { label: string; text: string }[] = []
+  let preamble = ""
   for (const line of text.split("\n")) {
     const m = /^\s*- ([^:\s][^:]*?):\s/.exec(line)
     if (m) entries.push({ label: m[1], text: line })
     else if (entries.length) entries[entries.length - 1].text += `\n${line}`
+    else preamble += `${line}\n`
   }
-  return entries.length >= 2 ? entries.map(e => item(store, e.label, e.text.trimEnd())) : undefined
+  if (entries.length < 2) return undefined
+  const items = entries.map(e => item(store, e.label, e.text.trimEnd()))
+  // The instructions before the first entry ("Use a matching skill…") are context too.
+  return preamble.trim() ? [item(store, "(preamble)", preamble.trimEnd()), ...items] : items
 }
 
 /** One part per turn for all tool output, with one item per call. */
