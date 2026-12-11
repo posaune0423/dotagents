@@ -15,8 +15,19 @@
 ## プロジェクト内のセッションでだけ読み込む
 
 1. 実体をメインチェックアウトの `skills/projects/<repo名>/.skills/<skill名>/` に置く。Codex は `skills/` の下を再帰的に探索するので、`.skills/` に入れてグローバルの探索対象から外す。
-2. dotagents で `scripts/link-project-skills.sh --target /path/to/worktree --project <repo名>` を実行する。Claude Code 用の `.claude/skills/` と Codex 用の `.agents/skills/` に個別のリンクを作る。既存のプロジェクトスキルが同名なら、そのまま使う。
-3. グローバルから移す場合は、プロジェクトで読み込めることを確認してから `skills/<skill名>` の旧リンクを外す。各 worktree で手順 2 を実行し、個人用のリンクは `git rev-parse --git-path info/exclude` が示すファイルで除外する。
+2. dotagents で `scripts/link-project-skills.sh --target /path/to/worktree --project <repo名>` を実行する。Claude Code 用の `.claude/skills/` と Codex 用の `.agents/skills/` に個別のリンクを作る。Git の `info/exclude` にリンクのパスを登録する。既存のプロジェクトスキルが同名なら、そのまま使う。
+3. グローバルから移す場合は、移行先に準備用のコピーを置き、元のスキルを読み込める状態で切り替えを検証する。必要な worktree すべてにリンクを作り、新規 worktree でも通常起動でプロジェクト側のスキルを読み込めることを確認してから、グローバル側の旧リンクや旧ディレクトリを外す。切り戻す場合は先にグローバル側の配置を復元する。
+
+### Orca の worktree に自動でリンクする
+
+- **作成済み**の worktree は、対象リポジトリごとに `scripts/link-project-skills.sh --target /path/to/primary-checkout --project <repo名> --existing-under /path/to/orca/workspaces/<repo名>` を一度実行する。Git に登録済みで、その親ディレクトリ配下にある同一リポジトリの worktree が対象。
+- **新規作成**では、Orca のリポジトリごとのローカル Setup Script に下記を追加する。`Run by default` と `Wait for setup` を選ぶ。既存のローカル setup コマンドは残し、共有の `orca.yaml` も実行する場合は `Run both` を選ぶ。自動化で新規作成する場合は setup を明示的に `run` にする。Setup をスキップした worktree には作成済み向けのコマンドを実行できる。[Orca のセットアップ仕様](https://github.com/stablyai/orca/blob/main/docs/site/content/docs/model/orca-yaml.mdx)
+
+```bash
+bash /path/to/main/dotagents/scripts/link-project-skills.sh --target "$ORCA_WORKTREE_PATH" --project project-bucket
+```
+
+Orca の設定はリポジトリごとに一度必要。Git の `post-checkout` を使う構成なら Git CLI での新規作成も対象になるが、`core.hooksPath` が指す先への組み込みと既存フックとの合成が必要になる。作成済み worktree への一括リンクはいずれの方式でも必要。[Git フックの仕様](https://git-scm.com/docs/githooks)
 
 ## グローバルでも読み込む個人用スキル
 

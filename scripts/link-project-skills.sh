@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 4 || $1 != --target || $3 != --project || ! $4 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
-	echo 'Usage: link-project-skills.sh --target <project-root> --project <bucket>' >&2
+valid_name() {
+	[[ "$1" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
+}
+
+if [[ $# != 4 && $# != 6 ]] || [[ $1 != --target || $3 != --project ]] ||
+	[[ $# == 6 && $5 != --existing-under ]] || ! valid_name "$4"; then
+	echo 'Usage: link-project-skills.sh --target <project-root> --project <bucket> [--existing-under <parent>]' >&2
 	exit 2
 fi
 
@@ -16,28 +21,81 @@ if [[ ${#manifests[@]} == 0 ]]; then
 	exit 1
 fi
 
-for relative in .agents .agents/skills .claude .claude/skills; do
-	dir="$target/$relative"
-	if [[ -e "$dir" || -L "$dir" ]]; then
-		resolved="$(cd -- "$dir" && pwd -P)"
-		if [[ "$resolved" != "$target/"* ]]; then
-			echo "Skill directory must stay inside the project: $dir" >&2
-			exit 1
-		fi
+for manifest in "${manifests[@]}"; do
+	source="${manifest%/SKILL.md}"
+	if ! valid_name "${source##*/}"; then
+		echo "Invalid project skill directory: $source" >&2
+		exit 1
 	fi
 done
 
-for relative in .agents/skills .claude/skills; do
-	dir="$target/$relative"
-	mkdir -p -- "$dir"
-	for manifest in "${manifests[@]}"; do
-		source="${manifest%/SKILL.md}"
-		name="${source##*/}"
-		destination="$dir/$name"
-		if [[ -L "$destination" && "$(readlink "$destination")" == "$global_skills/$name" ]]; then
-			ln -sfn -- "$source" "$destination"
-		elif [[ ! -e "$destination" && ! -L "$destination" ]]; then
-			ln -s -- "$source" "$destination"
+link_workspace() {
+	local workspace="$1"
+	local top exclude relative dir resolved manifest source name destination path
+	top="$(git -C "$workspace" rev-parse --show-toplevel)"
+	if [[ "$(cd -- "$top" && pwd -P)" != "$workspace" ]]; then
+		echo "Expected a Git checkout root: $workspace" >&2
+		exit 1
+	fi
+	exclude="$(git -C "$workspace" rev-parse --path-format=absolute --git-path info/exclude)"
+
+	for relative in .agents .agents/skills .claude .claude/skills; do
+		dir="$workspace/$relative"
+		if [[ -e "$dir" || -L "$dir" ]]; then
+			resolved="$(cd -- "$dir" && pwd -P)"
+			if [[ "$resolved" != "$workspace/"* ]]; then
+				echo "Skill directory must stay inside the project: $dir" >&2
+				exit 1
+			fi
 		fi
 	done
-done
+
+	for relative in .agents/skills .claude/skills; do
+		mkdir -p -- "$workspace/$relative"
+		dir="$(cd -- "$workspace/$relative" && pwd -P)"
+		for manifest in "${manifests[@]}"; do
+			source="${manifest%/SKILL.md}"
+			name="${source##*/}"
+			destination="$dir/$name"
+			path="${destination#"$workspace/"}"
+			if git -C "$workspace" ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+				continue
+			fi
+			if [[ -e "$destination" || -L "$destination" ]]; then
+				[[ -L "$destination" ]] || continue
+				case "$(readlink "$destination")" in
+				"$source" | "$global_skills/$name") ;;
+				*) continue ;;
+				esac
+			fi
+			if ! git -C "$workspace" check-ignore -q -- "$path"; then
+				mkdir -p -- "$(dirname -- "$exclude")"
+				printf '\n/%s\n' "$path" >>"$exclude"
+			fi
+			if ! git -C "$workspace" check-ignore -q -- "$path"; then
+				echo "Could not exclude project skill from Git: $path" >&2
+				exit 1
+			fi
+			if [[ ! -L "$destination" || "$(readlink "$destination")" != "$source" ]]; then
+				ln -sfn -- "$source" "$destination"
+			fi
+		done
+	done
+}
+
+if [[ $# == 4 ]]; then
+	link_workspace "$target"
+else
+	parent="$(cd -- "${6:?Expected a parent directory}" && pwd -P)"
+	git -C "$target" worktree list --porcelain -z |
+		while IFS= read -r -d '' field; do
+			case "$field" in
+			"worktree $parent/"*)
+				workspace="${field#worktree }"
+				if [[ -d "$workspace" ]]; then
+					link_workspace "$(cd -- "$workspace" && pwd -P)"
+				fi
+				;;
+			esac
+		done
+fi
