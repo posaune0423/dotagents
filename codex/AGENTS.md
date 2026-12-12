@@ -13,7 +13,7 @@
 ## Skills and subagents
 
 - **Skill**: For tasks requiring specialized knowledge, read the relevant skill's `SKILL.md` before starting work (for example, `skills/<name>/SKILL.md`) and follow its procedures and constraints. Do not stop at merely declaring skill use.
-- **pstack**: Where pstack (`pstack@cursor-plugins`) is installed, base how you work on it. Pick the playbook or skill for the task through the routing in `pstack:poteto-mode`, and when a pstack skill overlaps one of your own skills, use pstack. Keep using your own skills that encode repository- or user-specific conventions, such as creating and updating PRs. When the Skill tool cannot invoke a pstack skill, read `skills/<name>/SKILL.md` inside the plugin and follow it.
+- **pstack-orca**: Where installed, use `poteto-mode` to choose the playbook or skill for the task. Invoke `/pstack-orca:poteto-mode` in Claude Code, `$pstack-orca:poteto-mode` in Codex, or `/poteto-mode` in Antigravity. Read the plugin's `skills/<name>/SKILL.md` when you cannot invoke a skill. Use pstack-orca when its skills overlap with your own. Keep using your own skills for repository- or user-specific procedures such as opening PRs. Read model roles from the project's `.pstack/models.json` first, then `~/.config/pstack-orca/models.json`.
 - **Subagent**: Every spawn starts from an empty context and costs time and tokens. Use one only when at least one of these applies.
   - Independent pieces of work can run in parallel.
   - Long output, such as test, lint, or CI logs or large amounts of documentation or web pages, should stay out of the main thread.
@@ -32,7 +32,7 @@
 
 ## Development Style
 
-- Decide whether to write the test first (TDD) by the `pstack:tdd` criteria. Write the failing test first when asked to, or when a cheap local test target exists. Follow these criteria even where pstack is not installed.
+- Follow the `tdd` criteria even where pstack-orca is not installed. Write the failing test first when asked to or when a cheap local test target exists.
 - If KPIs or coverage targets are provided, keep iterating until they are met.
 - When descriptions of the current implementation or coding conventions in documentation or instruction files conflict with existing code, inspect the relevant code and tests and follow the consistent conventions in the existing code. Do not rewrite working code to match documentation solely because they disagree.
 - Honor explicit new requirements, migration plans, and security constraints even when existing code differs. Ask only when it is unclear which source is outdated and the answer would materially change the work. In the final reply, briefly report each inconsistency found and how it was resolved.

@@ -1,6 +1,6 @@
 # A/B ハーネス
 
-グローバル指示（`codex/AGENTS.md`）や skill を変えたとき、変更前後を同じタスクで走らせて比べる。pstack の Eval playbook の手順（目隠し、別系統モデルの judge、transcript からの検証）をそのまま固定したもの。
+グローバル指示（`codex/AGENTS.md`）や skill を変えたとき、変更前後を同じタスクで走らせて比べる。pstack-orca の Eval playbook の手順（目隠し、別系統モデルの judge、transcript からの検証）を固定したもの。
 
 ## Usage
 
@@ -48,7 +48,7 @@ just ab main main --n 3                          # A = B。ノイズフロアを
 
 `probe` は variant にだけ目印を仕込み、「目印を知っている」「実環境の指示ファイルが 1 つも読まれていない（`InstructionsLoaded` hook の記録）」「実環境にしかない skill・plugin・MCP が無い」「shell の `HOME` が差し替わっている」「実設定ファイルが変わっていない」を確かめる。Claude Code や Codex を更新したら先に `probe` を通す。
 
-hook、`settings.json`、`config.toml`、plugin（pstack を含む）は variant に含めない。plugin を足して比べたいときだけ `--plugin-dir` を両方に効かせる。
+hook、`settings.json`、`config.toml`、plugin は variant に含めない。plugin を足して比べたいときだけ `--plugin-dir` を両方に効かせる。
 
 ## タスク
 
