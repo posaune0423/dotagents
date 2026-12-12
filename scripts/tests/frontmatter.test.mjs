@@ -62,7 +62,6 @@ test.each([
   "dotenvx",
   "extract-taste",
   "genmedia-image-artist",
-  "graph-context",
   "grilling",
   "init-agent",
   "json-canvas",
