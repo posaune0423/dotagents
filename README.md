@@ -67,6 +67,8 @@ codex plugin add pstack-orca@pstack-orca
 agy plugin install https://github.com/posaune0423/pstack-orca
 ```
 
+Claude Code は各マシン・プロファイルで `/plugin` → **Marketplaces** → `pstack-orca` → **Enable auto-update** を選びます。第三者のマーケットプレイスでは自動更新が既定で無効です。 [Claude Code の自動更新手順](https://code.claude.com/docs/en/plugins/install#keep-plugins-updated)
+
 新規セッションでは Claude Code の `/pstack-orca:poteto-mode`、Codex の `$pstack-orca:poteto-mode`、Antigravity の `/poteto-mode` を使います。`setup-pstack` も同じ形式で呼び出せます。モデルの役割設定はプロジェクトの `.pstack/models.json` が優先され、ユーザー共通の設定は `~/.config/pstack-orca/models.json` に置きます。
 
 ### Git 管理するスキル
