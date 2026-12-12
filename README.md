@@ -44,7 +44,7 @@
 - **共通のglobal instruction**: `codex/AGENTS-ja.md` を編集上の正典とする。日本語版を先に更新し、その全文を英訳した[codex/AGENTS.md](codex/AGENTS.md)へ反映する。`claude/CLAUDE.md`と`gemini/GEMINI.md`は英語runtime版への相対symlinkを維持し、home側の標準パスから各bridgeへsymlinkする
 - **このrepo固有のinstruction**: root [AGENTS.md](AGENTS.md) が正典。root `CLAUDE.md` と `GEMINI.md` は各tool向けのproject instruction bridge
 - **home固有設定**: `~/.codex/config.toml` と `~/.claude/settings.json`、認証、履歴、DB、plugin、cacheはrepoへlinkしない
-- **pluginの記録**: 使っているpluginとmarketplaceは、referenceの `claude/settings.json`（`enabledPlugins` / `extraKnownMarketplaces`）と `codex/config.toml`（`[marketplaces.*]` / `[plugins.*]`）に残す。導入は各CLIの `plugin` コマンドで行う。pstackのmarketplace（`cursor-plugins`）は `autoUpdate: true` で記録してあり、home側のsettingsはlinkしないので、各マシン・profileでは `/plugin` → Marketplaces → cursor-plugins → auto-update をonにする（同じkeyがhome側のsettingsに書かれる）
+- **pluginの記録**: 使っている plugin と marketplace は、reference の `claude/settings.json`、`claude/settings.template.json` と `codex/config.toml` に残す。導入は各 CLI の `plugin` コマンドで行う。
 - **scheduled task**: `schedules/` で共通のcadenceとskillをGit管理し、provider固有の保存先、権限、履歴、thread関連付けはhomeまたはcloud側に残す
 - **プロジェクト固有**: `<project>/.agents` はプロジェクト内で管理（ここは自由に追加/上書き）
 - **各エージェント**: `<project>/.cursor/.codex/.claude` は `<project>/.agents` を参照するように symlink
@@ -54,6 +54,22 @@
 - **Cursorのglobal rule**: file symlinkではなくCursorの Customize → Rules で管理する。root `AGENTS.md` はproject ruleとして利用できる
 
 ## 外部スキルの管理
+
+### pstack-orca
+
+各ホストで pstack-orca をプラグインとして導入します。インストール先に `poteto-mode`、`setup-pstack`、スキルが参照するパッケージ内のファイルが揃います。
+
+```sh
+claude plugin marketplace add posaune0423/pstack-orca
+claude plugin install pstack-orca@pstack-orca --scope user
+codex plugin marketplace add posaune0423/pstack-orca
+codex plugin add pstack-orca@pstack-orca
+agy plugin install https://github.com/posaune0423/pstack-orca
+```
+
+新規セッションでは Claude Code の `/pstack-orca:poteto-mode`、Codex の `$pstack-orca:poteto-mode`、Antigravity の `/poteto-mode` を使います。`setup-pstack` も同じ形式で呼び出せます。モデルの役割設定はプロジェクトの `.pstack/models.json` が優先され、ユーザー共通の設定は `~/.config/pstack-orca/models.json` に置きます。
+
+### Git 管理するスキル
 
 Git管理している外部由来のスキルは、[skills-lock.json](skills-lock.json) に取得元と取り込み後の内容を記録します。
 自作スキルと、ローカル専用の未追跡スキルは対象外です。

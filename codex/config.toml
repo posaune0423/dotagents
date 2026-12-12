@@ -56,9 +56,9 @@ fast_default_opt_out = true
 source_type = "git"
 source = "https://github.com/anthropics/claude-plugins-official.git"
 
-[marketplaces.cursor-plugins]
+[marketplaces.pstack-orca]
 source_type = "git"
-source = "https://github.com/cursor/plugins.git"
+source = "https://github.com/posaune0423/pstack-orca.git"
 
 # Codexに同梱のplugin（marketplaceはCodexが自動で登録する）
 [plugins."browser@openai-bundled"]
@@ -110,7 +110,7 @@ enabled = true
 [plugins."rust-analyzer-lsp@claude-plugins-official"]
 enabled = true
 
-[plugins."pstack@cursor-plugins"]
+[plugins."pstack-orca@pstack-orca"]
 enabled = true
 
 # 以下は環境ごとに ~/.codex/config.toml で設定することを想定:

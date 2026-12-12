@@ -373,7 +373,7 @@ export function renderReport(results) {
 
   push("## Not measured", "")
   push(
-    `- Hooks, \`settings.json\`, \`config.toml\`, plugins (pstack included) and MCP servers: left out of every run on purpose, so their effect is ${UNVERIFIED}.`,
+    `- Hooks, \`settings.json\`, \`config.toml\`, plugins and MCP servers: left out of every run on purpose, so their effect is ${UNVERIFIED}.`,
   )
   push(
     `- The global instructions reach Claude as an ancestor \`CLAUDE.md\` (labelled project instructions), not as the user-level file. The text is identical; whether the label changes behavior is ${UNVERIFIED}.`,

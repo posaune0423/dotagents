@@ -102,8 +102,8 @@ jq -e '.remoteControlAtStartup == true' "${ROOT}/claude/settings.json" >/dev/nul
 	echo "FAIL: Claude reference settings must start Remote Control automatically" >&2
 	review_rc=1
 }
-jq -e '.extraKnownMarketplaces["cursor-plugins"].autoUpdate == true' "${ROOT}/claude/settings.json" >/dev/null || {
-	echo "FAIL: Claude reference settings must keep auto-update on for the cursor-plugins marketplace (pstack)" >&2
+jq -e '.extraKnownMarketplaces["pstack-orca"].autoUpdate == true' "${ROOT}/claude/settings.json" >/dev/null || {
+	echo "FAIL: Claude reference settings must keep auto-update on for the pstack-orca marketplace" >&2
 	review_rc=1
 }
 jq -e '
