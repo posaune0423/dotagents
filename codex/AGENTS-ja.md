@@ -13,7 +13,7 @@
 ## Skillとsubagent
 
 - **Skill**: 専門知識が必要なタスクでは、作業開始前に該当skill直下の`SKILL.md`（例: `skills/<name>/SKILL.md`）を読み、その手順と制約に従う。使用を宣言するだけで終わらせない。
-- **pstack-orca**: 導入済みなら `poteto-mode` で作業に合う playbook や skill を選ぶ。Claude Code は `/pstack-orca:poteto-mode`、Codex は `$pstack-orca:poteto-mode`、Antigravity は `/poteto-mode` で呼ぶ。呼べない skill は plugin 内の `skills/<name>/SKILL.md` を読む。リポジトリやユーザー固有の手順には自作 skill を使う。モデルの役割設定はプロジェクトの `.pstack/models.json`、次に `~/.config/pstack-orca/models.json` を参照する。
+- **pstack-orca**: 導入済みなら `poteto-mode` で作業に合う playbook や skill を選ぶ。Claude Code は `/pstack-orca:poteto-mode`、Codex は `$pstack-orca:poteto-mode`、Antigravity は `/poteto-mode` で呼ぶ。呼べない skill は plugin 内の `skills/<name>/SKILL.md` を読む。自作 skill と役割が重なる場合は pstack-orca を使う。PR 作成など、リポジトリやユーザー固有の手順には引き続き自作 skill を使う。モデルの役割設定はプロジェクトの `.pstack/models.json`、次に `~/.config/pstack-orca/models.json` を参照する。
 - **Subagent**: 各spawnは空のcontextから始まり、時間とtokenがかかる。次のどれかに当たるときだけ使う。
   - 互いに独立した作業を並列に進める。
   - test・lint・CIのlogや大量のdocumentation・web pageなど、長い出力をmain threadに入れない。
@@ -32,7 +32,7 @@
 
 ## 開発スタイル
 
-- pstack-orca の `tdd` の基準に従い、求められたとき、または低コストで確認できるローカルのテスト対象があるときは、失敗するテストを先に書く。
+- pstack-orca の導入有無にかかわらず、`tdd` の基準に従う。求められたとき、または低コストで確認できるローカルのテスト対象があるときは、失敗するテストを先に書く。
 - KPIやcoverage目標が与えられた場合は、達成するまで反復する。
 - documentationや指示fileにある現状説明・実装慣例が既存codeと食い違う場合は、関連codeとtestを確認し、既存codeで一貫して使われている慣例に従う。食い違いだけを根拠に、動いている既存codeをdocumentationに合わせて書き換えない。
 - 明示された新しい要件・移行方針・security制約は、既存codeと異なっていても優先する。どちらが古いか判断できず、対応が大きく変わる場合だけ確認する。見つけた食い違いと採用した判断は、最終回答ですべて簡潔に報告する。
