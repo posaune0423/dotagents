@@ -230,12 +230,14 @@ Codex 側では新しいフックを `/hooks` で確認・承認してから使�
 repository の owner（GitHub の user / org）ごとに、使う `CLAUDE_CONFIG_DIR` と `CODEX_HOME` を切り替えます。
 owner は origin remote から取るので、`~/orca/workspaces/` や `.worktrees/` にある worktree でも元の org で判定されます。
 remote が無いときは `<ghq root>/<host>/<owner>/` のパスで判定します。
+Orca bot の home のように owner を持たないフォルダは、`path` でフォルダごとにアカウントを指定します。`path` は配下のフォルダにも効き、`route` より優先されます。複数の `path` に当てはまるときは、いちばん長いパスを使います。
 
 対応表は home 固有の `~/.config/agent-accounts/config` に置きます（Git 管理しない）。
 
 ```text
 route acme client          # owner -> account
 route * personal             # それ以外すべて
+path client ~/.orca/bots/client-bot  # フォルダ（と配下）-> account
 dir client claude /…/orca/claude-profiles/<id>/home
 dir client codex /…/orca/codex-accounts/<id>/home
 dir personal claude /…/orca/claude-profiles/<id>/home

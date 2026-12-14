@@ -6,6 +6,7 @@
 #
 #   route acme client            # owner (GitHub user/org) -> account
 #   route * personal               # every other directory
+#   path client ~/bots/client-bot  # directory (and below) -> account; beats routes
 #   dir client claude /path/to/home  # account tool directory (rest of the line)
 #   dir client codex /path/to/home
 #
@@ -93,6 +94,22 @@ while read -r kind key value _ || [[ -n "${kind}" ]]; do
 		fallback="${value}"
 	elif [[ -n "${owner_lc}" && "$(lc "${key}")" == "${owner_lc}" ]]; then
 		account="${value}"
+	fi
+done <"${FILE}"
+# A path route covers a directory without an owner (an Orca bot home, say) and
+# beats owner routes; the longest matching prefix wins.
+dir_norm="${dir%/}"
+path_len=0
+path_line='^[[:space:]]*path[[:space:]]+([^[:space:]]+)[[:space:]]+(.*[^[:space:]])[[:space:]]*$'
+while IFS= read -r line || [[ -n "${line}" ]]; do
+	[[ "${line}" =~ ${path_line} ]] || continue
+	prefix="${BASH_REMATCH[2]}"
+	[[ "${prefix}" == \~/* ]] && prefix="${HOME}/${prefix#\~/}"
+	prefix="${prefix%/}"
+	[[ -n "${prefix}" ]] || continue
+	if [[ "${dir_norm}" == "${prefix}" || "${dir_norm}" == "${prefix}/"* ]] && ((${#prefix} > path_len)); then
+		account="${BASH_REMATCH[1]}"
+		path_len=${#prefix}
 	fi
 done <"${FILE}"
 account="${account:-${fallback}}"
