@@ -95,19 +95,23 @@ cat >>"${AGENT_ACCOUNTS_FILE}" <<EOF
 path client ${bot_home}
 path personal ${bot_home}/nested
 path personal ${work_ssh}
-path client ~/no-such-agent-account-dir
+path client ~/home-bot
+path client ${TMP}/bots/spaced bot  # an inline comment, as in the README
 EOF
+mkdir -p "${TMP}/home/home-bot" "${TMP}/bots/spaced bot"
 assert_eq "$(resolve "${bot_home}")" "${client_out}" "path route for a directory without a remote"
 assert_eq "$(resolve "${bot_home}/")" "${client_out}" "path route with a trailing slash"
 assert_eq "$(resolve "${bot_home}/memory")" "${client_out}" "path route covers subdirectories"
 assert_eq "$(resolve "${TMP}/bots/work-bot-2")" "${personal_out}" "sibling with the same prefix is not matched"
+assert_eq "$(resolve "${bot_home}/../work-bot-2")" "${personal_out}" "dot-dot escaping the prefix is not matched"
 assert_eq "$(resolve "${bot_home}/nested")" "${personal_out}" "longest path prefix wins"
 assert_eq "$(resolve "${work_ssh}")" "${personal_out}" "path route beats the owner route"
-mkdir -p "${HOME}/no-such-agent-account-dir" 2>/dev/null && home_made=1 || home_made=0
-if [[ "${home_made}" -eq 1 ]]; then
-	assert_eq "$(resolve "${HOME}/no-such-agent-account-dir")" "${client_out}" "~ expands to HOME"
-	rmdir "${HOME}/no-such-agent-account-dir"
-fi
+assert_eq "$(HOME="${TMP}/home" resolve "${TMP}/home/home-bot")" "${client_out}" "~ expands to HOME"
+assert_eq "$(resolve "${TMP}/bots/spaced bot")" "${client_out}" "inline comment after a directory with a space"
+mv "${AGENT_ACCOUNTS_FILE}.orig" "${AGENT_ACCOUNTS_FILE}"
+cp "${AGENT_ACCOUNTS_FILE}" "${AGENT_ACCOUNTS_FILE}.orig"
+echo 'path client /' >>"${AGENT_ACCOUNTS_FILE}"
+assert_eq "$(resolve "${plain_dir}")" "${client_out}" "root path route covers every directory"
 mv "${AGENT_ACCOUNTS_FILE}.orig" "${AGENT_ACCOUNTS_FILE}"
 
 # --- without a * route, unmapped directories print nothing ---------------------------
