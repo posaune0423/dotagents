@@ -101,7 +101,7 @@ done <"${FILE}"
 # as physical paths (no `..`, symlinks resolved) when the directory exists.
 canonical() {
 	local resolved
-	if resolved="$(cd "$1" 2>/dev/null && pwd -P)"; then
+	if resolved="$(cd -- "$1" 2>/dev/null && pwd -P)"; then
 		printf '%s\n' "${resolved}"
 	elif [[ "$1" == "/" ]]; then
 		printf '/\n'
