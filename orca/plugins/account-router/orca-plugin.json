@@ -3,7 +3,7 @@
   "id": "account-router",
   "name": "Account Router",
   "version": "0.2.0",
-  "description": "Routes Claude Code and Codex to the account mapped for each repository owner.",
+  "description": "Routes Claude Code and Codex terminal launches by workspace and selects Codex on workspace focus.",
   "engines": {
     "orca": ">=1.4.287"
   },

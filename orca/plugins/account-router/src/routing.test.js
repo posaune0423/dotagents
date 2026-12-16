@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { accountIds, launchCommand, listedPath, parseResolution, workspacePath } from "./routing.js"
+import { codexAccountId, launchCommand, listedPath, parseResolution, workspacePath } from "./routing.js"
 
 test("listedPath finds a local workspace by id and skips remote ones", () => {
   const workspaces = [
@@ -17,8 +17,8 @@ test("listedPath finds a local workspace by id and skips remote ones", () => {
 
 const CLIENT = {
   account: "client",
-  claude: "/Users/me/Library/Application Support/orca/claude-profiles/78c2e992/home",
-  codex: "/Users/me/Library/Application Support/orca/codex-accounts/f60ee2c3/home",
+  claude: "/Users/me/Library/Application Support/orca/claude-profiles/fixture-claude/home",
+  codex: "/Users/me/Library/Application Support/orca/codex-accounts/fixture-codex/home",
 }
 
 test("parseResolution reads the resolver's key=value lines", () => {
@@ -59,9 +59,9 @@ test("launchCommand refuses a directory it cannot quote", () => {
   assert.equal(launchCommand("claude", "claude", { account: "x", claude: "/it's" }), null)
 })
 
-test("accountIds maps Orca-managed directories to Orca account ids", () => {
-  assert.deepEqual(accountIds(CLIENT), { claude: "78c2e992", codex: "f60ee2c3" })
-  assert.deepEqual(accountIds({ account: "own", claude: "/Users/me/.claude", codex: CLIENT.codex }), {
-    codex: "f60ee2c3",
-  })
+test("codexAccountId reads the id only from an Orca-managed Codex home", () => {
+  assert.equal(codexAccountId(CLIENT), "fixture-codex")
+  assert.equal(codexAccountId({ account: "own", claude: CLIENT.claude, codex: "/Users/me/.codex" }), null)
+  assert.equal(codexAccountId({ account: "partial", claude: CLIENT.claude }), null)
+  assert.equal(codexAccountId(null), null)
 })

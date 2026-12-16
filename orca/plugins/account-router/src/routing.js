@@ -1,6 +1,6 @@
 // Pure routing rules for the account-router worker. The resolver
 // (scripts/agent-account.sh) decides the account; this module only turns its
-// answer into what Orca needs: a launch command or Orca account ids.
+// answer into what Orca needs: a launch command or a Codex account id.
 
 const ROUTED_AGENTS = new Set(["claude", "codex"])
 
@@ -50,17 +50,7 @@ export function launchCommand(agent, command, resolution) {
   return prefix.length ? `${prefix.join(" ")} ${command}` : null
 }
 
-const MANAGED_DIR = {
-  claude: /\/claude-profiles\/([^/]+)\/home\/?$/,
-  codex: /\/codex-accounts\/([^/]+)\/home\/?$/,
-}
-
-/** Orca account ids for the directories Orca manages; other directories are skipped. */
-export function accountIds(resolution) {
-  const ids = {}
-  for (const tool of ["claude", "codex"]) {
-    const match = resolution?.[tool]?.match(MANAGED_DIR[tool])
-    if (match) ids[tool] = match[1]
-  }
-  return ids
+/** The Codex account id when its directory is managed by Orca. */
+export function codexAccountId(resolution) {
+  return resolution?.codex?.match(/\/codex-accounts\/([^/]+)\/home\/?$/)?.[1] ?? null
 }
