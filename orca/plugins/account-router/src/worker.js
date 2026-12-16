@@ -2,8 +2,8 @@
 //
 // - agent.launch.before: terminal launches get CLAUDE_CONFIG_DIR / CODEX_HOME set in
 //   front of the command (Orca overwrites those two in the hook's `env`).
-// - workspace.changed: chat sessions are not hooked, so focusing a workspace selects
-//   its accounts in Orca (`orca account select`) for the chats launched next.
+// - workspace.changed: focusing a workspace selects its Codex account for the next chat.
+//   Claude chats use the Claude Command wrapper to resolve their account at launch.
 //
 // The mapping itself is answered by dotagents' scripts/agent-account.sh.
 import { execFile } from "node:child_process"
@@ -12,7 +12,7 @@ import { homedir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
-import { accountIds, launchCommand, listedPath, parseResolution, workspacePath } from "./routing.js"
+import { codexAccountId, launchCommand, listedPath, parseResolution, workspacePath } from "./routing.js"
 
 const run = promisify(execFile)
 const RESOLVE_TIMEOUT_MS = 1500
@@ -89,12 +89,11 @@ export default function activate(orca) {
       }
       if (path === selectedPath) return
       const resolution = await resolve(path)
-      if (resolution) {
+      const accountId = codexAccountId(resolution)
+      if (accountId) {
         const cli = orcaCliPath()
         if (!cli) throw new Error("orca CLI not found; set AGENT_ACCOUNT_ORCA_CLI to its path")
-        for (const [agent, id] of Object.entries(accountIds(resolution))) {
-          await run(cli, ["account", "select", "--agent", agent, "--account", id, "--json"])
-        }
+        await run(cli, ["account", "select", "--agent", "codex", "--account", accountId, "--json"])
         orca.log(`focused ${path} -> ${resolution.account}`)
       }
       selectedPath = path
