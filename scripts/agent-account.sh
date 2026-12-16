@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Picks the Claude Code and Codex config directories (CLAUDE_CONFIG_DIR /
-# CODEX_HOME) for a directory, from the owner of its repository. The fish hook
-# in dotfiles and the Orca account-router plugin both call this, so the mapping
-# lives in one machine-local file:
+# CODEX_HOME) for a directory, from the owner of its repository. The dotfiles
+# fish hook calls this with the mapping stored in a machine-local file:
 #
 #   route acme client            # owner (GitHub user/org) -> account
 #   route * personal               # every other directory

@@ -36,14 +36,9 @@ test-cleanup:
 test-hooks:
     ./scripts/tests/hooks.test.sh
 
-# Integration tests for account routing and the Claude launch command
+# Integration tests for the account resolver used by the dotfiles fish hook
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
-    bash scripts/tests/claude-account-launch.test.sh
-
-# Unit tests for the Orca account-router plugin (pure rules run without Orca)
-test-account-router:
-    node --test orca/plugins/account-router/src/routing.test.js
 
 # Run every tracked skill's own tests (skills/<name>/tests)
 test-skills:
@@ -105,4 +100,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab
+    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab

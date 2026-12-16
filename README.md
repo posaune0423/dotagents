@@ -36,7 +36,6 @@
 | `codex/`     | 共通global instructionの日本語正典`AGENTS-ja.md`と英訳runtime`AGENTS.md`、Codex subagent、hook、共有ベース設定。`config.toml`はreferenceであり、`~/.codex/config.toml`はhome固有のまま管理する                                                               |
 | `claude/`    | Claude Code用global instruction bridge、subagent定義、hook（`~/.claude/hooks` へlinkされる。空でもdirectoryは保持する）、共有設定のreference。`~/.claude/settings.json` は自動linkしない（hookの登録もhome側の `~/.claude/settings.json` の `hooks` で行う） |
 | `gemini/`    | Gemini CLI用global instruction bridge                                                                                                                                                                                                                        |
-| `orca/`      | Orca plugin。`plugins/account-router` は repository owner ごとに Claude Code / Codex のアカウントを切り替える                                                                                                                                                |
 
 ## 設計
 
@@ -244,30 +243,9 @@ dir personal claude /…/orca/claude-profiles/<id>/home
 dir personal codex /…/orca/codex-accounts/<id>/home
 ```
 
-判定は `scripts/agent-account.sh` に一本化しています。
+シェルでは、dotfiles の `conf.d/06_agent_accounts.fish` が `cd` のたびに `scripts/agent-account.sh` を呼び、環境変数を設定します。
 
-| 起動のしかた                         | 切り替える仕組み                                                                                                                        |
-| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| shell で `claude` / `codex` を打つ   | dotfiles の `conf.d/06_agent_accounts.fish` が `cd` のたびに env を設定する                                                             |
-| Orca の terminal agent（新規タブ等） | `orca/plugins/account-router` の `agent.launch.before` hook が起動コマンドの前に env を付ける（hook の `env` だと Orca に上書きされる） |
-| Orca の chat（structured session）   | `scripts/claude-account-launch.sh` を Claude Code の起動コマンドに設定すると、起動ディレクトリから判定する                              |
-
-`account-router` は workspace の focus に合わせて Orca の Codex アカウントを選択します。Claude chat の振り分けには、次の手順で **Command** の設定が必要です。未設定の場合、新規 Claude chat は Orca で選択中のアカウントを使います。対応表に Claude のディレクトリがない場合や resolver が失敗した場合は、ラッパーは受け取った環境で Claude を起動します。理由は `${XDG_STATE_HOME:-$HOME/.local/state}/agent-accounts/claude-launch.log` に記録します。
-
-### Orca 1.4.311 で Claude Code の起動コマンドを設定する
-
-1. メインの checkout を更新します。Orca の起動環境の `PATH` で Claude CLI の実行ファイルを引けることを確認します。
-2. **Settings → Agents → Claude Code** の行を展開し、**Command** の現在値を控えます。`scripts/claude-account-launch.sh` の絶対パスを入力して Enter を押します。パスに空白がある場合は二重引用符で囲みます。`~` や `$HOME` は実際のパスに置き換えます。[Orca の入力欄と保存処理](https://github.com/stablyai/orca/blob/v1.4.311/src/renderer/src/components/agent/launch-settings/AgentLaunchDefaultsEditor.tsx#L28-L92)
-3. 解除は同じ欄で、控えた値に戻して Enter を押します。既定値を使っていた場合は **Reset** を押します。
-
-この設定は Claude Code の chat と terminal の起動に共通です。Orca は保存後の起動時にコマンドを読みます。ラッパー内で決めたアカウントは Orca のセッション記録に反映されないため、使用量表示や上限到達時の自動継続が実際のアカウントとずれる場合があります。既存 chat の再開も、Orca が記録したアカウントを基に履歴を探すため、適用前の chat は個別に確認してください。[起動コマンドの解決](https://github.com/stablyai/orca/blob/v1.4.311/src/main/native-chat/agent-launch/structured-agent-command-resolution.ts#L194-L225) · [アカウントと履歴の解決](https://github.com/stablyai/orca/blob/v1.4.311/src/main/claude/structured/launch/claude-structured-launch-resolution.ts#L238-L289) · [Orca #53522](https://github.com/stablyai/orca/issues/53522)
-
-plugin の導入は `orca plugin install "$PWD/orca/plugins/account-router"`（Orca が求めた場合は承認）。folder からの install は
-コピーなので、変更を取り込んだメインの checkout から同じコマンドで入れ直します。コピー先からは repository 内の `scripts/agent-account.sh` を
-相対パスで辿れないため、`~/ghq/github.com/posaune0423/dotagents` 以外に clone している場合は、Orca を起動する
-環境で `AGENT_ACCOUNT_RESOLVER` に resolver の絶対パスを設定してください。見つからないときは
-`orca plugin logs local.account-router` にその旨が出ます。テストは `just test-agent-account` と
-`orca plugin test orca/plugins/account-router`（worker を含む全件）です。[plugin のフォールバックと戻し方](orca/plugins/account-router/README.md)
+Orca プラグインのインストール手順と Claude Code の **Command** に指定するパスは、[orca-account-router の README](https://github.com/posaune0423/orca-account-router#readme) にあります。
 
 ### ブラウザ操作の前の確認
 
