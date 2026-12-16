@@ -36,9 +36,10 @@ test-cleanup:
 test-hooks:
     ./scripts/tests/hooks.test.sh
 
-# Integration tests for per-owner Claude Code / Codex account routing (scripts/agent-account.sh)
+# Integration tests for account routing and the Claude launch command
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
+    bash scripts/tests/claude-account-launch.test.sh
 
 # Unit tests for the Orca account-router plugin (pure rules run without Orca)
 test-account-router:
