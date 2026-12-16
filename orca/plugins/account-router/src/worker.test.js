@@ -86,7 +86,7 @@ const focusOn =
   (workspaceId, terminals = []) =>
     worker.emit("workspace.changed", { context: { workspaceId, displayName: "main", branch: "main", terminals } })
 
-test("selects the focused workspace's Orca accounts once per workspace", async () => {
+test("selects the focused workspace's Codex account once per workspace", async () => {
   const { calls, cleanup } = stubs()
   const worker = await mountWorker(main, { events: ["workspace.changed"] })
   const focus = focusOn(worker)
@@ -94,10 +94,7 @@ test("selects the focused workspace's Orca accounts once per workspace", async (
   await focus("repo-a::/w/widget/be")
   await focus("repo-a::/w/widget/be", [{ id: "t1" }])
   await focus("repo-b::/w/personal/app")
-  assert.deepEqual(calls(), [
-    "account select --agent claude --account client-id --json",
-    "account select --agent codex --account team-id --json",
-  ])
+  assert.deepEqual(calls(), ["account select --agent codex --account team-id --json"])
   await worker.deactivate()
   cleanup()
 })
@@ -110,7 +107,7 @@ test("selects again when focus returns to a workspace after another one", async 
   await focus("repo-a::/w/widget/be")
   await focus("repo-c::/w/widget/web")
   await focus("repo-a::/w/widget/be")
-  assert.equal(calls().length, 6)
+  assert.equal(calls().length, 3)
   await worker.deactivate()
   cleanup()
 })
@@ -129,20 +126,30 @@ const folderHost = () =>
     },
   })
 
-test("routes focus on a folder workspace through Orca's workspace list", async () => {
+test("selects only Codex when focus moves to a mapped folder workspace", async () => {
   const { calls, cleanup } = stubs()
   const worker = await mountWorker(main, { host: folderHost(), events: ["workspace.changed"] })
   await focusOn(worker)("folder:f1")
-  assert.equal(calls().length, 2)
+  assert.deepEqual(calls(), ["account select --agent codex --account team-id --json"])
   await worker.deactivate()
   cleanup()
 })
 
-test("routes launches in a folder workspace through Orca's workspace list", async () => {
+test("routes both agents' launches in a folder workspace through Orca's workspace list", async () => {
   const { cleanup } = stubs()
   const worker = await mountWorker(main, { host: folderHost(), hooks: ["agent.launch.before"] })
-  const result = await worker.hooks.fire("agent.launch.before", launch("codex", "folder:f1", "codex"))
-  assert.match(result.event.command, new RegExp(`^CLAUDE_CONFIG_DIR='${CLIENT_CLAUDE}' .* codex$`))
+  for (const agent of ["claude", "codex"]) {
+    const event = launch(agent, "folder:f1", agent)
+    assert.deepEqual(await worker.hooks.fire("agent.launch.before", event), {
+      kind: "continue",
+      event: {
+        ...event,
+        command:
+          `CLAUDE_CONFIG_DIR='${CLIENT_CLAUDE}' ORCA_CLAUDE_INJECTED_CONFIG_DIR= ` +
+          `CODEX_HOME='${CLIENT_CODEX}' ORCA_CODEX_HOME='${CLIENT_CODEX}' ${agent}`,
+      },
+    })
+  }
   await worker.deactivate()
   cleanup()
 })
@@ -168,10 +175,7 @@ test("retries the selection for the same workspace after a failed select", async
   assert.deepEqual(calls(), [])
   failCli(false)
   await focus()
-  assert.deepEqual(calls(), [
-    "account select --agent claude --account client-id --json",
-    "account select --agent codex --account team-id --json",
-  ])
+  assert.deepEqual(calls(), ["account select --agent codex --account team-id --json"])
   await worker.deactivate()
   cleanup()
 })
