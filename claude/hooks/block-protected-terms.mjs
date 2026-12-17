@@ -2,9 +2,9 @@
 import { Buffer } from "node:buffer"
 import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { readFileSync, statSync } from "node:fs"
+import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, join, resolve } from "node:path"
+import { basename, isAbsolute, join, resolve } from "node:path"
 import { cwd, env, stdout } from "node:process"
 
 const config = join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dotagents")
@@ -96,6 +96,19 @@ const ghOptions = new Set([...ghFiles, ...ghText, ...ghRepoOptions])
 const branchOptions = new Set(["-b", "-B"])
 const switchOptions = new Set(["-c", "-C", "--create", "--force-create", "--orphan"])
 const gitGlobalValues = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"])
+const addSwitches = new Set([
+  "-A",
+  "--all",
+  "--no-ignore-removal",
+  "-u",
+  "--update",
+  "-f",
+  "--force",
+  "-v",
+  "--verbose",
+  "--ignore-errors",
+])
+const diffOptions = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--no-relative", "-U0"]
 const pushValues = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"])
 const gitInspectionEnv =
   /^GIT_(?:INDEX_FILE|DIR|WORK_TREE|COMMON_DIR|NAMESPACE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG(?:_.*)?)$/
@@ -224,8 +237,10 @@ function filePayload(dir, path, stdin, subject) {
 }
 
 function gitInvocation(args, dir, assignments) {
-  const original = dir
+  let original = dir
+  let directories = []
   const location = []
+  let absoluteGitDir = false
   let overriddenConfig = false
   while (args[0]?.startsWith("-")) {
     const option = args.shift()
@@ -234,17 +249,32 @@ function gitInvocation(args, dir, assignments) {
     if (key === "--config-env" || (key.startsWith("-c") && !/^user\.(?:name|email)=/i.test(value ?? ""))) {
       overriddenConfig = true
     }
-    if (["-C", "--git-dir", "--work-tree"].includes(key)) {
+    if (key === "-C" && value !== undefined) {
+      if (dir.includes(unknown) && isAbsolute(value) && !value.includes(unknown)) {
+        original = value
+        directories = []
+      } else {
+        directories.push(option, value)
+      }
+      if (value) dir = resolve(dir, value)
+    }
+    if (key === "--git-dir" || key === "--work-tree") {
       location.push(option)
       if (value !== undefined) location.push(value)
-      if (key === "-C" && value) dir = resolve(dir, value)
+      const path = value ?? (key === option ? "" : option.slice(key.length + 1))
+      if (key === "--git-dir") absoluteGitDir = isAbsolute(path) && !path.includes(unknown)
     }
   }
   const sub = args.shift()
   const push = sub === "push" ? options(args, pushValues, "ufvqnd") : undefined
   const changedInspection = [...assignments.keys()].some(name => gitInspectionEnv.test(name))
-  const read = (...params) => gitRead(original, location, params)
-  return { args, sub, dir, read, push, changedInspection, overriddenConfig }
+  const worktreeKnown = !dir.includes(unknown)
+  const explicitLocation = location.length > 0
+  const read = (...params) =>
+    !worktreeKnown && absoluteGitDir
+      ? gitRead(cwd(), location, params)
+      : gitRead(original, [...directories, ...location], params)
+  return { args, sub, dir, read, push, changedInspection, overriddenConfig, worktreeKnown, explicitLocation }
 }
 
 function gitRepoAllowed({ read, push, overriddenConfig, changedInspection }, allowed) {
@@ -282,8 +312,118 @@ function gitRepoAllowed({ read, push, overriddenConfig, changedInspection }, all
     .every(url => allowedRepo(githubRepo(url), allowed))
 }
 
-function gitPayloads({ args, sub, dir, read, push, changedInspection }, stdin, pendingIndex) {
-  if (["add", "update-index"].includes(sub)) pendingIndex.add(dir)
+function indexKey({ read, dir }) {
+  const path = read("rev-parse", "--path-format=absolute", "--git-path", "index").replace(/\n$/, "")
+  return path === unknown ? dir : path
+}
+
+function rememberStaging(git, pendingIndex) {
+  const { flags, operands } = options(git.args, new Set(["--pathspec-from-file", "--chmod"]), "AuinpvfN")
+  if (git.sub === "add" && ["-n", "--dry-run", "--help", "--refresh"].some(flag => flags.has(flag))) return
+  const paths = operands.length ? operands : [":/"]
+  const trackedOnly = flags.has("-u") || flags.has("--update")
+  const all = ["-A", "--all", "--no-ignore-removal"].some(flag => flags.has(flag))
+  const force = flags.has("-f") || flags.has("--force")
+  const dynamic = operands.some(path => path.includes(unknown))
+  const unsupported =
+    !git.worktreeKnown ||
+    git.changedInspection ||
+    git.overriddenConfig ||
+    [...flags].some(flag => !addSwitches.has(flag))
+  if (git.sub === "add" && !unsupported && !dynamic && !operands.length && !all && !trackedOnly) return
+  const key = indexKey(git)
+  const pending = pendingIndex.get(key) ?? []
+  const reason = dynamic ? payload(unknown, "git add のパス") : payload(unknown, indexDiff, stageFirst)
+  pending.push(
+    git.sub === "add" && !dynamic && !unsupported ? { read: git.read, paths, trackedOnly, force } : { reason },
+  )
+  pendingIndex.set(key, pending)
+}
+
+function nameList(value) {
+  return value.split("\0").filter(Boolean)
+}
+
+function worktreeFile(root, path) {
+  const absolute = resolve(root, path)
+  try {
+    if (lstatSync(absolute).isSymbolicLink()) return readlinkSync(absolute)
+  } catch {
+    return unknown
+  }
+  return fileText(root, absolute)
+}
+
+function commitDiffs({ read, worktreeKnown, explicitLocation }, flags, operands, pending) {
+  const all = flags.has("-a") || flags.has("--all")
+  const include = flags.has("-i") || flags.has("--include")
+  const needsWorktree = all || operands.length > 0
+  const includeIndex = !needsWorktree || include
+  const modified = new Set()
+  const newFiles = new Set()
+  const errors = []
+  for (const stage of pending) {
+    if (stage.reason) {
+      errors.push(stage.reason)
+      continue
+    }
+    const { read: readAdd, paths, trackedOnly, force } = stage
+    const changed = readAdd(...diffOptions, "--name-only", "-z", "--", ...paths)
+    const untracked = trackedOnly
+      ? ""
+      : readAdd("ls-files", "--others", ...(force ? [] : ["--exclude-standard"]), "--full-name", "-z", "--", ...paths)
+    if (changed === unknown || untracked === unknown) errors.push(payload(unknown, indexDiff, stageFirst))
+    if (changed !== unknown) for (const path of nameList(changed)) modified.add(path)
+    if (untracked !== unknown) for (const path of nameList(untracked)) newFiles.add(path)
+  }
+
+  const diffs = []
+  if (needsWorktree || (includeIndex && modified.size)) {
+    const head = read("rev-parse", "--verify", "HEAD")
+    const base = head === unknown ? read("hash-object", "-t", "tree", "--stdin") : head
+    if (needsWorktree) diffs.push(worktreeKnown ? read(...diffOptions, base.trim(), "--", ...operands) : unknown)
+    if (!all && includeIndex && modified.size) {
+      diffs.push(
+        worktreeKnown
+          ? read(...diffOptions, base.trim(), "--", ...[...modified].map(path => `:(top,literal)${path}`))
+          : unknown,
+      )
+    }
+  }
+  if (includeIndex) {
+    if (include && operands.length) {
+      const changed = worktreeKnown ? read(...diffOptions, "--name-only", "-z", "--", ...operands) : unknown
+      if (changed === unknown) errors.push(payload(unknown, indexDiff, stageFirst))
+      else for (const path of nameList(changed)) modified.add(path)
+    }
+    const exclusions = [...modified].map(path => `:(top,exclude,literal)${path}`)
+    diffs.push(read(...diffOptions, "--cached", "--", ...exclusions))
+  }
+
+  let selected = newFiles
+  if (!includeIndex && operands.length && newFiles.size) {
+    const untracked = worktreeKnown ? read("ls-files", "--others", "--full-name", "-z", "--", ...operands) : unknown
+    if (untracked === unknown) errors.push(payload(unknown, indexDiff, stageFirst))
+    else selected = newFiles.intersection(new Set(nameList(untracked)))
+  }
+  const root = worktreeKnown && selected.size ? read("rev-parse", "--show-toplevel").replace(/\n$/, "") : unknown
+  // A missing Git context cannot supply a diff. The explicit message still needs a check.
+  const repoUnavailable = !explicitLocation && diffs.includes(unknown) && read("rev-parse", "--git-dir") === unknown
+  return [
+    ...errors,
+    ...diffs
+      .filter(diff => diff !== unknown || !repoUnavailable)
+      .map(diff => payload(addedLines(diff), indexDiff, stageFirst)),
+    ...[...selected].flatMap(path => [
+      payload(path, indexDiff, stageFirst),
+      payload(root === unknown ? unknown : worktreeFile(root, path), "ステージするファイルの内容", stageFirst),
+    ]),
+  ]
+}
+
+function gitPayloads(git, stdin, pendingIndex) {
+  const { args, sub, dir, read, push, changedInspection } = git
+  if (["add", "update-index"].includes(sub)) rememberStaging(git, pendingIndex)
   if (sub === "commit") {
     const { values, flags, operands } = options(args, commitOptions, "aisqvnoep")
     if (flags.has("--dry-run") || flags.has("--help")) return []
@@ -324,36 +464,15 @@ function gitPayloads({ args, sub, dir, read, push, changedInspection }, stdin, p
         ),
       ]
     }
-    if (
-      pendingIndex.has(dir) ||
-      ["--pathspec-from-file", "-p", "--interactive", "--patch"].some(flag => flags.has(flag))
-    ) {
+    if (["--pathspec-from-file", "-p", "--interactive", "--patch"].some(flag => flags.has(flag))) {
       return [...messages, payload(unknown, indexDiff, stageFirst)]
     }
     if (operands.some(path => path.includes(unknown))) {
       return [...messages, payload(unknown, "コミット対象のパス")]
     }
 
-    const diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0"]
-    const staged = () => read(...diff, "--cached", "--")
-    const diffs = []
-    const stagedOrWorktree = flags.has("-a") || flags.has("--all") || operands.length > 0
-    if (stagedOrWorktree) {
-      const head = read("rev-parse", "--verify", "HEAD")
-      const base = head === unknown ? read("hash-object", "-t", "tree", "--stdin") : head
-      diffs.push(read(...diff, base.trim(), "--", ...operands))
-    } else diffs.push(staged())
-    if (operands.length && (flags.has("-i") || flags.has("--include"))) {
-      diffs.push(staged())
-    }
-    // A missing Git context cannot supply a diff. The explicit message still needs a check.
-    const repoUnavailable = diffs.includes(unknown) && read("rev-parse", "--git-dir") === unknown
-    return [
-      ...messages,
-      ...diffs
-        .filter(diff => diff !== unknown || !repoUnavailable)
-        .map(diff => payload(addedLines(diff), indexDiff, stageFirst)),
-    ]
+    const pending = pendingIndex.size ? (pendingIndex.get(indexKey(git)) ?? []) : []
+    return [...messages, ...commitDiffs(git, flags, operands, pending)]
   }
   if (sub === "checkout" || sub === "switch") {
     const names = sub === "checkout" ? new Set([...branchOptions, "--orphan"]) : switchOptions
@@ -572,7 +691,7 @@ function check() {
   checkTree(tree, input.cwd || cwd(), {
     terms,
     allowedRepos: () => (allowed ??= new Set(readLines("blocked-terms-allowed-repos", true))),
-    pendingIndex: new Set(),
+    pendingIndex: new Map(),
     source: Buffer.from(command),
     functions: shellFunctions(tree),
   })

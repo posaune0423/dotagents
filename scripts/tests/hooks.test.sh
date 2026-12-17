@@ -342,6 +342,8 @@ EOF"
 	assert_denied 'git add -- draft && git commit -m safe'
 	git -C "${hook_cwd}" add -- draft
 	assert_denied 'git commit -m safe'
+	assert_denied "${dynamic_cd} && git -C \"${hook_cwd}\" commit -m safe"
+	assert_denied "${dynamic_cd} && git --git-dir=\"${hook_cwd}/.git\" commit -m safe"
 	printf '仕事用\n' >"${hook_cwd}/draft"
 	git -C "${hook_cwd}" add -- draft
 	git -C "${hook_cwd}" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm clean
@@ -349,6 +351,43 @@ EOF"
 	assert_allowed 'git commit -m safe'
 	assert_denied 'git commit -am safe'
 	assert_denied 'git commit -m safe -- draft'
+	printf 'notes/\n' >"${hook_cwd}/.git/info/exclude"
+	printf 'Clean tracked edit\n' >"${hook_cwd}/draft"
+	printf 'Clean untracked file\n' >"${hook_cwd}/new file"
+	assert_allowed 'git add -- draft && git commit -m safe'
+	assert_allowed 'git add -- "new file" && git commit -m safe'
+	assert_allowed 'git add -A && git commit'
+	assert_allowed 'git commit -am safe'
+	printf 'MoonberryFixture\n' >"${hook_cwd}/new file"
+	assert_denied 'git add -- "new file" && git commit -m safe'
+	assert_denied 'git add -A && git commit'
+	assert_allowed 'git add -u && git commit -m safe'
+	assert_allowed 'git commit -am safe'
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
+	assert_denied 'git add -u && git commit -m safe'
+	assert_denied 'git commit -am safe'
+	printf 'Clean tracked edit\n' >"${hook_cwd}/draft"
+	assert_denied 'git add -- draft && git add -- "new file" && git commit -m safe'
+	printf 'new file\n' >>"${hook_cwd}/.git/info/exclude"
+	assert_allowed 'git add -A && git commit -m safe'
+	assert_denied 'git add -f -- "new file" && git commit -m safe'
+	assert_denied "git add -- \"\$TARGET\" && git commit -m safe"
+
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
+	git -C "${hook_cwd}" add -- draft
+	printf 'Clean tracked edit\n' >"${hook_cwd}/draft"
+	assert_allowed 'git add -- draft && git commit -m safe'
+	assert_allowed 'git add -A && git commit -m safe'
+	assert_allowed 'git commit -am safe'
+	assert_denied 'git add --dry-run -- draft && git commit -m safe'
+	git -C "${hook_cwd}" add -- draft
+
+	printf 'new file\n' >"${hook_cwd}/.git/info/exclude"
+	printf 'MoonberryFixture\n' >"${hook_cwd}/notes/review.txt"
+	assert_denied 'git -C notes add -- review.txt && git commit -m safe'
+	assert_allowed 'cd notes && git add -- "clean body.md" && git -C .. commit -m safe'
+
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
 	printf 'draft\n' >"${hook_cwd}/paths.txt"
 	assert_denied 'git commit --pathspec-from-file paths.txt -m safe'
 	assert_denied 'git commit --pathspec-from-file=paths.txt -m safe'
