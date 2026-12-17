@@ -329,6 +329,10 @@ EOF"
 	printf 'moonberryfixture\n' >"${work_repo}/work.txt"
 	git -C "${work_repo}" add work.txt
 	hook_cwd="${work_repo}" assert_allowed 'git commit -m safe'
+	git -C "${work_repo}" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
+	git -C "${work_repo}" branch public-branch
+	git -C "${work_repo}" config branch.public-branch.remote public
+	hook_cwd="${work_repo}" assert_denied 'git switch public-branch && git commit -m moonberryfixture'
 
 	hook_cwd="${work_repo}" assert_denied 'git push public HEAD:feature/moonberryfixture'
 	hook_cwd="${public_repo}" assert_allowed 'git push https://github.com/fixture-work/service.git HEAD:feature/moonberryfixture'
@@ -359,6 +363,7 @@ EOF"
 	hook_cwd="${work_repo}" assert_denied 'export GH_REPO=fixture-personal/public && gh issue create -b moonberryfixture'
 	hook_cwd="${public_repo}" assert_allowed 'env GH_REPO=fixture-work/service gh issue create -b moonberryfixture'
 	hook_cwd="${work_repo}" assert_denied 'gh pr comment https://github.com/fixture-personal/public/pull/1 -b moonberryfixture'
+	hook_cwd="${public_repo}" assert_denied 'gh issue edit 1 --milestone https://github.com/fixture-work/service/issues/1 -b moonberryfixture'
 	hook_cwd="${work_repo}" assert_denied 'gh pr create -R fixture-work/service -b moonberryfixture && gh pr create -R fixture-personal/public -b moonberryfixture'
 	git -C "${work_repo}" config remote.origin.gh-resolved base
 	hook_cwd="${work_repo}" assert_allowed 'gh pr create -b moonberryfixture'
@@ -368,6 +373,7 @@ EOF"
 	git -C "${work_repo}" remote remove public
 	git -C "${work_repo}" config --unset remote.origin.gh-resolved
 	hook_cwd="${work_repo}" assert_allowed 'gh pr create -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'GIT_DIR=../public/.git gh pr create -b moonberryfixture'
 
 	out="$(run_hook 'git commit -m moonberryfixture')"
 	if [[ "${out}" != *'仕事用'* ]] || grep -qiF moonberryfixture <<<"${out}"; then

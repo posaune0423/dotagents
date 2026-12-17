@@ -350,6 +350,16 @@ function ghRepoAllowed({ repos, operands }, dir, assignments, allowed) {
   const host = assignments.get("GH_HOST") ?? env.GH_HOST ?? "github.com"
   const envRepo = assignments.get("GH_REPO") ?? env.GH_REPO
   const candidates = repos.map(value => slug(value, host))
+  if (!repos.length) {
+    if (envRepo) candidates.push(slug(envRepo, host))
+    else if (
+      host.toLowerCase() === "github.com" &&
+      ![...assignments.keys()].some(name => gitInspectionEnv.test(name))
+    ) {
+      candidates.push(...ghCurrentRepos(dir))
+    }
+  }
+  if (!candidates.length) return false
   for (const operand of operands) {
     if (operand.includes(unknown)) return false
     if (operand.includes("://")) {
@@ -357,11 +367,7 @@ function ghRepoAllowed({ repos, operands }, dir, assignments, allowed) {
       candidates.push(slug(target?.[1]))
     }
   }
-  if (!candidates.length) {
-    if (envRepo) candidates.push(slug(envRepo, host))
-    else if (host.toLowerCase() === "github.com") candidates.push(...ghCurrentRepos(dir))
-  }
-  return candidates.length > 0 && candidates.every(repo => allowedRepo(repo, allowed))
+  return candidates.every(repo => allowedRepo(repo, allowed))
 }
 
 function checkPayloads(payloads, context, exempt) {
@@ -407,8 +413,15 @@ function checkTree(node, dir, context, pipeInput) {
     if (tool === "git") {
       const git = gitInvocation(args, dir, assignments)
       checkPayloads(gitPayloads(git, stdin, context.pendingIndex), context, allowed => gitRepoAllowed(git, allowed))
-      // A following command may run with new remotes that PreToolUse cannot inspect yet.
-      if (git.sub === "config" || (git.sub === "remote" && git.args[0] && !git.args[0].startsWith("-"))) {
+      // A following command may use a branch or remote that PreToolUse cannot inspect yet.
+      if (
+        ["config", "checkout", "switch"].includes(git.sub) ||
+        (git.sub === "remote" && git.args[0] && !git.args[0].startsWith("-")) ||
+        (git.sub === "branch" &&
+          git.args.some(arg => /^(?:-[mMu]|--(?:move|unset-upstream|set-upstream-to))(?:=|$)/.test(arg))) ||
+        git.push?.flags.has("-u") ||
+        git.push?.flags.has("--set-upstream")
+      ) {
         context.repoSelectionChanged = true
       }
     } else if (["gh", "gh-pr-create-with-meta.sh", "pr-body-update.sh"].includes(tool)) {
