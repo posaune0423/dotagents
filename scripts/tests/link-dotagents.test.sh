@@ -44,6 +44,8 @@ HOME="${TEST_HOME}" bash "${ROOT}/scripts/link-dotagents.sh" --home --all --tool
 HOME="${TEST_HOME}" bash "${ROOT}/scripts/link-dotagents.sh" --home --all --tool-links
 
 assert_link "${TEST_HOME}/.agents/skills" "${SOURCE_ROOT}/skills"
+[[ ! -e "${ROOT}/skills/topic-chat" && ! -L "${ROOT}/skills/topic-chat" ]] ||
+	fail "topic-chat must stay outside the global skills catalog"
 assert_link "${TEST_HOME}/.agents/commands" "${SOURCE_ROOT}/commands"
 assert_link "${TEST_HOME}/.agents/rules" "${SOURCE_ROOT}/rules"
 assert_link "${TEST_HOME}/.codex/AGENTS.md" "${SOURCE_ROOT}/codex/AGENTS.md"
@@ -141,6 +143,7 @@ FIXTURE_WORKTREE="${TEST_ROOT}/fixture-worktree"
 WORKTREE_HOME="${TEST_ROOT}/worktree-home"
 mkdir -p -- \
 	"${FIXTURE_MAIN}/scripts" \
+	"${FIXTURE_MAIN}/bots/skills/private-fixture" \
 	"${FIXTURE_MAIN}/skills" \
 	"${FIXTURE_MAIN}/commands" \
 	"${FIXTURE_MAIN}/rules" \
@@ -154,6 +157,7 @@ printf '%s\n' "global" >"${FIXTURE_MAIN}/codex/AGENTS.md"
 printf '%s\n' '{}' >"${FIXTURE_MAIN}/codex/hooks.json"
 touch \
 	"${FIXTURE_MAIN}/skills/.keep" \
+	"${FIXTURE_MAIN}/bots/skills/private-fixture/SKILL.md" \
 	"${FIXTURE_MAIN}/commands/.keep" \
 	"${FIXTURE_MAIN}/rules/.keep" \
 	"${FIXTURE_MAIN}/codex/agents/.keep" \
@@ -172,5 +176,15 @@ HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --h
 assert_link "${WORKTREE_HOME}/.codex/AGENTS.md" "${FIXTURE_MAIN_CANONICAL}/codex/AGENTS.md"
 assert_link "${WORKTREE_HOME}/.claude/agents" "${FIXTURE_MAIN_CANONICAL}/claude/agents"
 assert_link "${WORKTREE_HOME}/.claude/hooks" "${FIXTURE_MAIN_CANONICAL}/claude/hooks"
+assert_link "${WORKTREE_HOME}/.agents/skills" "${FIXTURE_MAIN_CANONICAL}/skills"
+[[ ! -e "${WORKTREE_HOME}/.agents/skills/private-fixture" ]] || fail "global link exposed a bot-only skill"
+HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify
+
+ln -s ../bots/skills/private-fixture "${FIXTURE_MAIN}/skills/private-fixture"
+if HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify >"${TEST_ROOT}/private-leak.log" 2>&1; then
+	fail "global verifier did not detect a bot-only skill"
+fi
+rg -F "bot-only skill" "${TEST_ROOT}/private-leak.log"
+assert_link "${FIXTURE_MAIN}/skills/private-fixture" "../bots/skills/private-fixture"
 
 echo "PASS: managed global agent links"

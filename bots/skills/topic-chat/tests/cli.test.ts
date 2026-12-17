@@ -25,7 +25,7 @@ let brief: string
 let orca: string
 
 beforeEach(() => {
-  home = mkdtempSync(join(tests, ".fixture-"))
+  home = mkdtempSync(join(tests, "../../../../node_modules/.topic-chat-fixture-"))
   fixture = join(home, "fixture.json")
   brief = join(home, "brief.md")
   orca = join(home, "orca")
@@ -55,9 +55,9 @@ function change(config: Partial<Fixture>) {
   writeFileSync(fixture, JSON.stringify({ ...data(), ...config }))
 }
 
-async function invoke(commands: string[], self = "home", env = {}) {
+async function invoke(commands: string[], self = "home", env = {}, cwd = home) {
   const result = Bun.spawn([bun, cli, ...commands], {
-    cwd: home,
+    cwd,
     env: { ...process.env, ORCA_AGENT_SESSION_ID: self, ORCA_CLI_COMMAND: orca, FIXTURE_SELF: self, ...env },
     stdout: "pipe",
     stderr: "pipe",
@@ -73,6 +73,12 @@ async function invoke(commands: string[], self = "home", env = {}) {
 function open(title: string, link?: string, rest: string[] = [], self = "home") {
   return invoke(["open", "--title", title, "--brief", brief, ...(link ? ["--link", link] : []), ...rest], self)
 }
+
+test("rejects an explicit bot home from a separate workspace even with a valid session", async () => {
+  const result = await invoke(["--home", home, "kind"], "home", {}, import.meta.dir)
+  expect(result.code).toBe(2)
+  expect(result.err).toContain("from the bot home")
+})
 
 test("parallel calls open one final-titled tab and never deliver the same event twice", async () => {
   const args = ["--event-id", "event-1"]

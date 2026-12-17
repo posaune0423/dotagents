@@ -20,7 +20,7 @@ let home: string
 let root: string
 
 beforeEach(() => {
-  fixture = mkdtempSync(join(here, ".install-"))
+  fixture = mkdtempSync(join(here, "../../../../node_modules/.topic-chat-install-"))
   root = join(fixture, "bots")
   home = join(root, "test home's folder")
   mkdirSync(home, { recursive: true })
@@ -62,6 +62,18 @@ function hook(host: Host, input: string) {
 }
 
 for (const host of hosts) {
+  test(host + " ignores tool and advisory events outside the installed bot home", () => {
+    const workspace = join(fixture, "worker")
+    mkdirSync(workspace)
+    const tool = hookPayload(host, "orca bot item add --title hello")
+    const event = host === "antigravity" ? { hookEventName: "SessionStart" } : { hook_event_name: "UserPromptSubmit" }
+    for (const input of [tool, event]) {
+      const result = hook(host, JSON.stringify({ ...input, cwd: workspace, workspacePaths: [workspace] }))
+      expect(result.code).toBe(0)
+      expect(result.out.trim()).toBe(host === "antigravity" ? "{}" : "")
+    }
+  })
+
   test(host + " denies a direct protected tool call without querying Orca", () => {
     const result = hook(
       host,
@@ -114,14 +126,14 @@ for (const host of hosts) {
 test("advisory hooks do not infer an Orca chat, and use each host's context output", () => {
   for (const host of hosts) {
     const event = host === "antigravity" ? { hookEventName: "SessionStart" } : { hook_event_name: "UserPromptSubmit" }
-    const result = JSON.parse(hook(host, JSON.stringify(event)).out)
+    const result = JSON.parse(hook(host, JSON.stringify({ ...event, cwd: home })).out)
     expect(JSON.stringify(result)).toContain("rename --title")
     expect(result[host === "antigravity" ? "injectSteps" : "hookSpecificOutput"]).toBeDefined()
   }
 })
 
 function install(...options: string[]) {
-  const path = join(fixture, "checkout", "skills", "topic-chat", "scripts", "install.ts")
+  const path = join(fixture, "checkout", "bots", "scripts", "link.ts")
   return Bun.spawnSync([bun, path, "--bot", "test-id", "--bots-root", root, ...options], {
     cwd: fixture,
     stdout: "pipe",
@@ -129,11 +141,24 @@ function install(...options: string[]) {
   })
 }
 
+function writeManifest(selected: readonly Host[] = hosts, promptReminder = true) {
+  writeFileSync(
+    join(fixture, "checkout/bots/manifest.json"),
+    JSON.stringify({
+      version: 1,
+      bots: [{ id: "test-id", skills: [{ name: "topic-chat", hooks: { hosts: selected, promptReminder } }] }],
+    }),
+  )
+}
+
 function setupCheckout() {
   const checkout = join(fixture, "checkout")
-  const skill = join(checkout, "skills", "topic-chat")
+  const skill = join(checkout, "bots/skills/topic-chat")
   mkdirSync(skill, { recursive: true })
   cpSync(join(here, "../scripts"), join(skill, "scripts"), { recursive: true })
+  cpSync(join(here, "../SKILL.md"), join(skill, "SKILL.md"))
+  cpSync(join(here, "../../../scripts"), join(checkout, "bots/scripts"), { recursive: true })
+  writeManifest()
   expect(Bun.spawnSync(["git", "init", "-q", checkout]).exitCode).toBe(0)
 }
 
@@ -157,14 +182,17 @@ test("installer previews, merges, backs up, reinstalls and uninstalls three host
   for (const name of ["AGENTS.md", "CLAUDE.md", "SOUL.md"]) writeFileSync(join(home, name), "keep")
   const before = readFileSync(join(home, "bot.json"), "utf8")
 
-  const preview = install("--dry-run", "--prompt-reminder")
+  const preview = install("install", "--dry-run")
   expect(preview.exitCode).toBe(0)
   expect(preview.stdout.toString()).toContain("+++")
   expect(JSON.parse(readFileSync(claude, "utf8"))).toEqual(existing[0][1])
   expect(readdirSync(join(home, ".claude"))).toHaveLength(1)
-  const initial = install("--prompt-reminder")
+  const initial = install("install")
   expect(initial.stderr.toString()).toBe("")
   expect(initial.exitCode).toBe(0)
+  const linkedCli = Bun.spawnSync([bun, "./skills/topic-chat/scripts/topic-chat.ts", "--help"], { cwd: home })
+  expect(linkedCli.exitCode).toBe(0)
+  expect(linkedCli.stdout.toString()).toContain("topic-chat")
   expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({
     titleFormat: "開発 {topic}",
     unknown: "keep",
@@ -193,10 +221,18 @@ test("installer previews, merges, backs up, reinstalls and uninstalls three host
     expect(shell.exitCode).toBe(0)
     expect(shell.stdout.toString()).toContain("deny")
   }
-  expect(install("--prompt-reminder").stdout.toString()).toContain("No changes.")
-  expect(install("--uninstall", "--dry-run").exitCode).toBe(0)
-  expect(install("--uninstall").exitCode).toBe(0)
-  expect(install("--uninstall").stdout.toString()).toContain("No changes.")
+  expect(install("install").stdout.toString()).toContain("No changes.")
+  expect(install("verify").exitCode).toBe(0)
+  writeManifest(["codex"], false)
+  expect(install("verify").exitCode).toBe(2)
+  expect(install("install").exitCode).toBe(0)
+  expect(install("verify").exitCode).toBe(0)
+  expect(JSON.parse(readFileSync(claude, "utf8"))).toEqual(existing[0][1])
+  expect(JSON.parse(readFileSync(agy, "utf8"))).toEqual(existing[2][1])
+  expect(JSON.parse(readFileSync(codex, "utf8")).hooks.UserPromptSubmit).toBeUndefined()
+  expect(install("uninstall", "--dry-run").exitCode).toBe(0)
+  expect(install("uninstall").exitCode).toBe(0)
+  expect(install("uninstall").stdout.toString()).toContain("No changes.")
   for (const [file, body] of existing) expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(body)
   for (const name of ["AGENTS.md", "CLAUDE.md", "SOUL.md"]) expect(readFileSync(join(home, name), "utf8")).toBe("keep")
   expect(readFileSync(join(home, "bot.json"), "utf8")).toBe(before)
@@ -207,10 +243,11 @@ test("installer refuses symlinks before touching any configuration", () => {
   const outside = join(fixture, "outside")
   mkdirSync(outside)
   symlinkSync(outside, join(home, ".codex"))
-  const result = install()
+  const result = install("install")
   expect(result.exitCode).toBe(2)
   expect(result.stderr.toString()).toContain("symlink")
   expect(readdirSync(outside)).toEqual([])
   expect(existsSync(join(home, "topic-chat.json"))).toBe(false)
   expect(existsSync(join(home, ".claude/settings.json"))).toBe(false)
+  expect(existsSync(join(home, "skills/topic-chat"))).toBe(false)
 })

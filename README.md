@@ -27,6 +27,7 @@
 | パス         | 内容                                                                                                                                                                                                                                                         |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `skills/`    | エージェントスキル（SSoT）                                                                                                                                                                                                                                   |
+| `bots/`      | Orca bot 専用スキルと、bot 家ごとの配布宣言                                                                                                                                                                                                                  |
 | `rules/`     | ルール（`.mdc` など）                                                                                                                                                                                                                                        |
 | `commands/`  | Cursor / エージェント向けコマンド定義                                                                                                                                                                                                                        |
 | `schedules/` | Codex / Claudeなどで共通利用するscheduled task定義。home配下へsymlinkせず、各providerへ明示的に反映する                                                                                                                                                      |
@@ -145,6 +146,36 @@ just link-project /path/to/your-project
 
 - このとき、デフォルトで `~/.agents/{skills,commands,rules}` の中身を `<project>/.agents/{...}` に「足りない分だけ」symlink で取り込みます（**ローカルが優先**）。
 - 特定のリポジトリのセッションでだけ読み込む個人用スキルは、[プロジェクト専用スキルの手順](skills/projects/README.md#プロジェクト内のセッションでだけ読み込む)で個別にリンクします。
+
+### Orca bot 専用スキル
+
+[bots/manifest.json](bots/manifest.json) で、bot 家の `bot.json` の `id` と導入する skill を指定します。表示名は任意の `note` に記録できます。初期状態では bot は未登録です。hooks が不要なスキルでは `hooks` を省きます。
+
+```json
+{
+  "version": 1,
+  "bots": [
+    {
+      "id": "<bot id>",
+      "skills": [{ "name": "topic-chat", "hooks": { "hosts": ["codex"], "promptReminder": false } }]
+    }
+  ]
+}
+```
+
+メインチェックアウトから実行します。既定の検索先は `~/.orca/bots` です。`ORCA_USER_DATA_PATH` を設定している場合はその配下の `bots` を使います。個別の環境は `--bots-root /path/to/bots` で指定できます。
+
+```sh
+just plan-bot-skills --bot '<bot id>'
+just link-bot-skills --bot '<bot id>'
+just verify-bot-skills --bot '<bot id>'
+just unlink-bot-skills --bot '<bot id>' --dry-run
+just unlink-bot-skills --bot '<bot id>'
+```
+
+`--bot` を省略すると宣言内の全 bot が対象です。`verify-bot-skills` は宣言内のリンクや hook 設定の差分を読み取り専用で検出します。bot や skill を宣言から削除する場合は、既存の宣言で解除してから編集し、残す skill を再適用します。
+
+bot 家の `skills/<name>` からメインチェックアウトの `bots/skills/<name>` にリンクします。全体配布の `skills/` と他のプロジェクトにはリンクしません。hook を持つスキルは同じディレクトリの `scripts/install.ts` から `planHooks` を提供します。topic-chat の各ホストでの信頼設定は [topic-chat の手順](bots/skills/topic-chat/SKILL.md#導入と解除)を参照してください。
 
 ### Claude Code on the web
 

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readFileSync, realpathSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
 import {
@@ -326,6 +326,7 @@ async function main(args: string[]) {
     return
   }
 
+  if (realpathSync(home) !== realpathSync(process.cwd())) throw new Error("Run topic-chat from the bot home.")
   const orca = new Orca(home, readIdentity(home), readSettings(home))
   if (command === "open") return open(orca, argv)
   await orca.check()

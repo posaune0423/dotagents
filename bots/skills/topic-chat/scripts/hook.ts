@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs"
 import { join } from "node:path"
 import { readIdentity, record } from "./orca"
 import { commandTargets, hosts, type Host } from "./policy"
@@ -30,6 +31,10 @@ async function main(host: Host, home: string) {
   const raw = record(JSON.parse(await Bun.stdin.text()))
   const agy = host === "antigravity"
   const event = agy ? raw.hookEventName : raw.hook_event_name
+  if (typeof raw.cwd !== "string" || realpathSync(raw.cwd) !== realpathSync(home)) {
+    if (agy) console.log("{}")
+    return
+  }
 
   if (event === (agy ? "SessionStart" : "UserPromptSubmit")) {
     const hint = guidance(home)

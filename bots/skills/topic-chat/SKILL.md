@@ -5,10 +5,10 @@ description: Orca の窓口 bot が Home Chat や自動実行から話題チャ�
 
 # Orca の話題チャット
 
-担当する話題のタイトルと、引き継ぎに必要な現状、次の作業、完了条件を短い Markdown ファイルにまとめる。導入時に表示された CLI の絶対パスを各コマンドで使う。
+担当する話題のタイトルと、引き継ぎに必要な現状、次の作業、完了条件を短い Markdown ファイルにまとめる。Orca の bot 本人のチャットで、bot 家を作業ディレクトリにして実行する。
 
 ```sh
-bun /path/to/dotagents/skills/topic-chat/scripts/topic-chat.ts open \
+bun ./skills/topic-chat/scripts/topic-chat.ts open \
   --title 'PR #42 検索結果の並び順' --brief ./brief.md \
   --link https://github.com/example/project/pull/42
 ```
@@ -34,6 +34,7 @@ bun /path/to/dotagents/skills/topic-chat/scripts/topic-chat.ts open \
 
 ## コードで強制するもの
 
+- skill と hook は `bots/manifest.json` に載せた bot 家のプロジェクト設定から読み込む。別ワークスペースで動く worker、他のプロジェクト、未登録の bot には配布されない。hook は入力の作業ディレクトリが導入先の bot 家に一致する場合にだけ拒否や助言を返す。
 - PreToolUse で、直接記述された `orca bot item add`、`orca orchestration worker-start`、bot の定期 automation 作成、定期 automation の編集、自 bot への `--chat new`、`orca chat rename` を検出すると CLI の対応コマンドを案内して拒否する。通常の返信、item 更新、`worker_done`、`--once` の待機は通る。編集の対象 bot は hook の引数だけでは分からないため、定期編集は CLI で照会する。既存 item の `worker-start --item` は CLI が同じチャットの開いている item と確認した場合に通す。
 - CLI は事前確認の固定 argv を先に実行し、失敗すると Orca の照会と送信を止める。Orca の `self`、bot の ID、ツールシェルのセッション ID を照合する。共有 Antigravity ACP では、Orca が会話ごとに解決した `self` と bot ID を検証する。プロバイダーの会話 ID を Orca のチャット ID として扱わない。
 - Home、item の所有先、固定先、外部返信が結び付いたスレッドを保護する。独立 run の判定は自動実行履歴と設定の組み合わせを使う。履歴の対応先が消えた場合や Orca の照会に失敗した場合は理由を返す。run らしいタイトルだけから独立 run と決めない。
@@ -44,22 +45,15 @@ bun /path/to/dotagents/skills/topic-chat/scripts/topic-chat.ts open \
 
 別の話題かどうか、軽い作業を振り分けるか、チャットを新しく開いたのがオーナーか、既存 item の扱い、返事の場所と内容は bot が判断する。公開フィールドだけで、すべてのスレッド所有や履歴から消えた run の起動元を確定することはできない。タイトルや起動元に疑いが残るときは保護対象の変更を保留する。
 
-`--prompt-reminder` で命名の助言を有効にできる。Claude Code と Codex は `UserPromptSubmit`、Antigravity は `SessionStart` で表示する。どのホストでも助言はチャットの起動元確認や初回返信前の命名を保証しない。
+宣言の `hooks.promptReminder` を `true` にすると命名の助言を有効にできる。Claude Code と Codex は `UserPromptSubmit`、Antigravity は `SessionStart` で表示する。どのホストでも助言はチャットの起動元確認や初回返信前の命名を保証しない。
 
 hook はシェルツールの直接実行に効く誤操作防止策。別スクリプトを介した実行、任意のシェル展開、MCP、端末へ入力するツール、UI からの操作には適用されない。hook 自身が壊れた場合は通常のシェルコマンドを継続できるよう、3ホストとも実行失敗をホスト側の既定どおり扱う。特に Antigravity の workspace hook は起動失敗、タイムアウト、不正 JSON で操作を通す。
 
 ## 導入と解除
 
-macOS または Linux で、Bun と Orca CLI を使用する。メインの dotagents チェックアウトから、オーナーが承認した bot に導入する。
+macOS または Linux で Bun と Orca CLI を使う。オーナーが承認した bot の ID と利用ホストを宣言に追加し、メインの dotagents チェックアウトで[bot 専用スキルの導入手順](../../../README.md#orca-bot-専用スキル)に従う。初期状態の宣言に登録済みの bot はない。
 
-```sh
-bun /path/to/dotagents/skills/topic-chat/scripts/install.ts --bot '<bot id>' --dry-run
-bun /path/to/dotagents/skills/topic-chat/scripts/install.ts --bot '<bot id>'
-```
-
-bot ID は `orca bot list --json` で確認する。既定の検索先は `~/.orca/bots`。Orca プロファイルが `ORCA_USER_DATA_PATH` を渡す場合はその配下の `bots` を使う。個別のデータディレクトリを使う場合は `--bots-root /path/to/bots` を指定する。`--host claude|codex|antigravity` で1ホストだけ選べる。既定では3ホスト分を用意する。
-
-dry-run には管理対象の差分が出る。適用時は既存ファイルを隣の `*.bak` に退避し、既存キーを保って原子的に更新する。設定ファイルに他のツールが同時に書き込む可能性がある場合は、設定変更を終えてから導入する。
+導入すると bot 家の `skills/topic-chat` がメインチェックアウトの `bots/skills/topic-chat` を指す。Orca が `.claude/skills` や `.agents/skills` を bot 家の `skills` にリンクしている場合はそのリンクを使う。通常のディレクトリの場合は、管理するスキルだけをそこにもリンクする。hook の既存キーを保って設定を原子的に更新し、変更前のファイルは隣の `*.bak` に保存する。
 
 bot 家の `topic-chat.json` を編集する。事前確認が必要な bot では、試行前に対象のアカウントまで確認するコマンドを設定する。実行の作業ディレクトリは bot 家。実行ファイルとスクリプトは信頼できるパスを指定し、引数にはトークンを含めない。
 
@@ -73,16 +67,11 @@ bot 家の `topic-chat.json` を編集する。事前確認が必要な bot で�
 
 - Claude Code は bot 家の `.claude/settings.json` を読む。対話セッションでは bot 家を信頼してから開き直す。SDK / `-p` ではフォルダが信頼済みとして扱われるため、実際に使われる bot セッションで確認する。 [Claude Code の hook とフォルダ信頼](https://code.claude.com/docs/en/hooks#workspace-trust)
 - Codex は bot 家の `.codex/hooks.json` を読む。実際に bot が使うアカウントでプロジェクトを信頼し、`/hooks` から導入した定義を確認して信頼する。定義を変更した後も `/hooks` で再確認する。 [Codex の hook と信頼](https://developers.openai.com/codex/hooks/)
-- Antigravity は bot 家の `.agents/hooks.json` の `dotagents-topic-chat` を読む。対象ワークスペースを信頼し、TUI の `/hooks` で有効な定義を確認する。Orca が起動する ACP 側にも同じ定義が読み込まれるか試験導入で確認する。 [Antigravity の hook と ACP](https://antigravity.google/docs/hooks/)
+- Antigravity の定義は bot 家の `.agents/hooks.json` の `dotagents-topic-chat` に置く。対象ワークスペースを信頼し、TUI の `/hooks` で有効な定義を確認する。Orca が起動する ACP での hook 発火と bot 家の `.agents/skills` の探索は未確認。 [Antigravity の hook と ACP](https://antigravity.google/docs/hooks/)
 
-設定後、bot を開き直し、試験用の話題で直接コマンドが拒否されること、CLI 経由の引き継ぎが1回だけ届くこと、元の返信経路が通ることを各ホストで確認する。
+設定後、bot を開き直し、試験用の話題で skill の表示、直接コマンドの拒否、CLI 経由の引き継ぎが1回だけ届くこと、元の返信経路が通ることを各ホストで確認する。別ワークスペースの worker に skill と hook が読み込まれないことも確認する。Orca が bot 家の `skills/` にある個別の symlink を再起動やバックアップでどう扱うかは未確認。
 
-```sh
-bun /path/to/dotagents/skills/topic-chat/scripts/install.ts --bot '<bot id>' --uninstall --dry-run
-bun /path/to/dotagents/skills/topic-chat/scripts/install.ts --bot '<bot id>' --uninstall
-```
-
-解除は管理対象の hook だけを外す。設定値、送信記録、バックアップ、他の hook は保持する。復旧時は、シェルから解除を実行してチャットを開き直す。インストーラーのファイルも失われた場合は、各ホストの設定でコマンド末尾が `--dotagents-topic-chat` のハンドラーだけを外す。CLI が異常終了して `.topic-chat.lock` が残った場合は、その bot で topic-chat と Orca の送信が動いていないことを確認してから空のロックディレクトリを外す。送信記録を維持して元の処理を再実行する。
+解除では管理対象の skill リンクと hook を外す。設定値、送信記録、バックアップ、他の hook は保持する。復旧時は、シェルから解除を実行してチャットを開き直す。インストーラーのファイルも失われた場合は、各ホストの設定でコマンド末尾が `--dotagents-topic-chat` のハンドラーと、このスキルを指す symlink を外す。CLI が異常終了して `.topic-chat.lock` が残った場合は、その bot で topic-chat と Orca の送信が動いていないことを確認してから空のロックディレクトリを外す。送信記録を維持して元の処理を再実行する。
 
 ## SOUL.md に追加できる文面
 

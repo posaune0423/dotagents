@@ -19,7 +19,7 @@ export default [
       "skills/.system/**",
       "skills/projects/**",
       "skills/**/scripts/**/*.ts",
-      "skills/topic-chat/tests/**/*.ts",
+      "bots/**/*.ts",
       // Third-party skill kept byte-identical to upstream (see .prettierignore).
       "skills/extract-taste/**",
     ],

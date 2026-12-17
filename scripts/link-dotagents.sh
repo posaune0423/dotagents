@@ -294,6 +294,7 @@ validate_agent_file() {
 verify_links() {
 	local rc=0
 	local f
+	local skill
 	local count=0
 	local valid=0
 
@@ -315,6 +316,14 @@ verify_links() {
 	check_repo_bridge "${EXPECTED_ROOT}/gemini/GEMINI.md" "../codex/AGENTS.md" || rc=1
 
 	shopt -s nullglob
+	for f in "${EXPECTED_ROOT}/bots/skills"/*/SKILL.md; do
+		skill="${f%/SKILL.md}"
+		skill="${skill##*/}"
+		if [[ -e "${EXPECTED_ROOT}/skills/${skill}" || -L "${EXPECTED_ROOT}/skills/${skill}" ]]; then
+			echo "INVALID: bot-only skill ${skill} is present in the global skills catalog" >&2
+			rc=1
+		fi
+	done
 	for f in "${HOME}/.claude/agents"/*.md; do
 		count=$((count + 1))
 		if validate_agent_file "${f}"; then

@@ -7,5 +7,5 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["scripts/*.ts", "tests/*.ts"]
+  "include": ["scripts/*.ts", "tests/*.ts", "skills/*/scripts/*.ts", "skills/*/tests/*.ts"]
 }
