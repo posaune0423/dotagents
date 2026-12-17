@@ -9,13 +9,23 @@ from runtime import TEXT_SPACE, json_text, utf16_length
 EVENT_ID = re.compile(r"e[1-9][0-9]{0,14}")
 SPACE = f"[{re.escape(TEXT_SPACE)}]"
 NONSPACE = f"[^{re.escape(TEXT_SPACE)}]"
-LIST_LAYOUT = re.compile(rf"(?:^|(?<=[\n\r\u2028\u2029])){SPACE}*(?:[-*•]|[0-9]+[.)]){SPACE}+")
+LINE_BREAKS = "\n\r\u2028\u2029"
+INLINE_SPACE = re.escape("".join(char for char in TEXT_SPACE if char not in LINE_BREAKS))
+LIST_LAYOUT = re.compile(rf"(?:^|(?<=[{re.escape(LINE_BREAKS)}]))[{INLINE_SPACE}]*(?:[-*•]|[0-9]+[.)]){SPACE}")
+PATH_BOUNDARY = TEXT_SPACE + "\"'()[]{}<>,;:=|!?、。〈〉《》「」『』【】（）［］，；：＝！？“”‘’"
+NON_PATH_BOUNDARY = f"[^{re.escape(PATH_BOUNDARY)}]"
+MAX_REVIEW_COMMENT = 4096
+BACKTICK_CODE = re.compile(
+    r"(?<!`)(?:"
+    r"(?P<fence>`{3,}+)[\s\S]*?(?:(?<!`)(?P=fence)`*|\Z)"
+    r"|(?P<span>`{1,2}+)(?!`)[\s\S]*?(?<!`)(?P=span)(?!`)"
+    r")"
+)
 REDACTIONS = (
-    (re.compile(r"```[\s\S]*?(?:```|\Z)"), "[code]"),
-    (re.compile(r"`[^`\n]*`"), "[code]"),
+    (BACKTICK_CODE, "[code]"),
     (re.compile(rf"(?<![A-Za-z0-9_])(?:https?://|file://|www\.){NONSPACE}+", re.IGNORECASE), "[link]"),
     (re.compile(r"[\w.+-]+@[\w.-]+\.[a-z]{2,}", re.ASCII | re.IGNORECASE), "[email]"),
-    (re.compile(rf"(?<!{NONSPACE})(?:\.{{1,2}}/|~?/|[A-Za-z]:\\){NONSPACE}+"), "[path]"),
+    (re.compile(rf"(?:(?<!{NONSPACE})\.{{1,2}}/|(?<!{NON_PATH_BOUNDARY})(?:~?/|[A-Za-z]:\\)){NONSPACE}+"), "[path]"),
     (re.compile(r"\b[\w-]{24,}\b", re.ASCII), "[identifier]"),
     (re.compile(r"[0-9]{5,}"), "[number]"),
 )
@@ -59,6 +69,9 @@ def review_excerpts(comments, events):
         if comment["id"] not in events:
             continue
         text = comment["text"]
+        if len(text) > MAX_REVIEW_COMMENT:
+            excerpts.append("[omitted: comment too long]")
+            continue
         for pattern, replacement in REDACTIONS:
             text = pattern.sub(replacement, text)
         text = re.sub(SPACE + "+", " ", text).strip(" ")

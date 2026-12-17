@@ -349,6 +349,43 @@ class CliTest(unittest.TestCase):
         self.assertNotIn("TEST_SECRET", json.dumps(review))
         self.assertEqual(len(review["items"]), 2)
 
+    def test_prose_list_layout_after_long_blank_run(self):
+        note = "申込数と定員を照合して待機順を確認し、取消分について繰り上げ案内を準備しました。"
+        self.seed([
+            work(FIRST, 351, comments=[note + "\n" * 50_000 + "結果を確認しました。\u2028\ufeff 2. 照合する"]),
+            work(FIRST, 352, comments=[note + "\r\t• 状態を確認する"]),
+            work(FIRST, 353, comments=[note + "\n状態を確認する"]),
+        ])
+        self.call(self.first, "install")
+        group, = self.precheck(self.first)["candidateGroups"]
+        self.assertEqual(group["itemCount"], 2)
+
+    def test_prose_review_redacts_code_runs_and_delimited_paths(self):
+        note = "申込数と定員を照合して待機順を確認し、取消分について繰り上げ案内を準備しました。"
+        self.seed([
+            work(FIRST, 361, comments=[note + " `pin=alpha` ``pin=`bravo` end`` ````pin=charlie ``` pin=delta````"]),
+            work(FIRST, 362, comments=[note + " (/private/example-a) 「/private/example-b」"
+                                       " file=/private/example-c \"C:\\private\\example-d\" /private/example-e 全件確認済み"]),
+        ])
+        self.call(self.first, "install")
+        group, = self.precheck(self.first)["candidateGroups"]
+        review = self.call(self.first, "inspect", "--group", group["id"], "--as-of", TODAY)
+        self.assertCountEqual([item["excerpts"] for item in review["items"]], [
+            [note + " [code] [code] [code]"],
+            [note + ' ([path] 「[path] file=[path] "[path] [path] 全件確認済み'],
+        ])
+
+    def test_prose_review_omits_oversized_comment_before_redaction(self):
+        note = "申込数と定員を照合して待機順を確認し、取消分について繰り上げ案内を準備しました。"
+        oversized = note + " pin=" + "a" * 40_000
+        self.seed([work(FIRST, 371, comments=[oversized]), work(FIRST, 372, comments=[note])])
+        self.call(self.first, "install")
+        group, = self.precheck(self.first)["candidateGroups"]
+        review = self.call(self.first, "inspect", "--group", group["id"], "--as-of", TODAY)
+        self.assertCountEqual([item["excerpts"] for item in review["items"]], [
+            ["[omitted: comment too long]"], [note],
+        ])
+
     def test_doctor_canonical_cache_and_version_drift(self):
         codex, claude = self.root / "codex", self.root / "claude"
         env = {"PATH": str(self.bin), "HOME": str(self.root), "CODEX_HOME": str(codex),

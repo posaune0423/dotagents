@@ -20,7 +20,8 @@
 
 ### Nix を使わない場合
 
-- [just](https://github.com/casey/just) と [Bun](https://bun.sh) をそれぞれ [公式の手順](https://github.com/casey/just#installation)で入れ、ルートで `bun install` を実行してください（`prepare` で lefthook が入ります）。
+- [just](https://github.com/casey/just#installation)、[Bun](https://bun.sh)、[uv](https://docs.astral.sh/uv/getting-started/installation/)、[Python 3.11 以上](https://www.python.org/downloads/) を用意してください。`just check` と `just test-skills` はスキルの Python テストを uv で実行します。
+- リポジトリのルートで `bun install` を実行してください（`prepare` で lefthook が入ります）。
 
 ## リポジトリ構成（概要）
 
