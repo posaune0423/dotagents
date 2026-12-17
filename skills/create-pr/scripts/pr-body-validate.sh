@@ -14,13 +14,10 @@ if grep -qE 'Generated with \[?Claude Code\]?|claude\.com/claude-code' "$body_fi
 	exit 1
 fi
 template="$(bash "${SCRIPT_DIR}/pr-template.sh" --path ${template_args[@]+"${template_args[@]}"})"
-is_default=0
-[[ "$template" != "${SCRIPT_DIR%/scripts}/assets/default-pr-template.md" ]] || is_default=1
 
-# Ignore fenced examples and HTML comments. Only the bundled default can mark
-# sections optional; repository headings remain mandatory.
-awk -v default_template="$is_default" '
-FNR == 1 { fence = ""; comment = 0; heading = 0 }
+# Ignore fenced examples and HTML comments. Every template heading is required.
+awk '
+FNR == 1 { fence = ""; comment = 0 }
 {
     line = $0
     sub(/\r$/, "", line)
@@ -35,7 +32,6 @@ FNR == 1 { fence = ""; comment = 0; heading = 0 }
         next
     }
     if (fence != "") next
-    if (NR == FNR && default_template && line ~ /<!-- optional:/) optional[heading] = 1
     clean = ""
     while (length(line)) {
         if (comment) {
@@ -53,12 +49,10 @@ FNR == 1 { fence = ""; comment = 0; heading = 0 }
     if (clean !~ /^#+[ \t]+/) next
     if (NR == FNR) required[++heading_count] = clean
     else actual[++actual_count] = clean
-    heading = heading_count
 }
 END {
     cursor = 1
     for (i = 1; i <= heading_count; i++) {
-        if (actual[cursor] != required[i] && optional[i]) continue
         if (cursor > actual_count || actual[cursor] != required[i]) {
             print "Missing or out-of-order PR heading: " required[i] > "/dev/stderr"
             exit 1

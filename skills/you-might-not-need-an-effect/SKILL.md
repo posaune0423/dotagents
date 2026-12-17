@@ -1,5 +1,6 @@
 ---
 name: you-might-not-need-an-effect
+disable-model-invocation: true
 description: Review React code for unnecessary useEffect usage based on react.dev guidelines. Analyses code for useEffect anti-patterns and optionally applies fixes. Use when reviewing React code quality or refactoring effects.
 ---
 

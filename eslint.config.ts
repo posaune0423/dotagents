@@ -47,12 +47,25 @@ export default [
     },
   },
   {
-    // Orca plugin workers run in Node.
-    files: ["orca/plugins/**/*.js"],
+    // Repository scripts are Bun CLIs.
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      globals: {
+        console: "readonly",
+        process: "readonly",
+      },
+    },
+  },
+  {
+    // The A/B harness is a Node CLI.
+    files: ["ab/**/*.mjs"],
     languageOptions: {
       globals: {
         URL: "readonly",
+        clearTimeout: "readonly",
+        console: "readonly",
         process: "readonly",
+        setTimeout: "readonly",
       },
     },
   },

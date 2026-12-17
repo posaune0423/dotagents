@@ -41,7 +41,7 @@ new_repo() {
 repo="$(new_repo none)"
 if ! out="$(cd "${repo}" && bash "${SCRIPT}")"; then
 	fail_msg "expected skill default when no repository template exists"
-elif [[ "${out}" != *"## Why"* || "${out}" != *"## Verification"* ]]; then
+elif [[ "${out}" != *"## ELI5"* || "${out}" != *"## Performance"* || "${out}" != *"## Checklist"* ]]; then
 	fail_msg "expected default PR sections (got: ${out})"
 else
 	ok

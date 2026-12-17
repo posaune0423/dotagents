@@ -1,0 +1,20 @@
+set shell := ["bash", "-cu"]
+
+default:
+    @just --list
+
+# Link every managed file into the home directory
+link:
+    ./scripts/symlink.sh
+
+lint:
+    shellcheck scripts/*.sh scripts/checks/*.sh
+    zsh -n zsh/.zshenv zsh/.zshrc zsh/aliases.zsh zsh/path.zsh
+
+fmt-check:
+    shfmt -d scripts
+
+verify:
+    for f in scripts/checks/*.check.sh; do echo "==> $f"; bash "$f"; done
+
+check: lint fmt-check verify

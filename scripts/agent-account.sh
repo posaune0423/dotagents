@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Picks the Claude Code and Codex config directories (CLAUDE_CONFIG_DIR /
-# CODEX_HOME) for a directory, from the owner of its repository. The fish hook
-# in dotfiles and the Orca account-router plugin both call this, so the mapping
-# lives in one machine-local file:
+# CODEX_HOME) for a directory, from the owner of its repository. The dotfiles
+# fish hook calls this with the mapping stored in a machine-local file:
 #
 #   route acme client            # owner (GitHub user/org) -> account
 #   route * personal               # every other directory
+#   path client ~/bots/client-bot  # directory (and below) -> account; beats routes
 #   dir client claude /path/to/home  # account tool directory (rest of the line)
 #   dir client codex /path/to/home
 #
@@ -93,6 +93,41 @@ while read -r kind key value _ || [[ -n "${kind}" ]]; do
 		fallback="${value}"
 	elif [[ -n "${owner_lc}" && "$(lc "${key}")" == "${owner_lc}" ]]; then
 		account="${value}"
+	fi
+done <"${FILE}"
+# A path route covers a directory without an owner (an Orca bot home, say) and
+# beats owner routes; the longest matching prefix wins. Both sides are compared
+# as physical paths (no `..`, symlinks resolved) when the directory exists.
+canonical() {
+	local resolved
+	if resolved="$(cd -- "$1" 2>/dev/null && pwd -P)"; then
+		printf '%s\n' "${resolved}"
+	elif [[ "$1" == "/" ]]; then
+		printf '/\n'
+	else
+		printf '%s\n' "${1%/}"
+	fi
+}
+dir_norm="$(canonical "${dir}")"
+path_len=0
+path_line='^[[:space:]]*path[[:space:]]+([^[:space:]]+)[[:space:]]+(.*[^[:space:]])[[:space:]]*$'
+while IFS= read -r line || [[ -n "${line}" ]]; do
+	# A ` #` starts an inline comment; spaces inside the directory are kept.
+	[[ "${line}" =~ ^(.*[^[:space:]])[[:space:]]+#.*$ ]] && line="${BASH_REMATCH[1]}"
+	[[ "${line}" =~ ${path_line} ]] || continue
+	route_account="${BASH_REMATCH[1]}"
+	prefix="${BASH_REMATCH[2]}"
+	[[ "${prefix}" == \~/* ]] && prefix="${HOME}/${prefix#\~/}"
+	prefix="$(canonical "${prefix}")"
+	[[ -n "${prefix}" ]] || continue
+	if [[ "${prefix}" == "/" ]]; then
+		[[ "${dir_norm}" == /* ]] || continue
+	elif [[ "${dir_norm}" != "${prefix}" && "${dir_norm}" != "${prefix}/"* ]]; then
+		continue
+	fi
+	if ((${#prefix} > path_len)); then
+		account="${route_account}"
+		path_len=${#prefix}
 	fi
 done <"${FILE}"
 account="${account:-${fallback}}"

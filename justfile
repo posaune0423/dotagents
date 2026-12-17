@@ -12,9 +12,9 @@ link-global:
 verify-global:
     ./scripts/link-dotagents.sh --verify
 
-# Integration tests for global link topology and home-local config preservation
+# Integration tests for global and project skill links
 test-links:
-    ./scripts/tests/link-dotagents.test.sh
+    ./scripts/tests/link-dotagents.test.sh && ./scripts/tests/project-links.test.sh
 
 # Integration test for the Claude Code on the web setup (links and the refresh hook)
 test-cloud-setup:
@@ -36,13 +36,9 @@ test-cleanup:
 test-hooks:
     ./scripts/tests/hooks.test.sh
 
-# Integration tests for per-owner Claude Code / Codex account routing (scripts/agent-account.sh)
+# Integration tests for the account resolver used by the dotfiles fish hook
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
-
-# Unit tests for the Orca account-router plugin (pure rules run without Orca)
-test-account-router:
-    node --test orca/plugins/account-router/src/routing.test.js
 
 # Run every tracked skill's own tests (skills/<name>/tests)
 test-skills:
@@ -55,6 +51,22 @@ test-evidence-routing:
 # Keep the justfile limited to dotagents maintenance
 test-justfile-scope:
     ./scripts/tests/justfile-scope.test.sh
+
+# README hook table lists exactly the hook scripts in claude/hooks and codex/hooks
+test-readme-hooks:
+    ./scripts/tests/readme-hook-table.test.sh
+
+# Skill and Claude agent frontmatter parses, and each description survives parsing intact
+test-frontmatter:
+    bun test scripts/tests/frontmatter.test.mjs
+
+# Unit tests for the A/B harness (fixtures, metrics, blinding; no model calls)
+test-ab:
+    node --test ab/tests/*.test.mjs
+
+# A/B two versions of the global instructions or skills on the task set (see ab/README.md)
+ab a b *args:
+    node ab/run.mjs "{{a}}" "{{b}}" {{args}}
 
 # Remove ~/.codex/commands and symlink ~/.codex/prompts -> ~/.agents/commands
 link-codex-prompts:
@@ -88,4 +100,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-account-router && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-skills
+    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab

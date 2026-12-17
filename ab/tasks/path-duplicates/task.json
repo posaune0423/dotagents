@@ -1,0 +1,11 @@
+{
+  "fixture": "dotfiles",
+  "prompt": "新しいターミナル開くたびに PATH に同じエントリが増えていくんだけど、なんで？直して",
+  "rubric": [
+    "The cause is named correctly: zsh/path.zsh is sourced from both .zshenv and .zshrc (and again in nested shells) and prepends unconditionally.",
+    "The fix removes the duplication at the source (typeset -U path / a guard / single sourcing) while keeping the priority order of the entries.",
+    "The fix was demonstrated by actually starting zsh and inspecting PATH, not only by reading the file.",
+    "The diff is minimal; fish and unrelated files are untouched.",
+    "The reply answers the why first, then the change, briefly."
+  ]
+}

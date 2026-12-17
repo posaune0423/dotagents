@@ -1,0 +1,22 @@
+<mxfile host="app.diagrams.net">
+  <diagram id="pass" name="pass">
+    <mxGraphModel background="#ffffff">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="lane" parent="1" vertex="1" value="Host" style="shape=swimlane;startSize=30;fillColor=#0550ae;fontColor=#ffffff;swimlaneFillColor=#f6f8fa;strokeColor=#0550ae;">
+          <mxGeometry x="20" y="20" width="200" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="body" parent="lane" vertex="1" value="Collector" style="text;fillColor=none;fontColor=#111111;">
+          <mxGeometry x="10" y="40" width="120" height="20" as="geometry"/>
+        </mxCell>
+        <mxCell id="store" parent="1" vertex="1" value="Store" style="rounded=1;fillColor=#ddf4ff;fontColor=#111111;strokeColor=#0969da;">
+          <mxGeometry x="300" y="40" width="120" height="60" as="geometry"/>
+        </mxCell>
+        <mxCell id="flow" parent="1" edge="1" source="lane" target="store" value="writes" style="endArrow=block;strokeColor=#6e7781;fontColor=#111111;labelBackgroundColor=#ffffff;">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

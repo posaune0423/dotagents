@@ -1,5 +1,8 @@
 // Read-only Claude in Chrome inventory through the local `claude` CLI: no model turn, no tab.
 import { execFileSync, spawn } from "node:child_process"
+import { existsSync, readdirSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 import process from "node:process"
 import { createInterface } from "node:readline"
 import { clearTimeout, setTimeout } from "node:timers"
@@ -107,4 +110,35 @@ export async function listBrowsers(env = process.env) {
     clearTimeout(deadline)
     stop()
   }
+}
+
+function otherAccounts(env) {
+  const root = env.CLAUDE_PROFILES_ROOT || join(homedir(), "Library", "Application Support", "orca", "claude-profiles")
+  if (!existsSync(root)) return []
+  const real = path => {
+    try {
+      return realpathSync(path)
+    } catch {
+      return path
+    }
+  }
+  const current = real(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))
+  return readdirSync(root)
+    .map(id => join(root, id, "home"))
+    .filter(dir => existsSync(dir) && real(dir) !== current)
+    .slice(0, 6)
+}
+
+// The other Orca Claude accounts on this machine that see a connected browser.
+export async function probeOtherAccounts(env = process.env) {
+  const results = await Promise.all(
+    otherAccounts(env).map(async dir => {
+      const scoped = { ...env, CLAUDE_CONFIG_DIR: dir }
+      const inventory = await listBrowsers(scoped)
+      return inventory.status === "connected"
+        ? { dir, account: sessionAccount(scoped), browsers: inventory.browsers }
+        : null
+    }),
+  )
+  return results.filter(Boolean)
 }

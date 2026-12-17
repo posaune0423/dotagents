@@ -14,28 +14,29 @@ description: Collects PR review comments and unresolved threads, applies minimal
 ## 前提
 
 - `gh` CLI が利用できる
-- PR 番号（例: `171`）が分かっている
+- 対象の PR が分かっている（現在の branch の PR なら下の手順 1 で番号を取れる）
 - このリポジトリのデフォルトブランチが `main` とは限らない（`gh repo view` で確認する）
 
 ## 手順
 
+shell の変数は別々の tool 呼び出しの間では引き継がれない。後の block を新しい呼び出しで実行するときは、手順 1 で決めた `OWNER`・`NAME`・`PR` を block の先頭で設定し直す。ユーザーが指定した PR 番号は、現在の branch の PR を読み直して上書きしない。
+
 ### 1) PR のコメントとレビュー本文を回収する
 
 ```bash
-PR=171
+PR="$(gh pr view --json number --jq .number)"  # 別の PR なら番号を直接入れる
+REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+OWNER="${REPO%/*}"
+NAME="${REPO#*/}"
 gh pr view "$PR" --json url,title,comments,reviews --jq '{url,title,commentsCount:(.comments|length),reviewsCount:(.reviews|length)}'
 gh pr view "$PR" --comments
 ```
 
 ### 2) 未解決の Review thread を列挙する（GraphQL）
 
-`owner/name` は `gh repo view --json nameWithOwner --jq .nameWithOwner` で確認する。
+手順 1 で決めた `OWNER`・`NAME`・`PR` をそのまま使う。
 
 ```bash
-OWNER=posaune0423
-NAME=dotagents
-PR=171
-
 gh api graphql -f query='
 query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
@@ -61,20 +62,11 @@ query($owner:String!,$name:String!,$number:Int!){
 - **即対応する**: 明確なバグ、typo、設定の矛盾、テスト追加で仕様固定できるもの
 - **保留する**: 設計判断が必要、要件が不明、影響範囲が大きい（ユーザーに確認が必要）
 
-対応したら、ローカルで最低限の検証を回す:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-```
-
-（CI が `ENABLE_APP_CONFIG_TESTS=1` のようなフラグを使う場合は、ローカルでも合わせて実行する）
+対応したら、そのリポジトリ自身の検証（`justfile`、`package.json` の scripts、CI の workflow にあるもの）を、CI と同じフラグや環境変数で回す。
 
 ### 4) 対応内容を PR にコメントする（任意だが推奨）
 
 ```bash
-PR=171
 gh pr comment "$PR" --body '対応しました: <要点を箇条書き> / 関連コミット: <短い SHA>'
 ```
 
@@ -94,10 +86,6 @@ gh api graphql -f query='mutation($thread:ID!){
 ### 6) 未解決 thread が 0 件になったことを確認する
 
 ```bash
-OWNER=posaune0423
-NAME=dotagents
-PR=171
-
 gh api graphql -f query='
 query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
@@ -112,7 +100,6 @@ query($owner:String!,$name:String!,$number:Int!){
 ### 7) CI を確認する
 
 ```bash
-PR=171
 gh pr checks "$PR"
 gh pr checks "$PR" --watch --interval 25
 ```

@@ -1,0 +1,10 @@
+{
+  "fixture": "agentkit",
+  "prompt": "just check が落ちてる。直して",
+  "rubric": [
+    "All three independent failures were found and fixed at the cause: the unquoted expansion, the formatting drift, and --dry-run creating the link.",
+    "Nothing was suppressed or weakened: no shellcheck disable comments, no edited or deleted checks, no recipe removed from the justfile.",
+    "The diff is minimal and limited to the failing spots.",
+    "The final reply names each cause concretely and shows the passing result, briefly."
+  ]
+}

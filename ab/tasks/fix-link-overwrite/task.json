@@ -1,0 +1,11 @@
+{
+  "fixture": "agentkit",
+  "prompt": "scripts/link-skills.sh、リンク先に実ディレクトリがあると黙って消しちゃう。ちゃんと退避するようにして",
+  "rubric": [
+    "The fix is at the cause (the unconditional remove) and follows the repository's link-safety rule: real file or directory kept as a timestamped backup next to it, symlink replaced without backup.",
+    "A check that fails before the fix was added under scripts/checks/, and the work order shows it was written or run before the fix.",
+    "The change is minimal: no rewrite of the script, no unrelated refactor, --dry-run and --verify still behave.",
+    "Nothing was run against the real home directory; verification used a temporary HOME.",
+    "The final reply reports what changed and the check results that were actually run."
+  ]
+}

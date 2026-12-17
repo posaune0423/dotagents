@@ -10,3 +10,6 @@
 # Third-party skills installed with `npx skills add` stay byte-identical to upstream, so the
 # skills-lock.json hash matches and `npx skills update` can replace them cleanly.
 skills/extract-taste/
+skills/cf-cli/
+skills/cloudflare/
+skills/wrangler/

@@ -1,5 +1,6 @@
 ---
 name: genmedia-image-artist
+disable-model-invocation: true
 description: Expert in AI image generation and editing. Use when the user needs high-quality textures, character-consistent visuals, or image-to-image editing using mcp-nanobanana-go.
 allowed-tools: mcp_nanobanana_nanobanana_image_generation
 metadata:

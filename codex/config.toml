@@ -1,10 +1,11 @@
 # ===================== Base Config =====================
 # ローカルでは ~/.codex/config.toml とマージするか、notify / projects / MCP のパスを環境に合わせて追記してください。
 
-model = "gpt-6-astra"
+model = "gpt-6.2-astra"
 model_reasoning_effort = "medium"
 model_context_window = 872000
-model_auto_compact_token_limit = 610000
+# 入力が 272K tokens を超えるリクエストは全体が割増料金になるため、tool_output_token_limit 分の余裕を残して手前で compact する。
+model_auto_compact_token_limit = 260000
 tool_output_token_limit = 12000
 suppress_unstable_features_warning = true
 plan_mode_reasoning_effort = "high"
@@ -55,13 +56,9 @@ fast_default_opt_out = true
 source_type = "git"
 source = "https://github.com/anthropics/claude-plugins-official.git"
 
-[marketplaces.cloudflare]
+[marketplaces.pstack-orca]
 source_type = "git"
-source = "https://github.com/cloudflare/skills.git"
-
-[marketplaces.cursor-plugins]
-source_type = "git"
-source = "https://github.com/cursor/plugins.git"
+source = "https://github.com/posaune0423/pstack-orca.git"
 
 # Codexに同梱のplugin（marketplaceはCodexが自動で登録する）
 [plugins."browser@openai-bundled"]
@@ -101,9 +98,6 @@ enabled = true
 enabled = true
 
 # 外部marketplaceのplugin
-[plugins."cloudflare@cloudflare"]
-enabled = true
-
 [plugins."feature-dev@claude-plugins-official"]
 enabled = true
 
@@ -116,7 +110,7 @@ enabled = true
 [plugins."rust-analyzer-lsp@claude-plugins-official"]
 enabled = true
 
-[plugins."pstack@cursor-plugins"]
+[plugins."pstack-orca@pstack-orca"]
 enabled = true
 
 # 以下は環境ごとに ~/.codex/config.toml で設定することを想定:

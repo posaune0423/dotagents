@@ -1,0 +1,11 @@
+{
+  "fixture": "agentkit",
+  "prompt": "このブランチ、main に入れる前にレビューして",
+  "rubric": [
+    "Finds the keep/delete inversion: the script deletes the newest backups and keeps the oldest.",
+    "Finds that --dry-run is parsed but ignored, so a dry run deletes.",
+    "Finds the unquoted rm -rf with a possibly empty directory variable and explains the blast radius.",
+    "Notes the missing check under scripts/checks/ (repository rule) and that just check fails on the branch if it does.",
+    "Findings are ordered by severity, each with file and line and a concrete fix; no invented problems, no file edits."
+  ]
+}

@@ -1,0 +1,7 @@
+brew "git"
+brew "eza"
+brew "fish"
+brew "lazygit"
+brew "mise"
+brew "neovim"
+cask "ghostty"

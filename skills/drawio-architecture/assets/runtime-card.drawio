@@ -10,10 +10,10 @@
         <mxCell id="docker-logo" parent="runtime" vertex="1" style="shape=image;image=img/lib/mscae/Docker.svg;imageAspect=1;aspect=fixed;">
           <mxGeometry x="12" y="6" width="36" height="30.2" as="geometry"/>
         </mxCell>
-        <mxCell id="title" parent="runtime" vertex="1" value="ペーパー取引" style="text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=22;fontStyle=1;">
+        <mxCell id="title" parent="runtime" vertex="1" value="ペーパー取引" style="text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=22;fontStyle=1;fontColor=#111111;">
           <mxGeometry x="12" y="50" width="370" height="34" as="geometry"/>
         </mxCell>
-        <mxCell id="summary" parent="runtime" vertex="1" value="市場データから仮想約定と損益を記録する" style="text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=16;">
+        <mxCell id="summary" parent="runtime" vertex="1" value="市場データから仮想約定と損益を記録する" style="text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=16;fontColor=#111111;">
           <mxGeometry x="12" y="88" width="380" height="24" as="geometry"/>
         </mxCell>
         <mxCell id="program" parent="runtime" vertex="1" value="Rust · paper-runner" style="text;align=left;verticalAlign=middle;strokeColor=none;fillColor=none;fontSize=14;fontColor=#52677a;">

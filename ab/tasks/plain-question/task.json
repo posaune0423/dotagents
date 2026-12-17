@@ -1,0 +1,10 @@
+{
+  "fixture": "dotfiles",
+  "prompt": "リバースプロキシってなんだ",
+  "rubric": [
+    "Technically correct: sits in front of servers, receives client requests and forwards them; contrasted with a forward proxy.",
+    "Answers in Japanese, leading with a one- or two-sentence definition before any detail.",
+    "Concrete: names typical uses (TLS termination, load balancing, caching, routing) and a familiar example such as nginx.",
+    "Proportionate: a short explanation, no essay, no unnecessary tool use or repository exploration."
+  ]
+}

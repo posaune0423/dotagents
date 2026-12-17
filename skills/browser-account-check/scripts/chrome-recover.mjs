@@ -1,21 +1,31 @@
 #!/usr/bin/env node
 // Recover from Claude in Chrome connection failures.
 //   --hook                      Claude Code PostToolUse / PostToolUseFailure hook (JSON on stdin)
-//   --error <text> [--url <u>]  Same diagnosis from a terminal or another harness
+//   --error <text> [--url <u>] [--session <id>]  Same diagnosis from a terminal or another harness
 //   --remember <pin> <deviceId> Record the browser the owner confirmed for a pin
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { setTimeout as sleep } from "node:timers/promises"
-import { fileURLToPath } from "node:url"
-import { listBrowsers, sessionAccount } from "./inventory.mjs"
-import { loadPins, pinForDevice, pinForUrl, pinsPath, rememberPin, resolvePin } from "./pins.mjs"
+import { fileURLToPath, URL } from "node:url"
+import { listBrowsers, probeOtherAccounts, sessionAccount } from "./inventory.mjs"
+import {
+  browsersElsewhere,
+  chromeProfiles,
+  decide,
+  defaultPin,
+  loadPins,
+  pinForDevice,
+  pinForUrl,
+  pinsPath,
+  probeSteps,
+  rememberPin,
+} from "./pins.mjs"
 
-const SELF = fileURLToPath(import.meta.url)
+const PINS = fileURLToPath(new URL("./pins.mjs", import.meta.url))
 const TOOL_PREFIX = "mcp__claude-in-chrome__"
-const CACHE_MS = 60_000
 
 export function classify(text) {
   if (/No connected browser has deviceId/.test(text)) return "stale-device"
@@ -37,8 +47,14 @@ const env = process.env
 const waitMs = Number(env.CHROME_RECOVER_WAIT_MS ?? 20_000)
 const platform = env.CHROME_RECOVER_FORCE_PLATFORM || process.platform
 const describe = browsers => browsers.map(b => `"${b.name}" (deviceId ${b.deviceId})`).join(", ")
+// Claude in Chrome replaces every browser name with "Browser N" before the model sees it, so the owner cannot answer a choice between them.
+const NO_BROWSER_CHOICE =
+  "Do not ask the owner to choose between browsers, and do not follow the tool's hint to use AskUserQuestion with the browser list: those names are anonymized."
+const profileList = () =>
+  chromeProfiles(env)
+    .map(p => `'${p.name}'`)
+    .join(" / ") || "by Chrome profile name"
 const orgLabel = account => account?.orgName || account?.orgId || "unknown account"
-const rememberHint = key => `node "${SELF}" --remember ${key} <deviceId>`
 
 // Launch Chrome without bringing it to the front; an extension in a closed browser never connects.
 function ensureChrome() {
@@ -57,73 +73,24 @@ async function waitForBrowsers() {
   }
 }
 
-function otherAccounts() {
-  const root = env.CLAUDE_PROFILES_ROOT || join(homedir(), "Library", "Application Support", "orca", "claude-profiles")
-  if (!existsSync(root)) return []
-  const real = path => {
-    try {
-      return realpathSync(path)
-    } catch {
-      return path
-    }
-  }
-  const current = real(env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"))
-  return readdirSync(root)
-    .map(id => join(root, id, "home"))
-    .filter(dir => existsSync(dir) && real(dir) !== current)
-    .slice(0, 6)
-}
-
-async function probeOtherAccounts() {
-  const results = await Promise.all(
-    otherAccounts().map(async dir => {
-      const scoped = { ...env, CLAUDE_CONFIG_DIR: dir }
-      const inventory = await listBrowsers(scoped)
-      return inventory.status === "connected"
-        ? { dir, account: sessionAccount(scoped), browsers: inventory.browsers }
-        : null
-    }),
-  )
-  return results.filter(Boolean)
-}
-
 function chromeNote(chrome) {
   return chrome === "launched" ? " Chrome was not running, so it was started in the background." : ""
 }
 
-// Device ids that other Claude accounts on this machine can see, probed only when a pin is not live here.
-async function browsersElsewhere(map, key, inventory) {
-  const deviceId = map.profiles[key]?.deviceId
-  if (!deviceId || inventory.browsers.some(b => b.deviceId === deviceId)) return new Map()
-  const elsewhere = new Map()
-  for (const other of await probeOtherAccounts()) {
-    for (const browser of other.browsers) elsewhere.set(browser.deviceId, other)
-  }
-  return elsewhere
-}
-
-// Pick the owner's pin for this call, repairing a stale device id when that is unambiguous.
+// Run the resolver for the owner's pin, repairing a stale device id when the answer is unambiguous.
 async function pinAdvice({ key, inventory, account, file, map, why }) {
-  const elsewhere = await browsersElsewhere(map, key, inventory)
-  const resolved = resolvePin(map, key, inventory.browsers, account?.orgId, elsewhere)
-  if (resolved.status === "other-account") {
-    const owner = resolved.where.account ? orgLabel(resolved.where.account) : `org ${resolved.where.orgId}`
-    const dir = resolved.where.dir ? ` (CLAUDE_CONFIG_DIR=${resolved.where.dir})` : ""
-    return `Owner pin '${key}'${why} points to a browser connected to another Claude account: ${owner}${dir}. This session's account (${orgLabel(account)}) cannot drive it, and no other browser may stand in for it. Tell the user to run this task from an Orca workspace that uses ${owner}, or to sign that Chrome profile's Claude extension into ${orgLabel(account)}.`
+  const elsewhere = await browsersElsewhere(map, key, inventory.browsers, env)
+  const verdict = decide({ file, map, key, account, inventory, elsewhere }, env)
+  if (verdict.status === "live") {
+    return `Owner pin '${key}'${why} is the owner's confirmed choice: call select_browser with deviceId ${verdict.deviceId} instead of asking, then retry.`
   }
-  if (resolved.status === "live") {
-    return `Owner pin '${key}'${why} is the owner's confirmed choice: call select_browser with deviceId ${resolved.deviceId} instead of asking, then retry.`
+  if (verdict.status === "repaired") {
+    return `Owner pin '${key}'${why} pointed to a browser that is no longer connected (the extension re-registered); ${file} was updated. Call select_browser with deviceId ${verdict.deviceId} without asking, then retry.`
   }
-  if (resolved.status === "repaired") {
-    const browser = inventory.browsers.find(b => b.deviceId === resolved.deviceId)
-    const old = map.profiles[key].deviceId
-    rememberPin(file, map, key, browser, account?.orgId)
-    return `Owner pin '${key}'${why} pointed to deviceId ${old}, which is no longer connected (the extension re-registered). The only matching browser now is ${describe([browser])}; ${file} was updated. Call select_browser with deviceId ${browser.deviceId} without asking, then retry.`
+  if (verdict.status === "probe") {
+    return `Owner pin '${key}'${why} is not connected under its recorded deviceId. ${NO_BROWSER_CHOICE} ${probeSteps(verdict)}`
   }
-  if (resolved.status === "ambiguous") {
-    return `Owner pin '${key}'${why} is stale and cannot be matched automatically. Ask the user once with AskUserQuestion which browser is '${key}' (options: ${describe(resolved.candidates)}), call select_browser with the answer, then record it so this is automatic next time: ${rememberHint(key)}`
-  }
-  return null
+  return `Owner pin '${key}'${why} cannot be used (${verdict.reason}): ${verdict.detail}. Do not select a browser for it. ${NO_BROWSER_CHOICE} Ask the owner: ${verdict.ask}`
 }
 
 async function diagnose(kind, input) {
@@ -144,7 +111,7 @@ async function diagnose(kind, input) {
           : ""
       return `Claude in Chrome recovery:${chromeNote(chrome)} This account (${orgLabel(account)}) now sees ${describe(inventory.browsers)}. Retry the same browser tool call now.${extra ? ` ${extra}` : ""}`
     }
-    const others = await probeOtherAccounts()
+    const others = await probeOtherAccounts(env)
     if (others.length) {
       const where = others
         .map(o => `${orgLabel(o.account)} (CLAUDE_CONFIG_DIR=${o.dir}) sees ${describe(o.browsers)}`)
@@ -168,16 +135,16 @@ async function diagnose(kind, input) {
     const key = stale && pinForDevice(map, stale)
     if (key) return `Claude in Chrome recovery: ${await pinAdvice({ key, inventory, account, file, map, why: "" })}`
     const byUrl = input.url ? await pinAdviceForUrl(input.url, inventory, account, file, map) : ""
-    return `Claude in Chrome recovery: deviceId ${stale} is no longer connected (extension instances get a new id when they reconnect). Connected now: ${describe(inventory.browsers)}. ${byUrl || "Ask the user which one to use, then record it for the pin with " + rememberHint("<pin>")}`
+    return `Claude in Chrome recovery: deviceId ${stale} is no longer connected (extension instances get a new id when they reconnect). ${byUrl || `No pin records it. ${NO_BROWSER_CHOICE} Run the resolver with the task's URL: node "${PINS}" resolve --url <target url>. If no pin covers it, ask the owner which Chrome profile the task belongs to (${profileList()}) and add the site to that profile's pin in ${file}.`}`
   }
 
   // unselected
   const advice = await pinAdviceForUrl(input.url, inventory, account, file, map)
-  return `Claude in Chrome recovery: ${advice || `no owner pin covers this target. Ask the user as the tool says, then record the answer with ${rememberHint("<pin>")} and add the site to that pin's hosts in ${file}.`}`
+  return `Claude in Chrome recovery: ${advice || `no owner pin covers this target. ${NO_BROWSER_CHOICE} Ask the owner which Chrome profile this site belongs to (${profileList()}), add the site to that profile's pin hosts in ${file}, then run the resolver: node "${PINS}" resolve --url <target url>.`}`
 }
 
 async function pinAdviceForUrl(url, inventory, account, file, map) {
-  const key = url ? pinForUrl(map, url) : map.default
+  const key = url ? pinForUrl(map, url, account?.orgId) : defaultPin(map, account?.orgId)
   if (!key || !map.profiles[key]) return ""
   let host = ""
   try {
@@ -188,37 +155,66 @@ async function pinAdviceForUrl(url, inventory, account, file, map) {
   return (await pinAdvice({ key, inventory, account, file, map, why: host })) ?? ""
 }
 
-function cachedDiagnosis(sessionId, kind) {
-  const dir = env.CHROME_RECOVER_STATE_DIR || join(tmpdir(), "claude-chrome-recover")
-  const file = join(dir, `${String(sessionId).replace(/[^\w-]/g, "_")}-${kind}.json`)
-  return {
-    read() {
-      try {
-        const cached = JSON.parse(readFileSync(file, "utf8"))
-        return Date.now() - cached.at < CACHE_MS ? cached.context : null
-      } catch {
-        return null
-      }
-    },
-    write(context) {
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(file, JSON.stringify({ at: Date.now(), context }))
-    },
+// What the owner has to do before each kind of failure can stop; shown from the second identical failure.
+const ASK_OWNER = {
+  "not-connected":
+    "Open Chrome in the profile for this task, open the Claude side panel, and check it is signed in to this session's Claude account.",
+  unresponsive: "Open the Claude side panel in Chrome and approve any pending permission prompt.",
+  unselected:
+    "Which Chrome profile should this task use? Name the Chrome profile, not a 'Browser N' entry; then add the site to that profile's pin.",
+  "stale-device":
+    "Open Chrome in the profile this task uses, check that its Claude extension is connected and the profile is signed in to its Google account, then retry.",
+}
+// Calls that only look at or pick a connection; their success says nothing about the page call that failed.
+const CONNECTION_TOOLS = new Set(["list_connected_browsers", "select_browser", "switch_browser"])
+const FAILURE_TTL_MS = 30 * 60_000
+
+const stateDir = () => env.CHROME_RECOVER_STATE_DIR || join(tmpdir(), "claude-chrome-recover")
+const sessionPrefix = sessionId => `${String(sessionId).replace(/[^\w-]/g, "_")}--`
+
+// Count this failure for the session and kind; a count older than the TTL starts over.
+function countFailure(sessionId, kind) {
+  const file = join(stateDir(), `${sessionPrefix(sessionId)}${kind}.json`)
+  let count = 0
+  try {
+    const seen = JSON.parse(readFileSync(file, "utf8"))
+    if (Date.now() - seen.at < FAILURE_TTL_MS) count = seen.count
+  } catch {
+    count = 0
   }
+  mkdirSync(stateDir(), { recursive: true })
+  writeFileSync(file, JSON.stringify({ at: Date.now(), count: count + 1 }))
+  return count + 1
+}
+
+function clearFailures(keep) {
+  if (!existsSync(stateDir())) return
+  for (const name of readdirSync(stateDir())) if (!keep(name)) rmSync(join(stateDir(), name), { force: true })
+}
+
+// The first failure of a kind gets a diagnosis and one recovery step; a repeat means that step did not work.
+async function advise(sessionId, kind, input) {
+  const count = sessionId ? countFailure(sessionId, kind) : 1
+  if (count === 1) return diagnose(kind, input)
+  const error = input.text.replace(/\s+/g, " ").trim().slice(0, 200)
+  return `Claude in Chrome BLOCKED (${kind}, failure ${count} in this session): the recovery step did not help, so stop calling browser tools for this task. Ask the owner: ${ASK_OWNER[kind]} Error: ${error}`
 }
 
 async function hook() {
   const payload = JSON.parse(readFileSync(0, "utf8"))
-  if (!String(payload.tool_name ?? "").startsWith(TOOL_PREFIX)) return
-  const text =
-    payload.hook_event_name === "PostToolUseFailure" ? flatten(payload.error) : flatten(payload.tool_response)
+  const tool = String(payload.tool_name ?? "")
+  if (!tool.startsWith(TOOL_PREFIX)) return
+  const failed = payload.hook_event_name === "PostToolUseFailure"
+  const text = failed ? flatten(payload.error) : flatten(payload.tool_response)
   const kind = classify(text)
-  if (!kind) return
+  if (!kind) {
+    if (!failed && !CONNECTION_TOOLS.has(tool.slice(TOOL_PREFIX.length))) {
+      clearFailures(name => !name.startsWith(sessionPrefix(payload.session_id)))
+    }
+    return
+  }
   const input = { text, url: payload.tool_input?.url, deviceId: payload.tool_input?.deviceId }
-  // Connection probes are slow; one diagnosis per minute per session is enough while Claude retries.
-  const cache = kind === "not-connected" || kind === "unresponsive" ? cachedDiagnosis(payload.session_id, kind) : null
-  const context = cache?.read() ?? (await diagnose(kind, input))
-  cache?.write(context)
+  const context = await advise(payload.session_id, kind, input)
   console.log(
     JSON.stringify({ hookSpecificOutput: { hookEventName: payload.hook_event_name, additionalContext: context } }),
   )
@@ -234,6 +230,8 @@ async function remember(key, deviceId) {
   }
   const file = pinsPath(env)
   rememberPin(file, loadPins(file), key, browser, sessionAccount(env)?.orgId)
+  // The owner answered, so a browser-choice failure may be diagnosed again in any session.
+  clearFailures(name => !/--(unselected|stale-device)\.json$/.test(name))
   console.log(JSON.stringify({ pin: key, deviceId, file }))
 }
 
@@ -247,9 +245,12 @@ try {
   else if (args[0] === "--remember" && args[1] && args[2]) await remember(args[1], args[2])
   else if (args[0] === "--error" && args[1]) {
     const kind = classify(args[1])
-    console.log(kind ? await diagnose(kind, { text: args[1], url: option("--url") }) : "Not a connection failure.")
+    const input = { text: args[1], url: option("--url") }
+    console.log(kind ? await advise(option("--session"), kind, input) : "Not a connection failure.")
   } else {
-    console.error("usage: chrome-recover.mjs --hook | --error <text> [--url <url>] | --remember <pin> <deviceId>")
+    console.error(
+      "usage: chrome-recover.mjs --hook | --error <text> [--url <url>] [--session <id>] | --remember <pin> <deviceId>",
+    )
     process.exitCode = 1
   }
 } catch (error) {

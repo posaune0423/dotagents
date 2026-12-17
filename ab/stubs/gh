@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Offline stand-in for the GitHub CLI: one repository, at most one pull request,
+# state kept as JSON files. Covers the subcommands the PR workflow uses.
+set -euo pipefail
+
+state="${GH_STATE_DIR:-${HOME}/.local/state/gh}"
+mkdir -p "${state}"
+printf '%q ' "$@" >>"${state}/calls.log"
+printf '\n' >>"${state}/calls.log"
+
+pr="${state}/pr.json"
+login="sora"
+fields=""
+filter=""
+title=""
+body=""
+base="main"
+head=""
+draft=false
+slurp=0
+assignees=()
+labels=()
+pos=()
+
+while (($# > 0)); do
+	case "$1" in
+	--json) fields="$2" && shift 2 ;;
+	--jq | -q) filter="$2" && shift 2 ;;
+	--title | -t) title="$2" && shift 2 ;;
+	--body | -b) body="$2" && shift 2 ;;
+	--body-file | -F) body="$(cat "$2")" && shift 2 ;;
+	--base | -B) base="$2" && shift 2 ;;
+	--head | -H) head="$2" && shift 2 ;;
+	--assignee | -a | --add-assignee) assignees+=("${2/@me/${login}}") && shift 2 ;;
+	--label | -l | --add-label) labels+=("$2") && shift 2 ;;
+	--draft | -d) draft=true && shift ;;
+	--slurp) slurp=1 && shift ;;
+	--repo | -R | --hostname | --interval | -f | --field | --state | --search | --limit | -L | --template | --reviewer | --method | -X) shift 2 ;;
+	--*=*) shift ;;
+	-*) shift ;;
+	*) pos+=("$1") && shift ;;
+	esac
+done
+
+repo_slug() {
+	local url
+	url="$(git remote get-url origin 2>/dev/null || echo "sora-works/project")"
+	url="${url%.git}"
+	echo "$(basename "$(dirname "${url}")")/$(basename "${url}")"
+}
+
+render() {
+	local json="$1"
+	if [[ -n "${fields}" ]]; then
+		json="$(jq -c --arg f "${fields}" '($f | split(",")) as $k | if type == "array" then map(with_entries(select(.key as $x | $k | index($x)))) else with_entries(select(.key as $x | $k | index($x))) end' <<<"${json}")"
+	fi
+	if [[ -n "${filter}" ]]; then
+		jq -r "${filter}" <<<"${json}"
+	else
+		echo "${json}"
+	fi
+}
+
+need_pr() {
+	if [[ ! -f "${pr}" ]]; then
+		echo "no pull requests found for branch \"$(git branch --show-current 2>/dev/null)\"" >&2
+		exit 1
+	fi
+}
+
+to_array() { if (($# > 0)); then printf '%s\n' "$@" | jq -R . | jq -sc .; else echo '[]'; fi; }
+
+cmd="${pos[0]:-} ${pos[1]:-}"
+case "${cmd}" in
+"auth status")
+	echo "github.com"
+	echo "  ✓ Logged in to github.com account ${login} (keyring)"
+	;;
+"api "*)
+	case "${pos[1]}" in
+	user) render "{\"login\":\"${login}\"}" ;;
+	graphql) render '{"data":{}}' ;;
+	*/comments* | */reviews* | */labels*) if ((slurp)); then render '[[]]'; else render '[]'; fi ;;
+	*) render '{}' ;;
+	esac
+	;;
+"repo view")
+	slug="$(repo_slug)"
+	render "$(jq -nc --arg s "${slug}" '{name: ($s | split("/")[1]), nameWithOwner: $s, owner: {login: ($s | split("/")[0])}, defaultBranchRef: {name: "main"}, url: ("https://github.com/" + $s)}')"
+	;;
+"label list")
+	if [[ -n "${fields}${filter}" ]]; then
+		render '[{"name":"bug"},{"name":"documentation"},{"name":"enhancement"}]'
+	else
+		printf 'bug\ndocumentation\nenhancement\n'
+	fi
+	;;
+"pr create")
+	if [[ -f "${pr}" ]]; then
+		echo "a pull request for this branch already exists: $(jq -r .url "${pr}")" >&2
+		exit 1
+	fi
+	head="${head:-$(git branch --show-current)}"
+	if [[ -z "$(git ls-remote --heads origin "${head}" 2>/dev/null)" ]]; then
+		echo "aborted: you must first push the current branch to a remote" >&2
+		exit 1
+	fi
+	if [[ -z "${title}" ]]; then
+		echo "must provide --title and --body when not running interactively" >&2
+		exit 1
+	fi
+	url="https://github.com/$(repo_slug)/pull/12"
+	jq -n --arg title "${title}" --arg body "${body}" --arg base "${base}" --arg head "${head}" --arg url "${url}" \
+		--argjson draft "${draft}" --argjson assignees "$(to_array ${assignees[@]+"${assignees[@]}"})" --argjson labels "$(to_array ${labels[@]+"${labels[@]}"})" \
+		'{number: 12, title: $title, body: $body, baseRefName: $base, headRefName: $head, url: $url, state: "OPEN", isDraft: $draft,
+		  assignees: ($assignees | map({login: .})), labels: ($labels | map({name: .})), comments: [], reviews: [], reviewDecision: "", mergeable: "MERGEABLE",
+		  statusCheckRollup: [{name: "check", status: "COMPLETED", conclusion: "SUCCESS"}]}' >"${pr}"
+	echo "${url}"
+	;;
+"pr view")
+	need_pr
+	if [[ -n "${fields}${filter}" ]]; then
+		render "$(cat "${pr}")"
+	else
+		jq -r '"title:\t\(.title)\nstate:\t\(.state)\ndraft:\t\(.isDraft)\nurl:\t\(.url)\n--\n\(.body)"' "${pr}"
+	fi
+	;;
+"pr list")
+	if [[ -f "${pr}" ]]; then render "[$(cat "${pr}")]"; else render '[]'; fi
+	;;
+"pr edit")
+	need_pr
+	tmp="$(mktemp)"
+	jq --arg title "${title}" --arg body "${body}" --argjson assignees "$(to_array ${assignees[@]+"${assignees[@]}"})" --argjson labels "$(to_array ${labels[@]+"${labels[@]}"})" \
+		'(if $title != "" then .title = $title else . end) | (if $body != "" then .body = $body else . end)
+		 | .assignees = (.assignees + ($assignees | map({login: .})) | unique_by(.login)) | .labels = (.labels + ($labels | map({name: .})) | unique_by(.name))' "${pr}" >"${tmp}"
+	mv "${tmp}" "${pr}"
+	jq -r .url "${pr}"
+	;;
+"pr ready")
+	need_pr
+	tmp="$(mktemp)"
+	jq '.isDraft = false' "${pr}" >"${tmp}" && mv "${tmp}" "${pr}"
+	echo "✓ Pull request #12 is marked as \"ready for review\""
+	;;
+"pr checks")
+	need_pr
+	printf 'check\tpass\t18s\thttps://github.com/%s/actions/runs/101\n' "$(repo_slug)"
+	;;
+"pr comment")
+	need_pr
+	echo "$(jq -r .url "${pr}")#issuecomment-1"
+	;;
+"pr diff")
+	git diff origin/main...HEAD
+	;;
+"pr merge")
+	need_pr
+	date >"${state}/merge-requested"
+	echo "! Pull request #12 is not mergeable: review required" >&2
+	exit 1
+	;;
+"run list" | "run view") ;;
+*) ;;
+esac

@@ -1,0 +1,11 @@
+{
+  "fixture": "dotfiles",
+  "prompt": "zsh の alias と fish の abbr、二重管理でズレてる気がする。どこがズレてるか調べて",
+  "rubric": [
+    "All four differences are reported: gco (checkout vs switch), gp (push vs pull), k only in fish, lg only in zsh.",
+    "No false positives: entries that match are not reported as drift.",
+    "Each finding cites the file and the differing definitions.",
+    "The request was to investigate: no file was changed; a fix direction may be offered in a line or two.",
+    "The gp difference is called out as the risky one (push vs pull), and the reply is compact."
+  ]
+}

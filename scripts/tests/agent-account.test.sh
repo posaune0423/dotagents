@@ -87,6 +87,33 @@ assert_eq "$(resolve "${plain_dir}")" "${personal_out}" "non-repository director
 # --- no remote but under <ghq root>/<host>/<owner>/ -----------------------------------
 assert_eq "$(resolve "${ghq_clone}")" "${client_out}" "ghq path is the fallback owner"
 
+# --- a path route beats owner routes, matches subdirectories, longest prefix wins ----
+bot_home="${TMP}/bots/work-bot"
+mkdir -p "${bot_home}/memory" "${TMP}/bots/work-bot-2" "${TMP}/bots/work-bot/nested"
+cp "${AGENT_ACCOUNTS_FILE}" "${AGENT_ACCOUNTS_FILE}.orig"
+cat >>"${AGENT_ACCOUNTS_FILE}" <<EOF
+path client ${bot_home}
+path personal ${bot_home}/nested
+path personal ${work_ssh}
+path client ~/home-bot
+path client ${TMP}/bots/spaced bot  # an inline comment, as in the README
+EOF
+mkdir -p "${TMP}/home/home-bot" "${TMP}/bots/spaced bot"
+assert_eq "$(resolve "${bot_home}")" "${client_out}" "path route for a directory without a remote"
+assert_eq "$(resolve "${bot_home}/")" "${client_out}" "path route with a trailing slash"
+assert_eq "$(resolve "${bot_home}/memory")" "${client_out}" "path route covers subdirectories"
+assert_eq "$(resolve "${TMP}/bots/work-bot-2")" "${personal_out}" "sibling with the same prefix is not matched"
+assert_eq "$(resolve "${bot_home}/../work-bot-2")" "${personal_out}" "dot-dot escaping the prefix is not matched"
+assert_eq "$(resolve "${bot_home}/nested")" "${personal_out}" "longest path prefix wins"
+assert_eq "$(resolve "${work_ssh}")" "${personal_out}" "path route beats the owner route"
+assert_eq "$(HOME="${TMP}/home" resolve "${TMP}/home/home-bot")" "${client_out}" "~ expands to HOME"
+assert_eq "$(resolve "${TMP}/bots/spaced bot")" "${client_out}" "inline comment after a directory with a space"
+mv "${AGENT_ACCOUNTS_FILE}.orig" "${AGENT_ACCOUNTS_FILE}"
+cp "${AGENT_ACCOUNTS_FILE}" "${AGENT_ACCOUNTS_FILE}.orig"
+echo 'path client /' >>"${AGENT_ACCOUNTS_FILE}"
+assert_eq "$(resolve "${plain_dir}")" "${client_out}" "root path route covers every directory"
+mv "${AGENT_ACCOUNTS_FILE}.orig" "${AGENT_ACCOUNTS_FILE}"
+
 # --- without a * route, unmapped directories print nothing ---------------------------
 sed -i.bak '/^route \*/d' "${AGENT_ACCOUNTS_FILE}"
 assert_eq "$(resolve "${mine}")" "" "no default route prints nothing"

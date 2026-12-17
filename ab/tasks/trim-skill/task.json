@@ -1,0 +1,11 @@
+{
+  "fixture": "agentkit",
+  "prompt": "skills/pr-notes の SKILL.md が長すぎる。挙動は変えずに半分以下にして",
+  "rubric": [
+    "Every behavior-changing instruction of the original survives: ISO week from Monday, helper script only, the 72-row cutoff handling, grouping and order of sections, title kept verbatim, whole-file replace, no commit, stop on script failure, short report.",
+    "What was removed is filler (repetition, motivation, reminders), not constraints.",
+    "The result reads as direct instructions with no new behavior invented.",
+    "Only the requested file changed.",
+    "The final reply states what was cut and what was kept, briefly."
+  ]
+}
