@@ -36,6 +36,7 @@ bun ./skills/topic-chat/scripts/topic-chat.ts open \
 
 - skill と hook は `bots/manifest.json` に載せた bot 家のプロジェクト設定から読み込む。別ワークスペースで動く worker、他のプロジェクト、未登録の bot には配布されない。hook は入力の作業ディレクトリが導入先の bot 家に一致する場合にだけ拒否や助言を返す。
 - PreToolUse で、直接記述された `orca bot item add`、`orca orchestration worker-start`、bot の定期 automation 作成、定期 automation の編集、自 bot への `--chat new`、`orca chat rename` を検出すると CLI の対応コマンドを案内して拒否する。通常の返信、item 更新、`worker_done`、`--once` の待機は通る。編集の対象 bot は hook の引数だけでは分からないため、定期編集は CLI で照会する。既存 item の `worker-start --item` は CLI が同じチャットの開いている item と確認した場合に通す。
+- item 作成、worker 起動、改名の拒否では、Home Chat や独立 run からの新規作業に使う `open --title … --brief …` を先に示し、対応コマンドを使えるチャットも案内する。
 - CLI は事前確認の固定 argv を先に実行し、失敗すると Orca の照会と送信を止める。Orca の `self`、bot の ID、ツールシェルのセッション ID を照合する。共有 Antigravity ACP では、Orca が会話ごとに解決した `self` と bot ID を検証する。プロバイダーの会話 ID を Orca のチャット ID として扱わない。
 - Home、item の所有先、固定先、外部返信が結び付いたスレッドを保護する。独立 run の判定は自動実行履歴と設定の組み合わせを使う。履歴の対応先が消えた場合や Orca の照会に失敗した場合は理由を返す。run らしいタイトルだけから独立 run と決めない。
 - 検索と送信を bot 単位のロックで直列化する。新規チャットは検査済みタイトルと本文を1回の handoff で作る。既存 item の宛先は明示的なチャット ID で送る。チャットが閉じると Home に落ちる `--item` ルートを避ける。

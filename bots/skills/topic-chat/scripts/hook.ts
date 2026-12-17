@@ -39,6 +39,12 @@ const aliases = {
   rename: "rename",
 }
 
+const followupContexts: Partial<Record<keyof typeof aliases, string>> = {
+  item: "In a chat that already has its topic",
+  worker: "In a chat that already has its topic, or with --item in the chat that owns the existing item",
+  rename: "To name the current topic, thread, or fixed automation chat",
+}
+
 async function main(host: Host, home: string) {
   const raw = record(JSON.parse(await Bun.stdin.text()))
   const agy = host === "antigravity"
@@ -78,12 +84,25 @@ async function main(host: Host, home: string) {
         "topic-chat cannot verify bot.json. Fix the bot home configuration before running protected Orca commands."
     }
     if (!reason && targets.length) {
-      reason =
-        "Use " +
-        cliCommand(home) +
-        " " +
-        targets.map(target => aliases[target]).join(" or ") +
-        " so topic-chat can verify the destination before changing Orca."
+      const cli = cliCommand(home)
+      const followups: string[] = []
+      const otherAliases: string[] = []
+      for (const target of targets) {
+        const context = followupContexts[target]
+        if (context) followups.push(`${context}, use ${cli} ${aliases[target]}.`)
+        else otherAliases.push(aliases[target])
+      }
+      if (followups.length) {
+        followups.unshift(
+          `For new work from Home Chat or an independent run, use ${cli} open --title '<topic>' --brief '<file>'.`,
+        )
+      }
+      if (otherAliases.length) {
+        followups.push(
+          `Use ${cli} ${otherAliases.join(" or ")} so topic-chat can verify the destination before changing Orca.`,
+        )
+      }
+      reason = followups.join(" ")
     }
   }
   if (agy) {

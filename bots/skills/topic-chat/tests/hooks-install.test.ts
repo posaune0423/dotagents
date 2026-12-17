@@ -75,21 +75,30 @@ for (const host of hosts) {
     }
   })
 
-  test(host + " denies a direct protected tool call without querying Orca", () => {
-    const result = hook(
-      host,
-      JSON.stringify(hookPayload(host, 'printf "%s" "orca bot item add"; /bin/orca bot item add --title hello')),
-    )
-    expect(result.code).toBe(0)
-    const data = JSON.parse(result.out)
-    if (host === "antigravity") {
-      expect(data.decision).toBe("deny")
-      expect(data.reason).toContain("item-add")
-    } else {
-      expect(data.hookSpecificOutput.permissionDecision).toBe("deny")
-      expect(data.hookSpecificOutput.permissionDecisionReason).toContain("item-add")
-    }
-  })
+  for (const [command, followup] of [
+    [
+      'printf "%s" "orca bot item add"; /bin/orca bot item add --title test',
+      /chat that already has its topic.* item-add/u,
+    ],
+    ["orca orchestration worker-start --spec test", /chat that owns the existing item.* worker-start/u],
+    ["orca chat rename --name test", /name the current topic.* rename/u],
+  ] as const) {
+    test(host + " denies with Home Chat guidance first for " + command, () => {
+      const result = hook(host, JSON.stringify(hookPayload(host, command)))
+      expect(result.code).toBe(0)
+      const data = JSON.parse(result.out)
+      const { decision, reason } =
+        host === "antigravity"
+          ? data
+          : {
+              decision: data.hookSpecificOutput.permissionDecision,
+              reason: data.hookSpecificOutput.permissionDecisionReason,
+            }
+      expect(decision).toBe("deny")
+      expect(reason).toMatch(/^For new work from Home Chat.* open --title '<topic>' --brief '<file>'\./u)
+      expect(reason).toMatch(followup)
+    })
+  }
 
   test(host + " allows replies, updates, waits, and mail to another bot", () => {
     for (const command of [
