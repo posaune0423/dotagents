@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { Buffer } from "node:buffer"
 import { spawnSync } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"
 import { homedir } from "node:os"
@@ -94,11 +95,20 @@ function fileText(dir, path) {
   }
 }
 
-function stdinText(redirs, dir, pipeInput) {
-  const redir = [...redirs].reverse().find(r => ["<", "<<", "<<-", "<<<"].includes(r.Op))
-  if (!redir) return pipeInput ?? unknown
-  if (redir.Op === "<") return fileText(dir, text(redir.Word.Parts))
-  return text((redir.Hdoc ?? redir.Word).Parts, true)
+function operator(node, source) {
+  if (typeof node.Op === "string") return node.Op
+  // shfmt 3.13 serializes operator enums as numbers. OpPos is a UTF-8 byte offset.
+  const offset = node.OpPos.Offset
+  return /^(?:<<<|<<-|<<|<&|<>|<|&&|\|\||\|&|\|)/.exec(source.toString("utf8", offset, offset + 3))?.[0]
+}
+
+function stdinText(redirs, dir, pipeInput, source) {
+  for (const redir of [...redirs].reverse()) {
+    const op = operator(redir, source)
+    if (op === "<") return fileText(dir, text(redir.Word.Parts))
+    if (op === "<<<" || op === "<<" || op === "<<-") return text((redir.Hdoc ?? redir.Word).Parts, true)
+  }
+  return pipeInput ?? unknown
 }
 
 function gitRead(dir, location, args) {
@@ -245,19 +255,20 @@ function checkTree(node, dir, context, pipeInput) {
   }
   const { Cmd: cmd, Redirs: redirs = [] } = node
   if (cmd?.Type === "BinaryCmd") {
+    const op = operator(cmd, context.source)
     const leftDir = checkTree(cmd.X, dir, context)
-    const piped = ["|", "|&"].includes(cmd.Op)
+    const piped = ["|", "|&"].includes(op)
     const left = cmd.X.Cmd?.Args?.map(arg => text(arg.Parts)) ?? []
     const fromCat = piped && left[0] === "cat" && left.length === 2 ? fileText(dir, left[1]) : undefined
-    const rightDir = checkTree(cmd.Y, cmd.Op === "&&" ? leftDir : dir, context, fromCat)
-    return cmd.Op === "&&" ? rightDir : dir
+    const rightDir = checkTree(cmd.Y, op === "&&" ? leftDir : dir, context, fromCat)
+    return op === "&&" ? rightDir : dir
   }
   if (cmd?.Type === "CallExpr") {
     const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts)) ?? [])
     let tool = basename(args.shift() ?? "")
     if (tool === "cd" && args.length === 1 && !args[0].startsWith("-")) return resolve(dir, args[0])
     if (["bash", "sh"].includes(tool) && args[0] && !args[0].startsWith("-")) tool = basename(args.shift())
-    const stdin = () => stdinText(redirs, dir, pipeInput)
+    const stdin = () => stdinText(redirs, dir, pipeInput, context.source)
     const payloads =
       tool === "git"
         ? gitPayloads(args, dir, stdin, context.pendingIndex)
@@ -289,7 +300,11 @@ function check() {
   if (typeof command !== "string" || !/\b(?:git|gh|pr-body-update\.sh)\b/.test(command)) return
   const parsed = spawnSync("shfmt", ["-ln", "bash", "-tojson"], { input: command, encoding: "utf8", timeout: 2000 })
   if (parsed.status !== 0) throw unverified
-  checkTree(JSON.parse(parsed.stdout), input.cwd || cwd(), { terms, pendingIndex: new Set() })
+  checkTree(JSON.parse(parsed.stdout), input.cwd || cwd(), {
+    terms,
+    pendingIndex: new Set(),
+    source: Buffer.from(command),
+  })
 }
 
 try {

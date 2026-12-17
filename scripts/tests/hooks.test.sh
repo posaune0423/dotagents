@@ -235,13 +235,20 @@ else
 	assert_denied 'GH_REPO=example/repo gh issue create --body moonberryfixture'
 	assert_denied 'command gh issue edit 1 -F "notes/message body.md"'
 	assert_denied 'cd notes && gh issue comment 1 --body-file="message body.md"'
+	assert_allowed 'cd notes && gh issue comment 1 --body-file="clean body.md"'
 	assert_denied 'env GH_REPO=example/repo gh pr create --body-file=notes/message\ body.md'
 	assert_denied 'gh pr create --template "notes/message body.md"'
 	assert_denied 'gh pr edit 1 --body-file - < "notes/message body.md"'
+	assert_allowed 'gh pr edit 1 --body-file - < "notes/clean body.md"'
 	assert_denied 'cat "notes/message body.md" | gh pr edit 1 -F -'
 	assert_allowed 'cat "notes/clean body.md" | gh pr edit 1 -F -'
+	assert_denied 'printf "安全"; cat "notes/message body.md" |& gh pr edit 1 -F -'
+	assert_allowed 'printf "安全"; cat "notes/clean body.md" |& gh pr edit 1 -F -'
 	assert_denied "gh pr comment 1 --body-file - <<'EOF'
 moonberryfixture
+EOF"
+	assert_allowed "gh pr comment 1 --body-file - <<'EOF'
+仕事用
 EOF"
 	assert_denied 'bash skills/create-pr/scripts/gh-pr-create-with-meta.sh --body-file "notes/message body.md"'
 	assert_denied 'bash skills/create-pr/scripts/pr-body-update.sh --file "notes/message body.md"'
