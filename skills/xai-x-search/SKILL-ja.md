@@ -34,7 +34,7 @@ xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記�
 2. Grok delegate
    次のコマンドで実行する。
 
-- `bun skills/xai-x-search/scripts/xai_x_search.ts --query \"...\"`
+- `bun "<skill directory>/scripts/xai_x_search.ts" --query "..."`
 
 主なオプション:
 
@@ -57,7 +57,7 @@ xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記�
 補足:
 
 - 固定テンプレートへの整形は不要。モデル出力をそのまま保存する。
-- 参照URLは必ず残す。
+- 根拠を後から検証できるよう、参照URLを残す。
 
 ## Hand-off
 

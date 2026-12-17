@@ -34,7 +34,7 @@ When details are missing, ask:
 2. Run Grok delegate
    Execute with the following command.
 
-- `bun skills/xai-x-search/scripts/xai_x_search.ts --query "..."`
+- `bun "<skill directory>/scripts/xai_x_search.ts" --query "..."`
 
 Main options:
 
@@ -57,7 +57,7 @@ Store the following files in `data/xai-x-search/`.
 Notes:
 
 - No fixed template formatting is required. Save the model output as-is.
-- Keep the reference URLs in the results.
+- Keep the reference URLs in the results so claims remain verifiable.
 
 ## Hand-off
 

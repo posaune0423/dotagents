@@ -4,7 +4,7 @@ description: >-
   Absorbs the bulk of an authenticated web page so it never reaches this conversation: a full Notion
   document, a Slack thread, an X post and its replies, a SaaS dashboard behind someone's login.
   Resolves the correct Chrome profile from the pinned map, extracts only what was asked for, and
-  returns that plus the source URL. Use proactively whenever a task needs content from a URL the
+  returns that plus the source URL. Use when a task needs content from a URL the
   user can see but no API of yours can reach. It does not attempt logins and does not edit code.
 disallowedTools: Agent, Task, Workflow
 model: sonnet

@@ -5,7 +5,7 @@ alwaysApply: false
 
 # Commit Style
 
-Use this format when committing changes and when titling pull requests (e.g. via `agent-commit-push`, the `create-pr` skill, or manual commits).
+Use this format when committing changes and when titling pull requests (e.g. via the `create-pr` skill or manual commits).
 It follows [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/).
 If the repository has its own commit command or rule (`.claude/commands/commit.md`, `.agents/commands/commit.md`, commitlint), that wins.
 
@@ -53,7 +53,6 @@ If the repository has its own commit command or rule (`.claude/commands/commit.m
 - `web` or `app` — pages, components, client UI
 - `infra` — docker, .github/, wrangler, deployment
 - `deps` — package.json, lockfiles
-- `openclaw` — OpenClaw/Moltworker agent prompts and config
 - When changes span multiple scopes: pick the most impactful scope, or use `core`
 
 ## Commands (agent commits only)
@@ -67,5 +66,5 @@ GIT_AUTHOR_NAME="..." GIT_AUTHOR_EMAIL="..." GIT_COMMITTER_NAME="..." GIT_COMMIT
 
 ## Staging Rules
 
-- Follow `.gitignore` strictly. Never stage `.env`, `.cursor/**` (except commands), credentials
+- Follow `.gitignore` strictly and never stage `.env`, `.cursor/**` (except commands), or credentials, so secrets and local editor state are not committed.
 - Group by intent/responsibility, not only by folder

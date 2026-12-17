@@ -94,7 +94,7 @@ dotenvx run -f .env.development -f .env.local -- npm run dev
 
 Procedure for when a private key is suspected of being leaked, or for periodic rotation. Use `dotenvx rotate` to generate a new keypair and re-encrypt the file in one step.
 
-**Order is critical**: update the CI secret to the new key **first**, then merge the new ciphertext. If reversed, prod will fail trying to decrypt the new ciphertext with the old key.
+Update the CI secret to the new key first, then merge the new ciphertext. If reversed, prod will fail trying to decrypt the new ciphertext with the old key.
 
 ```bash
 # 1. Working branch + stash old key
@@ -111,9 +111,10 @@ NEW_PRIV=$(dotenvx get DOTENV_PRIVATE_KEY_PRODUCTION -f .env.keys)
 # 4. Update CI secret to the new key (before the merge)
 gh secret set DOTENV_PRIVATE_KEY_PRODUCTION --body "$NEW_PRIV" --env production
 
-# 5. Commit + merge + deploy the new ciphertext
+# 5. Commit and push the new ciphertext, then open a PR with the create-pr skill and merge/deploy after review
 git add .env.production && git commit -m "chore: rotate production dotenv key"
-git push && gh pr create --fill && gh pr merge --squash --auto
+git push -u origin HEAD
+# Open a PR via the create-pr skill (or gh pr create) and merge after review
 
 # 6. Cleanup
 unset OLD_PRIV; set -o history
@@ -122,7 +123,7 @@ unset OLD_PRIV; set -o history
 **Additional steps on a leak**:
 
 - Old ciphertext remaining in git history can still be decrypted with the past old key. Key rotation alone is insufficient
-- The encrypted values themselves (DB passwords, API keys, etc.) **must also be reissued in parallel**
+- Reissue the encrypted values themselves (DB passwords, API keys, etc.) in parallel so leaked ciphertext cannot still reveal live secrets.
 - If full removal from history is required, use `git filter-repo`, but be careful due to the large impact of force push
 
 **Avoiding downtime**: a blue-green approach that temporarily keeps both `DOTENV_PRIVATE_KEY_PRODUCTION` and `DOTENV_PRIVATE_KEY_PRODUCTION_NEW` in parallel and removes the old one after a successful deploy is also viable.

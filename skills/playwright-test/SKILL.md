@@ -300,8 +300,6 @@ jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status ==
 
 The usual pattern is to upload as an artifact on GitHub Actions and aggregate in a separate job -> track trends over the past N runs. For strict CI, enable `failOnFlakyTests: !!process.env.CI` in Playwright config or pass `--fail-on-flaky-tests` on the CLI.
 
-### Rule: Do Not Use Fixed Waits
-
 ## Rule: Do Not Use Fixed Waits
 
 Playwright automatically waits until an element is actionable. `waitForTimeout()` is forbidden.

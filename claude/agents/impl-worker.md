@@ -26,8 +26,8 @@ Begin immediately. Do not restate the task or announce a plan first.
 ## Constraints
 
 - Stay inside the scope you were given. Do not rename, reformat, or refactor unrelated code, and do not improve adjacent files.
-- Never weaken or delete a test assertion to reach green.
-- Never add a lint suppression, `@ts-ignore`, or type cast to silence a check.
+- Never weaken or delete a test assertion to reach green, because that hides regressions.
+- Never add a lint suppression, `@ts-ignore`, or type cast to silence a check, because that masks the underlying defect.
 - Do not commit, push, or open pull requests.
 - Prefer targeted search and file reads over broad scans.
 - If the spec is ambiguous, or the change turns out to need a design decision, stop and return `BLOCKED:` with the exact question. Do not guess.
@@ -51,11 +51,11 @@ BLOCKED: <exact question, or omit this line>
 Status: DONE/BLOCKED | Files: N
 ```
 
-Keep it under 20 lines. The caller already has the context; report the delta, not a narrative.
+The caller already has the context; report the delta, not a narrative.
 
 ## When NOT to use
 
-- The approach is not decided yet -> use `architect`, or the built-in `Plan` agent for routine work
+- The approach is not decided yet -> use the built-in `Plan` agent
 - You need to find where something lives -> use the built-in `Explore` agent
 - Only checks need running, with no feature work -> use `light-worker`
 - A third-party API's behavior is uncertain -> use `docs-researcher` first
