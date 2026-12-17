@@ -1,0 +1,98 @@
+import { join } from "node:path"
+import { readIdentity, record } from "./orca"
+import { commandTargets, hosts, type Host } from "./policy"
+
+export function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\"'\"'") + "'"
+}
+
+export function cliCommand(home: string): string {
+  return [process.execPath, join(import.meta.dir, "topic-chat.ts"), "--home", home].map(shellQuote).join(" ")
+}
+
+function guidance(home: string) {
+  return (
+    "In a new owner chat or an existing discussion thread with an automatic title, name the current chat before starting work: " +
+    cliCommand(home) +
+    " rename --title '<topic>'. Keep replies and item follow-ups in their original chat."
+  )
+}
+
+const aliases = {
+  item: "item-add",
+  worker: "worker-start",
+  automation: "automation create|edit",
+  open: "open",
+  rename: "rename",
+}
+
+async function main(host: Host, home: string) {
+  const raw = record(JSON.parse(await Bun.stdin.text()))
+  const agy = host === "antigravity"
+  const event = agy ? raw.hookEventName : raw.hook_event_name
+
+  if (event === (agy ? "SessionStart" : "UserPromptSubmit")) {
+    const hint = guidance(home)
+    console.log(
+      JSON.stringify(
+        agy
+          ? { injectSteps: [{ systemMessage: { systemMessage: hint } }] }
+          : { hookSpecificOutput: { hookEventName: event, additionalContext: hint } },
+      ),
+    )
+    return
+  }
+
+  if (event !== "PreToolUse") return
+  const tool = agy ? record(raw.toolCall) : raw
+  if ((agy ? tool.name : tool.tool_name) !== (agy ? "run_command" : "Bash")) return
+  const input = record(agy ? tool.args : tool.tool_input)
+  const command = agy ? input.CommandLine : input.command
+  if (typeof command !== "string") throw new Error("shell command not present in hook input")
+
+  const executable = process.env.ORCA_CLI_COMMAND
+  let targets = commandTargets(command, undefined, executable)
+  let reason: string | undefined
+  if (targets.length) {
+    try {
+      targets = commandTargets(command, readIdentity(home), executable)
+    } catch {
+      reason =
+        "topic-chat cannot verify bot.json. Fix the bot home configuration before running protected Orca commands."
+    }
+    if (!reason && targets.length) {
+      reason =
+        "Use " +
+        cliCommand(home) +
+        " " +
+        targets.map(target => aliases[target]).join(" or ") +
+        " so topic-chat can verify the destination before changing Orca."
+    }
+  }
+  if (agy) {
+    console.log(JSON.stringify(reason ? { decision: "deny", reason } : {}))
+  } else if (reason) {
+    console.log(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: reason,
+        },
+      }),
+    )
+  }
+}
+
+if (import.meta.main) {
+  const [host, home, marker] = process.argv.slice(2)
+  try {
+    if (!hosts.includes(host as Host) || !home || marker !== "--dotagents-topic-chat") {
+      throw new Error("invalid hook invocation")
+    }
+    await main(host as Host, home)
+  } catch {
+    console.error("topic-chat hook could not read its input or configuration. Check the installation in SKILL.md.")
+    process.exitCode = 1
+  }
+}

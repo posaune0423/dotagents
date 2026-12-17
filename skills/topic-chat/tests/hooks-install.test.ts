@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, expect, test } from "bun:test"
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { join } from "node:path"
+import { hosts, type Host } from "../scripts/policy"
+
+const bun = process.execPath
+const here = import.meta.dir
+let fixture: string
+let home: string
+let root: string
+
+beforeEach(() => {
+  fixture = mkdtempSync(join(here, ".install-"))
+  root = join(fixture, "bots")
+  home = join(root, "test home's folder")
+  mkdirSync(home, { recursive: true })
+  writeFileSync(join(home, "bot.json"), JSON.stringify({ id: "test-id", name: "Test Desk" }))
+})
+afterEach(() => rmSync(fixture, { recursive: true, force: true }))
+
+function hookPayload(host: Host, command: string) {
+  if (host === "antigravity") {
+    return {
+      hookEventName: "PreToolUse",
+      toolCall: { id: "call_1", name: "run_command", args: { CommandLine: command, WaitMsBeforeAsync: 5_000 } },
+      conversationId: "provider-session",
+      rootConversationId: "provider-root",
+      workspacePaths: [home],
+      cwd: home,
+      stepIdx: 19,
+    }
+  }
+  return {
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command, description: "Run a command" },
+    tool_use_id: "call_1",
+    session_id: "provider-session",
+    transcript_path: host === "codex" ? null : "/fixture/transcript.jsonl",
+    cwd: home,
+  }
+}
+
+function hook(host: Host, input: string) {
+  const run = Bun.spawnSync([bun, join(here, "../scripts/hook.ts"), host, home, "--dotagents-topic-chat"], {
+    stdin: Buffer.from(input),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, ORCA_AGENT_SESSION_ID: "", ORCA_CLI_COMMAND: "/missing-orca" },
+  })
+  return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() }
+}
+
+for (const host of hosts) {
+  test(host + " denies a direct protected tool call without querying Orca", () => {
+    const result = hook(
+      host,
+      JSON.stringify(hookPayload(host, 'printf "%s" "orca bot item add"; /bin/orca bot item add --title hello')),
+    )
+    expect(result.code).toBe(0)
+    const data = JSON.parse(result.out)
+    if (host === "antigravity") {
+      expect(data.decision).toBe("deny")
+      expect(data.reason).toContain("item-add")
+    } else {
+      expect(data.hookSpecificOutput.permissionDecision).toBe("deny")
+      expect(data.hookSpecificOutput.permissionDecisionReason).toContain("item-add")
+    }
+  })
+
+  test(host + " allows replies, updates, waits, and mail to another bot", () => {
+    for (const command of [
+      "orca bot reply --text 'orca bot item add --title x'",
+      "orca orchestration reply --id a --body 'orca chat rename --name x'",
+      "orca bot item done 7",
+      "orca orchestration send --type worker_done --outcome succeeded --body ok",
+      "orca automations create --once --bot test-id --by tomorrow",
+      "orca orchestration send --type handoff --to bot:elsewhere --chat new",
+      "echo NO_REPLY",
+    ]) {
+      const result = hook(host, JSON.stringify(hookPayload(host, command)))
+      expect(result.code).toBe(0)
+      expect(result.out.trim()).toBe(host === "antigravity" ? "{}" : "")
+    }
+    const self = hook(
+      host,
+      JSON.stringify(hookPayload(host, 'orca orchestration send --chat=new --type handoff --to "bot:Test Desk"')),
+    )
+    expect(self.out).toContain("deny")
+  })
+
+  test(host + " reports a broken hook payload and denies protected calls with a broken bot file", () => {
+    const bad = hook(host, "bad-json")
+    expect(bad.code).toBe(1)
+    expect(bad.err).toContain("could not read")
+    writeFileSync(join(home, "bot.json"), "{}")
+    const result = hook(host, JSON.stringify(hookPayload(host, "orca bot item add --title hello")))
+    expect(result.code).toBe(0)
+    expect(result.out).toContain("cannot verify bot.json")
+    expect(hook(host, JSON.stringify(hookPayload(host, "orca bot reply --text hello"))).code).toBe(0)
+  })
+}
+
+test("advisory hooks do not infer an Orca chat, and use each host's context output", () => {
+  for (const host of hosts) {
+    const event = host === "antigravity" ? { hookEventName: "SessionStart" } : { hook_event_name: "UserPromptSubmit" }
+    const result = JSON.parse(hook(host, JSON.stringify(event)).out)
+    expect(JSON.stringify(result)).toContain("rename --title")
+    expect(result[host === "antigravity" ? "injectSteps" : "hookSpecificOutput"]).toBeDefined()
+  }
+})
+
+function install(...options: string[]) {
+  const path = join(fixture, "checkout", "skills", "topic-chat", "scripts", "install.ts")
+  return Bun.spawnSync([bun, path, "--bot", "test-id", "--bots-root", root, ...options], {
+    cwd: fixture,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+}
+
+function setupCheckout() {
+  const checkout = join(fixture, "checkout")
+  const skill = join(checkout, "skills", "topic-chat")
+  mkdirSync(skill, { recursive: true })
+  cpSync(join(here, "../scripts"), join(skill, "scripts"), { recursive: true })
+  expect(Bun.spawnSync(["git", "init", "-q", checkout]).exitCode).toBe(0)
+}
+
+test("installer previews, merges, backs up, reinstalls and uninstalls three host configurations", () => {
+  setupCheckout()
+  const config = join(home, "topic-chat.json")
+  const claude = join(home, ".claude/settings.json")
+  const codex = join(home, ".codex/hooks.json")
+  const agy = join(home, ".agents/hooks.json")
+  const other = { matcher: "Bash", hooks: [{ type: "command", command: "echo existing" }] }
+  const existing = [
+    [claude, { permissions: { allow: ["Read"] }, hooks: { PreToolUse: [other] } }],
+    [codex, { description: "Existing hook", hooks: { Stop: [other] } }],
+    [agy, { existing: { enabled: false, PreToolUse: [other] } }],
+  ] as const
+  for (const [file, body] of existing) {
+    mkdirSync(join(file, ".."), { recursive: true })
+    writeFileSync(file, JSON.stringify(body))
+  }
+  writeFileSync(config, JSON.stringify({ titleFormat: "開発 {topic}", unknown: "keep" }))
+  for (const name of ["AGENTS.md", "CLAUDE.md", "SOUL.md"]) writeFileSync(join(home, name), "keep")
+  const before = readFileSync(join(home, "bot.json"), "utf8")
+
+  const preview = install("--dry-run", "--prompt-reminder")
+  expect(preview.exitCode).toBe(0)
+  expect(preview.stdout.toString()).toContain("+++")
+  expect(JSON.parse(readFileSync(claude, "utf8"))).toEqual(existing[0][1])
+  expect(readdirSync(join(home, ".claude"))).toHaveLength(1)
+  const initial = install("--prompt-reminder")
+  expect(initial.stderr.toString()).toBe("")
+  expect(initial.exitCode).toBe(0)
+  expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({
+    titleFormat: "開発 {topic}",
+    unknown: "keep",
+    maxTitle: 40,
+    preSendCheck: [],
+  })
+  for (const [file, body] of existing) {
+    const directory = join(file, "..")
+    const backup = readdirSync(directory).find(name => name.endsWith(".bak"))
+    expect(backup).toBeDefined()
+    expect(JSON.parse(readFileSync(join(directory, backup!), "utf8"))).toEqual(body)
+    const stored = JSON.parse(readFileSync(file, "utf8"))
+    const hookSet = file === agy ? stored["dotagents-topic-chat"] : stored.hooks
+    const handler = hookSet.PreToolUse.at(-1).hooks.at(-1)
+    const shell = Bun.spawnSync(["sh", "-c", handler.command], {
+      stdin: Buffer.from(
+        JSON.stringify(
+          hookPayload(
+            file === agy ? "antigravity" : file === codex ? "codex" : "claude",
+            "orca chat rename --name any",
+          ),
+        ),
+      ),
+      stdout: "pipe",
+    })
+    expect(shell.exitCode).toBe(0)
+    expect(shell.stdout.toString()).toContain("deny")
+  }
+  expect(install("--prompt-reminder").stdout.toString()).toContain("No changes.")
+  expect(install("--uninstall", "--dry-run").exitCode).toBe(0)
+  expect(install("--uninstall").exitCode).toBe(0)
+  expect(install("--uninstall").stdout.toString()).toContain("No changes.")
+  for (const [file, body] of existing) expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(body)
+  for (const name of ["AGENTS.md", "CLAUDE.md", "SOUL.md"]) expect(readFileSync(join(home, name), "utf8")).toBe("keep")
+  expect(readFileSync(join(home, "bot.json"), "utf8")).toBe(before)
+})
+
+test("installer refuses symlinks before touching any configuration", () => {
+  setupCheckout()
+  const outside = join(fixture, "outside")
+  mkdirSync(outside)
+  symlinkSync(outside, join(home, ".codex"))
+  const result = install()
+  expect(result.exitCode).toBe(2)
+  expect(result.stderr.toString()).toContain("symlink")
+  expect(readdirSync(outside)).toEqual([])
+  expect(existsSync(join(home, "topic-chat.json"))).toBe(false)
+  expect(existsSync(join(home, ".claude/settings.json"))).toBe(false)
+})
