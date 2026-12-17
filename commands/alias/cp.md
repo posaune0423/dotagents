@@ -1,3 +1,3 @@
 # Commit & Push
 
-commit all changes and push to the remote branch
+Stage intended changes (excluding untracked secrets or unrelated files), commit per `commit-style`, and push to the remote branch.

@@ -93,7 +93,7 @@ dotenvx run -f .env.development -f .env.local -- npm run dev
 
 private key が漏洩疑いになったとき、または定期的な rotation 時の手順。`dotenvx rotate` で新しい keypair を生成し、対象ファイルを再暗号化する。
 
-**順序が最重要**: CI secret を **先に** 新 key に更新してから、新暗号文を merge する。逆だと旧 key で新暗号文を復号しようとして prod が落ちる。
+CI secret を先に新 key に更新してから、新暗号文を merge する。逆だと旧 key で新暗号文を復号しようとして prod が落ちる。
 
 ```bash
 # 1. 作業ブランチ + 旧 key 退避
@@ -110,9 +110,9 @@ NEW_PRIV=$(dotenvx get DOTENV_PRIVATE_KEY_PRODUCTION -f .env.keys)
 # 4. CI secret を新 key に更新（merge より先）
 gh secret set DOTENV_PRIVATE_KEY_PRODUCTION --body "$NEW_PRIV" --env production
 
-# 5. 新暗号文を commit + merge + deploy
+# 5. 新暗号文を commit・push して PR を作成（レビュー後に merge・deploy）
 git add .env.production && git commit -m "chore: rotate production dotenv key"
-git push && gh pr create --fill && gh pr merge --squash --auto
+git push -u origin HEAD
 
 # 6. クリーンアップ
 unset OLD_PRIV; set -o history
@@ -121,7 +121,7 @@ unset OLD_PRIV; set -o history
 **漏洩時の追加対応**:
 
 - git 履歴に残る旧暗号文は過去の旧 key で復号可能なまま。key ローテだけでは不十分
-- 暗号化されていた値自体（DB password、API key 等）も **並行して再発行** 必須
+- 暗号化されていた値自体（DB password、API key 等）も並行して再発行する（旧 key での復号リスクを断つため）
 - 履歴からの完全除去が必要なら `git filter-repo` を使うが、force push 影響が大きいので慎重に
 
 **ダウンタイム回避**: 一時的に `DOTENV_PRIVATE_KEY_PRODUCTION` と `DOTENV_PRIVATE_KEY_PRODUCTION_NEW` を並行保持し、デプロイ成功後に旧を削除する blue-green 運用も可。

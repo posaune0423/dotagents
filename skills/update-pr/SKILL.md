@@ -12,7 +12,7 @@ The current branch is $`git branch --show-current`.
 
 **Existing PR:** $`gh pr view --json number,title,url --jq '"#\(.number): \(.title) - \(.url)"' 2>/dev/null || echo "None"`
 
-Follow these steps (CI monitoring matches `create-pr`).
+Set `CREATE_PR_SKILL_DIR` to the absolute directory of the sibling `create-pr` skill (adjacent to the loaded copy of this `SKILL.md`), keeping the working directory in the target repository. Do not assume the repository has `.agents/skills/`.
 
 **Review comments:** Use **`skills/resolve-review-comments/SKILL.md`** as the dedicated playbook for triaging and implementing reviewer/bot feedback. Use **Phase 3** below mainly for **CI failures, merge conflicts, and polling**—do not collapse “update PR” into CI-only fixes.
 
@@ -20,7 +20,7 @@ Follow these steps (CI monitoring matches `create-pr`).
 
 ```bash
 # List open PRs for current branch
-gh pr list --head $(git branch --show-current)
+gh pr list --head "$(git branch --show-current)"
 
 # Or get PR details by number
 gh pr view <PR_NUMBER>
@@ -28,7 +28,7 @@ gh pr view <PR_NUMBER>
 
 ## Phase 2: Fetch context & address feedback
 
-1. Open **`skills/resolve-review-comments/SKILL.md`** and run **Phases 1–5** there (collect comments, triage, implement, quality gate, push, optional replies).
+1. Open **`skills/resolve-review-comments/SKILL.md`** and run its workflow (collect comments, triage, implement, verify, resolve threads, confirm CI).
 
 2. Quick context (still useful before or during that skill):
 
@@ -37,15 +37,15 @@ gh pr view <PR_NUMBER> --comments
 gh pr diff <PR_NUMBER>
 ```
 
-3. Stage/commit conventions are defined in the resolve-review-comments skill; typical flow:
+3. Commit fixes per `rules/commit-style.mdc` (Conventional Commits) and push:
 
 ```bash
 git add -u
-git commit -m "address review: <brief description>"
+git commit -m "fix(<scope>): <brief description>"
 git push
 ```
 
-4. When the changes alter what the PR does, rewrite the body per `create-pr` step 2 (repository template, else its default) and save it with `bash "$CREATE_PR_SKILL_DIR/scripts/pr-body-update.sh" --file <file>`, where `CREATE_PR_SKILL_DIR` is the loaded create-pr skill's directory and the working directory stays in the target repository.
+4. When the changes alter what the PR does, rewrite the body per `create-pr` step 2 (repository template, else its default) and save it with `bash "$CREATE_PR_SKILL_DIR/scripts/pr-body-update.sh" --file <file>`.
 
 ### Optional: reply or re-request review
 
@@ -57,8 +57,6 @@ gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments/<COMMENT_ID>/replies \
   -f body="Done - updated the implementation as suggested"
 ```
 
-Or use the GitHub web interface for complex discussions.
-
 ```bash
 # Re-request review from specific reviewers
 gh pr edit <PR_NUMBER> --add-reviewer <username>
@@ -66,10 +64,10 @@ gh pr edit <PR_NUMBER> --add-reviewer <username>
 
 ### Optional: keep assignees/labels in sync with create-pr defaults
 
-After pushing, if the PR should match `./.agents/skills/create-pr/pr-defaults.env`:
+After pushing, if the PR should match `$CREATE_PR_SKILL_DIR/pr-defaults.env`:
 
 ```bash
-./.agents/skills/create-pr/scripts/pr-meta-sync.sh
+bash "$CREATE_PR_SKILL_DIR/scripts/pr-meta-sync.sh"
 ```
 
 ## Phase 3: Monitor CI and address issues
@@ -78,23 +76,17 @@ Note: Keep commands CI-safe and avoid interactive `gh` prompts. Ensure `GH_TOKEN
 
 1. Watch CI status and feedback using the polling script (instead of running `gh` in a loop):
 
-- Run `./.agents/skills/create-pr/scripts/poll-pr.sh --triage-on-change --exit-when-green` (polls every 15s for 10 mins).
-- If checks fail, use `gh pr checks` or `gh run list` to find the failing run id, then:
-  - Fetch the failed check logs using `gh run view <run-id> --log-failed`
-  - Analyze the failure and fix the issue
-  - Commit and push the fix
-  - Continue polling until all checks pass
+- Run `bash "$CREATE_PR_SKILL_DIR/scripts/poll-pr.sh" --triage-on-change --exit-when-green` (polls every 15s for 10 mins).
+- If checks fail, find the failing run ID with `gh pr checks` or `gh run list`, inspect `gh run view <run-id> --log-failed`, fix the root cause, commit, push, and poll again.
 
 2. Check for merge conflicts:
 
-- Run `git fetch origin main && git merge origin/main`
-- If conflicts exist, resolve them sensibly
-- Commit the merge resolution and push
-- Re-run the polling step above if CI re-ran
+- Run `git fetch origin main && git merge origin/main`.
+- If conflicts exist, resolve them, commit, push, and re-run polling if CI re-ran.
 
 3. Use the polling script output to notice new reviews and comments (avoid direct polling via `gh`):
 
-- If you need a full snapshot, run `./.agents/skills/create-pr/scripts/triage-pr.sh` once.
+- If you need a full snapshot, run `bash "$CREATE_PR_SKILL_DIR/scripts/triage-pr.sh"` once.
 - When new review items appear, return to **Phase 2** and **`skills/resolve-review-comments/SKILL.md`** before assuming the PR is done.
 - Alternate **resolve-review-comments** passes with CI polling until checks are green **and** actionable review threads are cleared (or explicitly deferred with the user).
 
@@ -115,40 +107,14 @@ After a successful merge, check if we're in a git worktree:
   3. Run every later command against the captured path (`git -C "$MAIN_WORKTREE" ...`); a shell `cd` does not persist between tool calls.
 - **If not in a worktree**: Switch back to main with `git checkout main && git pull`
 
-## Handling common review requests
-
-### "Please add tests"
-
-1. Identify the appropriate test locations in the repo
-2. Add test cases covering the new functionality
-3. Run the project's test command when defined (e.g. `bun test`) to verify
-
-### "Update types"
-
-1. Run the project's typecheck/build command
-2. Update type definitions as needed
-3. Ensure no type errors remain
-
-### "Fix lint issues"
-
-Run the repo's format/lint commands (e.g. `bun run format` / `bun run lint`, and `bun run check` when a single gate is preferred).
-
-### "Update snapshots"
-
-Follow the project's snapshot update workflow and commit updated artifacts.
-
 ## Squashing commits (if requested)
 
-If the reviewer asks to squash commits:
+Do not run `git rebase -i`, because an agent cannot drive an interactive editor. Confirm with the user before rewriting published history, then squash non-interactively against the merge-base:
 
 ```bash
-# Interactive rebase to squash
-git rebase -i origin/main
-
-# In the editor, change 'pick' to 'squash' for commits to combine
-# Save and edit the combined commit message
-
-# Force push (safe for PR branches)
+git fetch origin main
+git reset --soft "$(git merge-base HEAD origin/main)"
+git commit -m "<type>(<scope>): <subject>"
 git push --force-with-lease
 ```
 
@@ -163,17 +129,3 @@ Report to the user:
 - Cleanup status (worktree removed or branch switched) if you merged
 
 If any step fails in a way you cannot resolve, ask the user for help.
-
-## Example workflow
-
-```bash
-# 1. Follow skills/resolve-review-comments/SKILL.md (includes fetching comments + implementing)
-
-# 2. Commit and push
-git add -u
-git commit -m "address review: add error handling for edge case"
-git push
-
-# 3. Watch CI and triage (same as create-pr); if new comments appear, re-run resolve-review-comments
-./.agents/skills/create-pr/scripts/poll-pr.sh --triage-on-change --exit-when-green
-```

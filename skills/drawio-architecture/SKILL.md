@@ -28,7 +28,7 @@ description: Draw.io（diagrams.net）でシステム全体の構成図を作成
 - 色に加え、形、枠見出し、配置のいずれかでも見分けられるようにする。ロゴは製品の識別に、汎用アイコンは役割の識別に使う。例示したロゴの数が対応範囲に見える場合は「例」と添える。
 - 位置や形、矢印から読み取れることは省く。ラベルは短い役割名を基本にし、入力と出力の関係が伝わりにくい場合だけ説明を1行添える。
 - 箱の左端、タイトルの基線、内側の余白、矢印の通り道を揃える。文字サイズを下げる前に文を縮めるか箱を広げる。
-- 明るいページでも暗いページでも読めるように、色は既定値に任せない。`mxGraphModel` に `background` を指定する。文字を持つ図形には `fillColor` と `fontColor` を、矢印には `strokeColor` を、矢印のラベルには `labelBackgroundColor` を必ず組で書く。文字と背景の組は 4.5:1 以上、ページに直接乗る線は白（#ffffff）と黒（#0d1117）の両方に対して 3:1 以上にする。配色例と理由は [diagram-contrast](../diagram-contrast/SKILL.md) にある。
+- 明るいページでも暗いページでも読めるように、色は既定値に任せない。`mxGraphModel` に `background` を指定する。文字を持つ図形には `fillColor` と `fontColor` を、矢印には `strokeColor` を、矢印のラベルには `labelBackgroundColor` を組で書く。文字と背景の組は 4.5:1 以上、ページに直接乗る線は白（#ffffff）と黒（#0d1117）の両方に対して 3:1 以上にする。配色例と理由は [diagram-contrast](../diagram-contrast/SKILL.md) にある。
 - 角丸の枠と色付きヘッダーには、ひとつのネイティブな swimlane を使う。ヘッダー色は `fillColor`、本文色は `swimlaneFillColor`。角丸枠に四角い塗りを重ねると、拡大時に上の角がはみ出す。[編集できるカード見本](assets/runtime-card.drawio)を複製すれば、枠・見出し・本文を個別に編集できる。
 
 ## レビューに渡す

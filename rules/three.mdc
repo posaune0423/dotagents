@@ -6,19 +6,19 @@ alwaysApply: false
 
 # React Three Fiber Rules (TSX)
 
-最重要だけを短い命令に。R3F利用時は本リストを厳守。
+R3F（React Three Fiber）実装時の描画・パフォーマンス指針。
 
 ## 1. Canvas とレンダリング
 
 - Canvasは既定で省電力化: `<Canvas frameloop="demand" dpr={[1,1.5]}>`
 - 常時アニメが必要な時のみ `frameloop="always"` を使う
-- 重い内容は必ず `<Suspense fallback={null}>` で包む
+- 重い内容は `<Suspense fallback={null}>` で包む（読み込み中にキャンバス全体をブロックしないため）
 - Dev時のみ `<Perf />`, `<AdaptiveDpr />`, `<AdaptiveEvents />` を使い、Prodではオフ
 
 ## 2. invalidate とコントロール
 
 - Dreiのコントロールを優先採用（自動で `invalidate` 連携）
-- React外でthreeオブジェクトを直接変更したら `invalidate()` を必ず呼ぶ
+- React外でthreeオブジェクトを直接変更したら `invalidate()` を呼ぶ（demandモードでは自動再描画されないため）
 - demandモードで同期アニメ開始時は「先に `invalidate()`、次フレームで開始」
 
 ## 3. オブジェクトの再利用とプロップ
@@ -53,13 +53,13 @@ alwaysApply: false
 
 ## 8. useFrame とアニメ
 
-- `useFrame` 内で割り当て禁止（new生成・配列作成NG）
+- `useFrame` 内でオブジェクトを割り当てない（毎フレームの `new` や配列生成はGCによるフレーム落ちを招くため）
 - demandモードでの動作は「必要時だけ `invalidate()`」で描画
 - アイドル時は更新停止。条件付きでフレーム処理を実行
 
 ## 9. イベントと回帰制御
 
-- 高頻度イベントは必ずデバウンス/スロットル
+- 高頻度イベントはデバウンスまたはスロットルする（フレーム落ちを防ぐため）
 - 重処理中は `regress()` で一時的に品質低下→負荷回復で戻す
 - `<AdaptiveDpr />` と組み合わせて動的に解像度を下げる
 
