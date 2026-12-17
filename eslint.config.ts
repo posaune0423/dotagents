@@ -1,9 +1,11 @@
 import { includeIgnoreFile } from "@eslint/config-helpers"
 import js from "@eslint/js"
 import prettier from "eslint-config-prettier"
+import { defineConfig } from "eslint/config"
 import path from "node:path"
+import tseslint from "typescript-eslint"
 
-export default [
+export default defineConfig([
   // Skills that other tools write into skills/ are gitignored; lint only what this repo owns.
   includeIgnoreFile(path.join(import.meta.dirname, ".gitignore"), { gitignoreResolution: true }),
   {
@@ -26,6 +28,10 @@ export default [
   {
     files: ["**/*.{js,mjs,cjs,ts,mts,cts}"],
     ...js.configs.recommended,
+  },
+  {
+    files: ["bots/**/*.ts"],
+    extends: [tseslint.configs.recommended],
   },
   {
     // Skill scripts are Node CLIs. `document` and `Event` are here because Playwright
@@ -70,4 +76,4 @@ export default [
     },
   },
   prettier,
-]
+])

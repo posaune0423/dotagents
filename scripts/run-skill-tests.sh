@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run every tracked skill test (skills/<name>/tests/*.test.{sh,mjs}).
+# Run tracked shared skills, bot-only skills and their distribution tests.
 # Each skill owns its tests; untracked local skills are skipped so they never block CI.
 set -euo pipefail
 
@@ -13,7 +13,9 @@ while IFS= read -r test_file; do
 	*.sh) shell_tests+=("${test_file}") ;;
 	*.mjs) node_tests+=("${test_file}") ;;
 	esac
-done < <(git ls-files 'skills/*/tests/*.test.sh' 'skills/*/tests/*.test.mjs')
+done < <(git ls-files 'skills/*/tests/*.test.sh' 'skills/*/tests/*.test.mjs' \
+	'bots/skills/*/tests/*.test.sh' 'bots/skills/*/tests/*.test.mjs' \
+	'bots/tests/*.test.sh' 'bots/tests/*.test.mjs')
 
 if ((${#shell_tests[@]} + ${#node_tests[@]} == 0)); then
 	echo "FAIL: no skill tests found" >&2

@@ -294,6 +294,8 @@ validate_agent_file() {
 verify_links() {
 	local rc=0
 	local f
+	local skill
+	local bot_skills target
 	local count=0
 	local valid=0
 
@@ -315,6 +317,25 @@ verify_links() {
 	check_repo_bridge "${EXPECTED_ROOT}/gemini/GEMINI.md" "../codex/AGENTS.md" || rc=1
 
 	shopt -s nullglob
+	for f in "${EXPECTED_ROOT}/bots/skills"/*/SKILL.md; do
+		skill="${f%/SKILL.md}"
+		skill="${skill##*/}"
+		if [[ -e "${EXPECTED_ROOT}/skills/${skill}" || -L "${EXPECTED_ROOT}/skills/${skill}" ]]; then
+			echo "INVALID: bot-only skill ${skill} is present in the global skills catalog" >&2
+			rc=1
+		fi
+	done
+	if [[ -d "${EXPECTED_ROOT}/bots/skills" ]]; then
+		bot_skills="$(cd -- "${EXPECTED_ROOT}/bots/skills" && pwd -P)"
+		for f in "${EXPECTED_ROOT}/skills"/*; do
+			[[ -L "${f}" && -d "${f}" ]] || continue
+			target="$(cd -- "${f}" && pwd -P)"
+			if [[ "${target}" == "${bot_skills}" || "${target}" == "${bot_skills}/"* ]]; then
+				echo "INVALID: bot-only skill exposed by ${f} -> ${target}" >&2
+				rc=1
+			fi
+		done
+	fi
 	for f in "${HOME}/.claude/agents"/*.md; do
 		count=$((count + 1))
 		if validate_agent_file "${f}"; then
