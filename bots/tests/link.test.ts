@@ -120,3 +120,16 @@ test("refuses to install persistent links from a linked checkout", () => {
   expect(result.stderr.toString()).toContain("main dotagents checkout")
   expect(existsSync(join(home, "skills"))).toBe(false)
 })
+
+test("defaults to ~/.orca/bots, not Orca's app data folder", () => {
+  const fakeHome = join(fixture, "user home")
+  const appData = join(fixture, "app data")
+  mkdirSync(join(fakeHome, ".orca"), { recursive: true })
+  symlinkSync(root, join(fakeHome, ".orca/bots"))
+  mkdirSync(appData)
+  const result = Bun.spawnSync([process.execPath, join(checkout, "bots/scripts/link.ts"), "install", "--dry-run"], {
+    env: { ...process.env, HOME: fakeHome, ORCA_USER_DATA_PATH: appData },
+  })
+  expect(result.exitCode).toBe(0)
+  expect(result.stdout.toString()).toContain("example-private")
+})

@@ -209,9 +209,7 @@ async function main() {
     return
   }
   requireMainCheckout()
-  const root = realpathSync(
-    values["bots-root"] ?? join(process.env.ORCA_USER_DATA_PATH || join(homedir(), ".orca"), "bots"),
-  )
+  const root = realpathSync(values["bots-root"] ?? join(homedir(), ".orca", "bots"))
   const homes = targets.map(target => botHome(root, target.id))
   for (const [index, target] of targets.entries()) {
     const changed = await processBot(homes[index], target, action, values["dry-run"] ?? false)

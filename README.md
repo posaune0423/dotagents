@@ -163,7 +163,7 @@ just link-project /path/to/your-project
 }
 ```
 
-メインチェックアウトから実行します。既定の検索先は `~/.orca/bots` です。`ORCA_USER_DATA_PATH` を設定している場合はその配下の `bots` を使います。個別の環境は `--bots-root /path/to/bots` で指定できます。
+メインチェックアウトから実行します。既定の検索先は Orca が bot 家を置く `~/.orca/bots` です（Orca のアプリデータ `ORCA_USER_DATA_PATH` とは別の場所です）。個別の環境は `--bots-root /path/to/bots` で指定できます。
 
 ```sh
 just plan-bot-skills --bot '<bot id>'

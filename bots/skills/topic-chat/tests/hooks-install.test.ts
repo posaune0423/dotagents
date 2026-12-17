@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
+import { stableBun } from "../scripts/install"
 import { hosts, type Host } from "../scripts/policy"
 
 const bun = process.execPath
@@ -250,4 +251,13 @@ test("installer refuses symlinks before touching any configuration", () => {
   expect(existsSync(join(home, "topic-chat.json"))).toBe(false)
   expect(existsSync(join(home, ".claude/settings.json"))).toBe(false)
   expect(existsSync(join(home, "skills/topic-chat"))).toBe(false)
+})
+
+test("hooks call a version-free mise Bun path when one exists", () => {
+  const pinned = "/u/.local/share/mise/installs/bun/1.4.4/bin/bun"
+  const latest = "/u/.local/share/mise/installs/bun/latest/bin/bun"
+  expect(stableBun(pinned, path => path === latest)).toBe(latest)
+  expect(stableBun(pinned, () => false)).toBe(pinned)
+  expect(stableBun(latest, () => true)).toBe(latest)
+  expect(stableBun("/opt/homebrew/bin/bun", () => true)).toBe("/opt/homebrew/bin/bun")
 })
