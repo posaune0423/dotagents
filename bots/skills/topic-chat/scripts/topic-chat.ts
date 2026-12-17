@@ -69,14 +69,22 @@ async function open(orca: Orca, args: string[]) {
     const journal = new Journal(orca.home)
     const briefHash = digest(brief)
     const titleHash = digest(title)
-    const topicHash = linkHash ?? digest(titleKey(title))
+    const normalizedTitle = titleKey(title)
+    const topicHash = linkHash ?? digest(normalizedTitle)
     const run = activity.runs.find(run => run.chatId === self.id)
     const source = event ? ["event", event] : selfKind === "run" && run ? ["run", run.id] : ["chat", self.id, briefHash]
-    const key = digest(JSON.stringify([...source, linkHash ?? titleKey(title)]))
-    let entry = journal.data.sends[key]
+    const key = digest(JSON.stringify([...source, linkHash ?? (event ? null : normalizedTitle)]))
+    const legacyKey = event && !linkHash ? digest(JSON.stringify([...source, normalizedTitle])) : undefined
+    const sends = journal.data.sends
+    let entry = sends[key] ?? (legacyKey ? sends[legacyKey] : undefined)
 
     if (entry && (entry.caller !== self.id || entry.brief !== briefHash || entry.title !== titleHash)) {
       throw new Error("This event already has a send. Use the original chat, title and brief to check its delivery.")
+    }
+    if (entry && legacyKey && !sends[key]) {
+      sends[key] = entry
+      delete sends[legacyKey]
+      journal.save()
     }
 
     const linkedIds = new Set(linked.map(item => item.chat.id))
@@ -176,7 +184,7 @@ async function open(orca: Orca, args: string[]) {
         topic: topicHash,
         before: existing ? [] : chats.map(chat => chat.id),
       }
-      journal.data.sends[key] = entry
+      sends[key] = entry
       journal.save()
       await deliver(orca, entry.target, entry.request, title, brief)
       entry.phase = "sent"

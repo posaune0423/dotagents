@@ -93,12 +93,35 @@ test("parallel calls open one final-titled tab and never deliver the same event 
   expect(journal).not.toContain("event-1")
 })
 
-test("a delivered event ID refuses changed title or brief", async () => {
+for (const link of [url, undefined]) {
+  test(`a delivered ${link ? "linked" : "unlinked"} event refuses changes to its title or brief`, async () => {
+    const args = ["--event-id", "event-1"]
+    expect((await open("検索", link, args)).code).toBe(0)
+    expect((await open("別のタイトル", link, args)).code).toBe(2)
+    writeFileSync(brief, "A different brief")
+    expect((await open("検索", link, args)).code).toBe(2)
+    expect(data().sends).toHaveLength(1)
+  })
+}
+
+test("one explicit event can route independent links", async () => {
   const args = ["--event-id", "event-1"]
-  expect((await open("検索", url, args)).code).toBe(0)
-  expect((await open("別のタイトル", url, args)).code).toBe(2)
-  writeFileSync(brief, "A different brief")
-  expect((await open("検索", url, args)).code).toBe(2)
+  expect((await open("検索", undefined, args)).code).toBe(0)
+  expect((await open("請求", url, args)).code).toBe(0)
+  expect((await open("通知", otherUrl, args)).code).toBe(0)
+  expect(data().sends).toHaveLength(3)
+})
+
+test("a retry using the original title keeps an unlinked receipt from the previous journal format", async () => {
+  const args = ["--event-id", "event-1"]
+  expect((await open("検索", undefined, args)).out).toContain("SENT chat:topic-0")
+  const statePath = join(home, ".topic-chat-state.json")
+  const state = JSON.parse(readFileSync(statePath, "utf8"))
+  const oldKey = new Bun.CryptoHasher("sha256").update('["event","event-1","検索"]').digest("hex")
+  writeFileSync(statePath, JSON.stringify({ ...state, sends: { [oldKey]: Object.values(state.sends)[0] } }))
+
+  expect((await open("検索", undefined, args)).out).toContain("SENT chat:topic-0")
+  expect((await open("別のタイトル", undefined, args)).code).toBe(2)
   expect(data().sends).toHaveLength(1)
 })
 

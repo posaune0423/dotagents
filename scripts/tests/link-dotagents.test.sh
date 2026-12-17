@@ -180,11 +180,20 @@ assert_link "${WORKTREE_HOME}/.agents/skills" "${FIXTURE_MAIN_CANONICAL}/skills"
 [[ ! -e "${WORKTREE_HOME}/.agents/skills/private-fixture" ]] || fail "global link exposed a bot-only skill"
 HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify
 
-ln -s ../bots/skills/private-fixture "${FIXTURE_MAIN}/skills/private-fixture"
+ln -s bots/skills/private-fixture "${FIXTURE_MAIN}/indirect"
+ln -s ../indirect "${FIXTURE_MAIN}/skills/alias"
+if HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify >"${TEST_ROOT}/private-alias.log" 2>&1; then
+	fail "global verifier did not detect an alias to a bot-only skill"
+fi
+rg -F "skills/alias" "${TEST_ROOT}/private-alias.log"
+assert_link "${FIXTURE_MAIN}/skills/alias" "../indirect"
+rm -- "${FIXTURE_MAIN}/skills/alias"
+
+ln -s ../missing "${FIXTURE_MAIN}/skills/private-fixture"
 if HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify >"${TEST_ROOT}/private-leak.log" 2>&1; then
 	fail "global verifier did not detect a bot-only skill"
 fi
 rg -F "bot-only skill" "${TEST_ROOT}/private-leak.log"
-assert_link "${FIXTURE_MAIN}/skills/private-fixture" "../bots/skills/private-fixture"
+assert_link "${FIXTURE_MAIN}/skills/private-fixture" "../missing"
 
 echo "PASS: managed global agent links"

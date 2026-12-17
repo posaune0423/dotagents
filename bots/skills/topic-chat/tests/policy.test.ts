@@ -37,6 +37,15 @@ test("command and env wrappers recognize their own options and separator", () =>
   expect(commandTargets("env -- printf '%s' 'orca bot item add'")).toEqual([])
 })
 
+test("shell and env assignments retain Orca command position", () => {
+  const add = "orca bot item add --title x"
+  for (const prefix of ["", "FOO=1 ", 'FOO="one two" _BAR= ', "env FOO=1 ", 'env -u OLD -- "FOO=one two" ']) {
+    expect(commandTargets(prefix + add)).toEqual(["item"])
+  }
+  expect(commandTargets("'FOO=1' " + add)).toEqual([])
+  expect(commandTargets("env FOO=1 orca bot reply --text 'orca bot item add'")).toEqual([])
+})
+
 test("bare brace groups and time prefixes retain command position", () => {
   expect(commandTargets("{ orca bot item add --title x; }")).toEqual(["item"])
   expect(commandTargets("time -p { command -- orca bot item add --title x; }")).toEqual(["item"])

@@ -80,7 +80,8 @@ export function linkKey(input: string): string {
   return url.origin + path + url.search + url.hash
 }
 
-type ShellWord = { value: string; bare: boolean }
+type ShellWord = { value: string; bare: boolean; assignment: boolean }
+const assignmentPrefix = /^[A-Za-z_][A-Za-z0-9_]*=/u
 
 // Redirect operands and heredoc contents never become executable command words.
 function shellCommands(input: string): ShellWord[][] {
@@ -90,6 +91,7 @@ function shellCommands(input: string): ShellWord[][] {
   let words: ShellWord[] = []
   let word = ""
   let bare = true
+  let assignment = false
   let started = false
   let quote = ""
   let redirect: string | undefined
@@ -97,10 +99,11 @@ function shellCommands(input: string): ShellWord[][] {
   function flushWord() {
     if (!started) return
     if (redirect === "<<" || redirect === "<<-") heredocs.push({ end: word, tabs: redirect === "<<-" })
-    if (!redirect) words.push({ value: word, bare })
+    if (!redirect) words.push({ value: word, bare, assignment })
     redirect = undefined
     word = ""
     bare = true
+    assignment = false
     started = false
   }
 
@@ -129,6 +132,7 @@ function shellCommands(input: string): ShellWord[][] {
       if (/^\d+$/u.test(word)) {
         word = ""
         bare = true
+        assignment = false
         started = false
       }
       flushWord()
@@ -157,6 +161,7 @@ function shellCommands(input: string): ShellWord[][] {
     } else if (/\s/u.test(char)) {
       flushWord()
     } else {
+      if (char === "=" && bare && assignmentPrefix.test(word + char)) assignment = true
       word += char
       started = true
     }
@@ -216,8 +221,8 @@ const shellPrefixes = new Set(["{", "!", "then", "do", "else", "if"])
 function commandPosition(words: ShellWord[]): number {
   let index = 0
   for (let word = words[index]; word; word = words[index]) {
-    const { value, bare } = word
-    if (/^[A-Za-z_]\\w*=/u.test(value) || (bare && shellPrefixes.has(value))) {
+    const { value, bare, assignment } = word
+    if (assignment || (bare && shellPrefixes.has(value))) {
       index++
     } else if (value === "command" || value === "exec" || (bare && value === "time")) {
       index++
@@ -232,6 +237,7 @@ function commandPosition(words: ShellWord[]): number {
         else break
       }
       if (words[index]?.value === "--") index++
+      while (assignmentPrefix.test(words[index]?.value ?? "")) index++
     } else {
       break
     }
