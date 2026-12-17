@@ -51,7 +51,7 @@ hook はシェルツールの直接実行に効く誤操作防止策。別スク
 
 ## 導入と解除
 
-macOS または Linux で Bun と Orca CLI を使う。オーナーが承認した bot の ID と利用ホストを宣言に追加し、メインの dotagents チェックアウトで[bot 専用スキルの導入手順](../../../README.md#orca-bot-専用スキル)に従う。初期状態の宣言に登録済みの bot はない。
+macOS または Linux で Bun と Orca CLI を使う。オーナーが承認した bot の ID と利用ホストを宣言に追加し、メインの dotagents チェックアウトで[bot 専用スキルの導入手順](../../../README.md#orca-bot-専用スキル)に従う。試験導入の3体を宣言に登録済み。別アカウントで動く bot はその bot 自身が導入する。
 
 導入すると bot 家の `skills/topic-chat` がメインチェックアウトの `bots/skills/topic-chat` を指す。Orca が `.claude/skills` や `.agents/skills` を bot 家の `skills` にリンクしている場合はそのリンクを使う。通常のディレクトリの場合は、管理するスキルだけをそこにもリンクする。hook の既存キーを保って設定を原子的に更新し、変更前のファイルは隣の `*.bak` に保存する。
 
