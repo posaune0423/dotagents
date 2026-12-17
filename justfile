@@ -40,7 +40,7 @@ test-hooks:
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
 
-# Run every tracked skill's own tests (skills/<name>/tests)
+# Run tracked shell, Node.js and Python skill tests (skills/<name>/tests)
 test-skills:
     ./scripts/run-skill-tests.sh
 

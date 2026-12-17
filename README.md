@@ -70,7 +70,7 @@ Claude Code は各マシン・プロファイルで `/plugin` → **Marketplaces
 
 新規セッションでは Claude Code の `/pstack-orca:poteto-mode`、Codex の `$pstack-orca:poteto-mode`、Antigravity の `/poteto-mode` を使います。`setup-pstack` も同じ形式で呼び出せます。モデルの役割設定はプロジェクトの `.pstack/models.json` が優先され、ユーザー共通の設定は `~/.config/pstack-orca/models.json` に置きます。
 
-[Orca ボットの完了項目レビュー](skills/bot-self-improve/README.md) は、ボットごとの記録から検証スクリプトの再利用やスキルの変更を提案します。
+[Orca ボットの完了項目レビュー](skills/bot-self-improve/README.md) は、ボットごとの記録から検証スクリプトの再利用やスキルの変更を提案します。実行には uv と Python 3.11 以上を使います。
 
 ### Git 管理するスキル
 

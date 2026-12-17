@@ -4,12 +4,12 @@
 
 ## Mac で導入する
 
-1. Node.js 24 以上と、この変更を含む dotagents の常設チェックアウトを用意する。pstack-orca の導入手順は [dotagents の README](../../README.md#pstack-orca) を参照する。ボットと同じ個人用プロファイルで `doctor` を実行する。
+1. uv、Python 3.11 以上と、この変更を含む dotagents の常設チェックアウトを用意する。pstack-orca の導入手順は [dotagents の README](../../README.md#pstack-orca) を参照する。ボットと同じ個人用プロファイルで `doctor` を実行する。
 
    ```sh
    repo="/absolute/path/to/dotagents"
-   cli="$repo/skills/bot-self-improve/scripts/self-improve.mjs"
-   node "$cli" doctor
+   cli="$repo/skills/bot-self-improve/scripts/self-improve.py"
+   uv run --no-project --offline --no-python-downloads python -B "$cli" doctor
    ```
 
    Codex は `codex plugin list` のインストール情報と `CODEX_HOME` のキャッシュ、Claude Code は `CLAUDE_CONFIG_DIR` のユーザー登録とキャッシュ、Antigravity は `agy plugin list` が返すインストール先を確認する。Codex と Claude Code は Orca から標準のプラグイン領域へのリンクも確認する。Claude Code の登録先が選択中のプロファイルの同じ版のキャッシュと同じ実パスに解決されれば、その登録を受け入れる。照合できない外部の登録先は `registered-path-unverified` と出る。
@@ -20,8 +20,8 @@
 
    ```sh
    bot="$HOME/.orca/bots/<bot-directory>"
-   node "$cli" install --bot-home "$bot" --dry-run
-   node "$cli" install --bot-home "$bot"
+   uv run --no-project --offline --no-python-downloads python -B "$cli" install --bot-home "$bot" --dry-run
+   uv run --no-project --offline --no-python-downloads python -B "$cli" install --bot-home "$bot"
    ```
 
    `.bot-self-improve/skill` が Git 管理のスキルを指す。このリンクがボット単位の有効化設定になる。チェックアウトを移動する場合は、元のチェックアウトからロールバックしてから新しい場所で入れ直す。
@@ -30,16 +30,17 @@
 
    ```sh
    cd "$bot"
-   bot_id="$(node -p 'require("./bot.json").id')"
-   node .bot-self-improve/skill/scripts/self-improve.mjs precheck --bot-id "$bot_id" --dry-run
+   bot_id="$(uv run --no-project --offline --no-python-downloads python -B -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["id"])' bot.json)"
+   uv run --no-project --offline --no-python-downloads python -B .bot-self-improve/skill/scripts/self-improve.py precheck --bot-id "$bot_id" --dry-run
    ```
 
 4. 同じボットホームから、所有者が無効状態の定期実行を作る。例は日本時間の毎日 09:00。出力の ID を `automation_id` に入れ、`show` で対象と時刻を確認した後に有効にする。
 
    ```sh
-   node_bin="$(node -p 'process.execPath')"
+   uv_bin="$(command -v uv)"
+   python_bin="$(uv run --no-project --offline --no-python-downloads python -B -c 'import sys; print(sys.executable)')"
    orca_bin="$(command -v orca)"
-   precheck="ORCA_CLI_COMMAND='$orca_bin' '$node_bin' .bot-self-improve/skill/scripts/self-improve.mjs precheck --bot-id '$bot_id'"
+   precheck="ORCA_CLI_COMMAND='$orca_bin' '$uv_bin' run --no-project --offline --no-python-downloads --python '$python_bin' python -B .bot-self-improve/skill/scripts/self-improve.py precheck --bot-id '$bot_id'"
    orca automations create --environment local --bot "$bot_id" \
      --name "Bot self-improvement review" --trigger daily --time 09:00 --timezone Asia/Tokyo \
      --runs-in chat --results-to none --precheck "$precheck" --precheck-timeout 180 --disabled \
@@ -54,8 +55,8 @@
 5. 手動レビューや、取り込み後に起動できなかったレビューはボットホームで再開する。手動の記録を使う場合は、Home Chat に `.bot-self-improve/skill/SKILL.md` の「Manual evidence」を読むよう依頼する。
 
    ```sh
-   node .bot-self-improve/skill/scripts/self-improve.mjs run --dry-run
-   node .bot-self-improve/skill/scripts/self-improve.mjs run
+   uv run --no-project --offline --no-python-downloads python -B .bot-self-improve/skill/scripts/self-improve.py run --dry-run
+   uv run --no-project --offline --no-python-downloads python -B .bot-self-improve/skill/scripts/self-improve.py run
    ```
 
 ## 手動で記録する項目
@@ -84,8 +85,8 @@
 コマンド形からの提案を所有者が承認し、合成入力で正常系と異常系を確認して適用したら、提案の `id` と承認したスクリプトの呼び出しを記録する。スキル編集で既存スクリプトの呼び出しを加えた場合も同じ手順を使う。
 
 ```sh
-node .bot-self-improve/skill/scripts/self-improve.mjs applied \
-  --proposal jq-sort-cmp-shasum-check --script 'node checks/verify-export.mjs'
+uv run --no-project --offline --no-python-downloads python -B .bot-self-improve/skill/scripts/self-improve.py applied \
+  --proposal jq-sort-cmp-shasum-check --script 'bash checks/verify-export.sh'
 ```
 
 適用後の項目が完了したら、`precheck --bot-id "$bot_id"` で新しい証拠を取り込んでから `run` を実行する。`run` は適用日の翌 UTC 日以降の項目から、元の操作順と、指定のスクリプトに同じ2つの検証操作が続くケースを数える。比較対象が2件以上になれば、保存した基準値と手作業の割合の差を出す。日付が重なる項目、別のスクリプト、順番や結果の不明なメモから効果を推定しない。比較は完了メモで観測した手順の採用率を示す。時間短縮や品質の向上は別途検証する。
@@ -96,7 +97,7 @@ node .bot-self-improve/skill/scripts/self-improve.mjs applied \
 手動記録や文章レビューからの提案は、所有者が同じ合成ケースと合格条件で変更前後を比較する。正常系と異常系を含め、モデルを使う場合は同じモデル条件で採点する。対応する課題がある場合は [既存の A/B ハーネス](../../ab/README.md) も使える。承認した変更を適用した後、手動提案の `id` または `decide` が返した `group` と、同じケース集合に対する合格件数を記録する。下記は変更前1件、変更後2件が合格した合成例。
 
 ```sh
-node .bot-self-improve/skill/scripts/self-improve.mjs applied \
+uv run --no-project --offline --no-python-downloads python -B .bot-self-improve/skill/scripts/self-improve.py applied \
   --proposal PROPOSAL_ID --synthetic-cases 2 --before-pass 1 --after-pass 2
 ```
 
@@ -106,28 +107,26 @@ node .bot-self-improve/skill/scripts/self-improve.mjs applied \
 
 ```sh
 orca automations edit "$automation_id" --environment local --disabled --json
-node "$cli" rollback --bot-home "$bot" --dry-run
-node "$cli" rollback --bot-home "$bot"
+uv run --no-project --offline --no-python-downloads python -B "$cli" rollback --bot-home "$bot" --dry-run
+uv run --no-project --offline --no-python-downloads python -B "$cli" rollback --bot-home "$bot"
 ```
 
-導入時に作ったリンクだけを外す。記録と提案は残る。再導入すると同じストアから集計を再開する。
+導入時に作ったリンクだけを外す。記録と提案は残る。再導入すると同じストアから集計を再開する。旧版の JSON と SQLite は Python 版からそのまま読める。同じチェックアウトならリンクを作り直す必要はない。旧版の事前チェックを登録済みなら、そのコマンドを上記の uv による呼び出しへ差し替える。
 
 所有者が実 CLI を使って確認する場合は、対象の個人用ボットの `bot.json` がある使い捨てのホームを指定する。リンクの作成や定期実行の設定は不要。`unknownItems` はコマンド形を抽出できなかった件数で、その中から文章レビューの候補が出ることもある。`proposals` と `abstentions` は現在の候補に対して保存済みの判断件数。初回の一時ホームではどちらも0になる。
 
 ```sh
 repo="/absolute/path/to/dotagents"
 bot="/absolute/path/to/disposable-personal-bot-home"
-bot_id="$(node -p 'require(process.argv[1]).id' "$bot/bot.json")"
+bot_id="$(uv run --no-project --offline --no-python-downloads python -B -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["id"])' "$bot/bot.json")"
 rc=0
-ORCA_CLI_COMMAND="$(command -v orca)" node "$repo/skills/bot-self-improve/scripts/self-improve.mjs" \
+ORCA_CLI_COMMAND="$(command -v orca)" uv run --no-project --offline --no-python-downloads python -B "$repo/skills/bot-self-improve/scripts/self-improve.py" \
   precheck --bot-home "$bot" --bot-id "$bot_id" --dry-run || rc=$?
 printf 'exit_code=%s\n' "$rc"
 ```
 
 ```sh
-node --test skills/bot-self-improve/tests/*.test.mjs
-BOT_SELF_IMPROVE_DEMO=1 node --test --test-name-pattern 'an unseen export-check' skills/bot-self-improve/tests/intake.test.mjs
-BOT_SELF_IMPROVE_DEMO=1 node --test --test-name-pattern 'Japanese prose' skills/bot-self-improve/tests/intake.test.mjs
+uv run --no-project --offline --no-python-downloads python -B -m unittest -v skills/bot-self-improve/tests/test_cli.py
 just check
 ```
 
