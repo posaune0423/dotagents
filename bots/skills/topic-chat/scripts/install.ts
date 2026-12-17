@@ -1,5 +1,5 @@
-import { lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs"
+import { dirname, join, sep } from "node:path"
 import { randomUUID } from "node:crypto"
 import type { HookOptions, HookPlan } from "../../../scripts/link"
 import { shellQuote } from "./hook"
@@ -78,6 +78,18 @@ function patchEvent(values: unknown, matcher: string | undefined, handler: Json 
   return { after, managed }
 }
 
+/** A version-free Bun path, so a mise upgrade that removes the old version does not break installed hooks. */
+export function stableBun(execPath = process.execPath, exists: (path: string) => boolean = existsSync): string {
+  const marker = `${sep}installs${sep}bun${sep}`
+  const at = execPath.indexOf(marker)
+  if (at < 0) return execPath
+  const rest = execPath.slice(at + marker.length)
+  const version = rest.split(sep)[0]
+  if (!version || version === "latest") return execPath
+  const latest = execPath.slice(0, at + marker.length) + "latest" + rest.slice(version.length)
+  return exists(latest) ? latest : execPath
+}
+
 function hooksChange(home: string, host: Host, uninstall: boolean, reminder: boolean): Change | undefined {
   const current = file(home, paths[host], uninstall)
   if (!current) return
@@ -87,7 +99,7 @@ function hooksChange(home: string, host: Host, uninstall: boolean, reminder: boo
   const group = { ...original }
   const handler = {
     type: "command",
-    command: [process.execPath, join(import.meta.dir, "hook.ts"), host, home, "--dotagents-topic-chat"]
+    command: [stableBun(), join(import.meta.dir, "hook.ts"), host, home, "--dotagents-topic-chat"]
       .map(shellQuote)
       .join(" "),
     timeout: 5,
