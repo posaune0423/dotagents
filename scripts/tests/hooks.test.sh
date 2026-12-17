@@ -216,6 +216,67 @@ else
 	assert_denied 'git commit -F"notes/message body.md"'
 	assert_allowed 'git commit -m "TestXTerm1 and 仕事用"'
 	assert_allowed 'git commit -am "Clean initial commit"'
+	assert_allowed "$(
+		cat <<'COMMAND'
+git commit -m "$(cat <<'EOF'
+fix(auth): refresh token
+
+Body line.
+EOF
+)"
+COMMAND
+	)"
+	assert_allowed "$(
+		cat <<'COMMAND'
+git commit -m "$(cat <<EOF
+fix: update docs
+EOF
+)"
+COMMAND
+	)"
+	assert_denied "$(
+		cat <<'COMMAND'
+git commit -m "Moonberry$(cat <<-'EOF'
+	Fixture
+EOF
+)"
+COMMAND
+	)"
+	assert_denied "$(
+		cat <<'COMMAND'
+git commit -m "$(cat <<EOF
+$MESSAGE
+EOF
+)"
+COMMAND
+	)"
+	assert_allowed "$(
+		cat <<'COMMAND'
+git commit -m "$(cat <<'EOF'
+Document $VALUE, backticks `example`, and backslashes \.
+EOF
+)"
+COMMAND
+	)"
+	assert_allowed "git commit -m \"\$(printf '%s' 'fix: update docs')\""
+	assert_denied "git commit -m \"Moonberry\$(printf '%s' 'Fixture')\""
+	assert_denied "printf() { echo \"\$MESSAGE\"; }; git commit -m \"\$(printf '%s' 'fix: update docs')\""
+	assert_denied "$(
+		cat <<'COMMAND'
+cat() { echo "$MESSAGE"; }
+git commit -m "$(cat <<'EOF'
+fix: update docs
+EOF
+)"
+COMMAND
+	)"
+	assert_allowed 'git commit -m "fix: update docs" -m "Add usage examples."'
+	assert_denied "git commit -m \"\$MESSAGE\""
+	dynamic_cd="cd \"\$(cat /tmp/x)/a\""
+	assert_allowed "${dynamic_cd} && git -c user.name=t -c user.email=t@example.invalid commit -qm init"
+	assert_denied "${dynamic_cd} && git commit -qm moonberryfixture"
+	assert_denied "${dynamic_cd} && git commit -F notes/body.md"
+	assert_allowed "${dynamic_cd} && git -C /tmp switch -c clean"
 
 	assert_denied 'git branch feature/MoonberryFixture'
 	assert_denied 'git branch --create-reflog feature/MoonberryFixture'
@@ -261,7 +322,15 @@ EOF"
 EOF"
 	assert_denied 'bash skills/create-pr/scripts/gh-pr-create-with-meta.sh --body-file "notes/message body.md"'
 	assert_denied 'bash skills/create-pr/scripts/pr-body-update.sh --file "notes/message body.md"'
-	assert_allowed 'gh pr create --body-file "notes/clean body.md"'
+	assert_allowed 'gh pr create --base main --title "fix: update docs" --body-file "notes/clean body.md"'
+	assert_allowed "${dynamic_cd} && gh pr create --repo \"\$REPO\" --title clean --body clean"
+	assert_denied "${dynamic_cd} && gh pr create --repo \"\$REPO\" --title moonberryfixture --body clean"
+	out="$(run_hook "git commit -m safe -- \"\$TARGET\"")"
+	if [[ "${out}" != *'コミット対象のパス'* ]] || [[ "${out}" != *'固定の文字列'* ]]; then
+		fail_msg 'deny reason must identify the dynamic commit path and suggest a literal path'
+	else
+		pass=$((pass + 1))
+	fi
 	assert_allowed 'gh pr merge 1 --squash'
 	assert_allowed 'printf "%s" "gh pr create --body moonberryfixture"'
 	assert_allowed "cat <<'EOF'
@@ -273,6 +342,8 @@ EOF"
 	assert_denied 'git add -- draft && git commit -m safe'
 	git -C "${hook_cwd}" add -- draft
 	assert_denied 'git commit -m safe'
+	assert_denied "${dynamic_cd} && git -C \"${hook_cwd}\" commit -m safe"
+	assert_denied "${dynamic_cd} && git --git-dir=\"${hook_cwd}/.git\" commit -m safe"
 	printf '仕事用\n' >"${hook_cwd}/draft"
 	git -C "${hook_cwd}" add -- draft
 	git -C "${hook_cwd}" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm clean
@@ -280,6 +351,43 @@ EOF"
 	assert_allowed 'git commit -m safe'
 	assert_denied 'git commit -am safe'
 	assert_denied 'git commit -m safe -- draft'
+	printf 'notes/\n' >"${hook_cwd}/.git/info/exclude"
+	printf 'Clean tracked edit\n' >"${hook_cwd}/draft"
+	printf 'Clean untracked file\n' >"${hook_cwd}/new file"
+	assert_allowed 'git add -- draft && git commit -m safe'
+	assert_allowed 'git add -- "new file" && git commit -m safe'
+	assert_allowed 'git add -A && git commit'
+	assert_allowed 'git commit -am safe'
+	printf 'MoonberryFixture\n' >"${hook_cwd}/new file"
+	assert_denied 'git add -- "new file" && git commit -m safe'
+	assert_denied 'git add -A && git commit'
+	assert_allowed 'git add -u && git commit -m safe'
+	assert_allowed 'git commit -am safe'
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
+	assert_denied 'git add -u && git commit -m safe'
+	assert_denied 'git commit -am safe'
+	printf 'Clean tracked edit\n' >"${hook_cwd}/draft"
+	assert_denied 'git add -- draft && git add -- "new file" && git commit -m safe'
+	printf 'new file\n' >>"${hook_cwd}/.git/info/exclude"
+	assert_allowed 'git add -A && git commit -m safe'
+	assert_denied 'git add -f -- "new file" && git commit -m safe'
+	assert_denied "git add -- \"\$TARGET\" && git commit -m safe"
+
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
+	git -C "${hook_cwd}" add -- draft
+	printf 'Clean tracked edit\n' >"${hook_cwd}/draft"
+	assert_allowed 'git add -- draft && git commit -m safe'
+	assert_allowed 'git add -A && git commit -m safe'
+	assert_allowed 'git commit -am safe'
+	assert_denied 'git add --dry-run -- draft && git commit -m safe'
+	git -C "${hook_cwd}" add -- draft
+
+	printf 'new file\n' >"${hook_cwd}/.git/info/exclude"
+	printf 'MoonberryFixture\n' >"${hook_cwd}/notes/review.txt"
+	assert_denied 'git -C notes add -- review.txt && git commit -m safe'
+	assert_allowed 'cd notes && git add -- "clean body.md" && git -C .. commit -m safe'
+
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
 	printf 'draft\n' >"${hook_cwd}/paths.txt"
 	assert_denied 'git commit --pathspec-from-file paths.txt -m safe'
 	assert_denied 'git commit --pathspec-from-file=paths.txt -m safe'
@@ -318,6 +426,8 @@ EOF"
 
 	printf ' Fixture-Work\r\nfixture-partner/only\n' >"${XDG_CONFIG_HOME}/dotagents/blocked-terms-allowed-repos"
 	hook_cwd="${work_repo}" assert_allowed 'git commit -m moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied "git commit -m \"\$MESSAGE\""
+	hook_cwd="${work_repo}" assert_denied "${dynamic_cd} && git commit -m moonberryfixture"
 	hook_cwd="${work_repo}" assert_allowed 'git -c user.name=Fixture commit -m moonberryfixture'
 	hook_cwd="${work_repo}" assert_allowed 'git branch feature/moonberryfixture'
 	hook_cwd="${public_repo}" assert_denied 'git commit -m moonberryfixture'
