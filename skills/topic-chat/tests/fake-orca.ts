@@ -14,6 +14,7 @@ export type Fixture = {
   runPages?: boolean
   dropBeforeSend?: boolean
   dropAfterSend?: boolean
+  newChatTitle?: string
   fail?: { command: string; mode: string }
 }
 
@@ -89,7 +90,12 @@ switch (key) {
     const route = options.get("--chat")
     if (typeof route !== "string" || route === self) process.exit(4)
     if (route === "new") {
-      state.chats.push({ id: "topic-" + state.sends.length, title: subject, home: false, closed: false })
+      state.chats.push({
+        id: "topic-" + state.sends.length,
+        title: state.newChatTitle ?? subject,
+        home: false,
+        closed: false,
+      })
     } else if (!state.chats.some(chat => chat.id === route && !chat.home && !chat.closed)) {
       process.exit(4)
     }

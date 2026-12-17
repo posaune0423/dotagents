@@ -28,3 +28,18 @@ test("shell commands are distinguished from prose, heredocs, and reply arguments
   expect(commandTargets("orca orchestration worker-start --item 7; orca bot item done 7")).toEqual(["worker"])
   expect(commandTargets('"${ORCA_CLI_COMMAND:-orca}" --json bot item add --title x')).toEqual(["item"])
 })
+
+test("command and env wrappers recognize their own options and separator", () => {
+  for (const prefix of ["command --", "command -p --", "env --", "env -i -u TEMP --", "env --chdir . --"]) {
+    expect(commandTargets(prefix + " orca bot item add --title x")).toEqual(["item"])
+  }
+  expect(commandTargets("command -v -- orca")).toEqual([])
+  expect(commandTargets("env -- printf '%s' 'orca bot item add'")).toEqual([])
+})
+
+test("bare brace groups and time prefixes retain command position", () => {
+  expect(commandTargets("{ orca bot item add --title x; }")).toEqual(["item"])
+  expect(commandTargets("time -p { command -- orca bot item add --title x; }")).toEqual(["item"])
+  expect(commandTargets("orca bot reply --text '{ orca bot item add --title x; }'")).toEqual([])
+  expect(commandTargets("'{' orca bot item add --title x")).toEqual([])
+})

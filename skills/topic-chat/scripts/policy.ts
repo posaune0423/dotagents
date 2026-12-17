@@ -80,14 +80,16 @@ export function linkKey(input: string): string {
   return url.origin + path + url.search + url.hash
 }
 
-// Non-evaluating scan of simple shell commands. Words distinguish code from quoted prose,
-// and redirect operands and heredoc contents never become executable command words.
-function shellCommands(input: string): string[][] {
-  const commands: string[][] = []
+type ShellWord = { value: string; bare: boolean }
+
+// Redirect operands and heredoc contents never become executable command words.
+function shellCommands(input: string): ShellWord[][] {
+  const commands: ShellWord[][] = []
   const heredocs: { end: string; tabs: boolean }[] = []
   const source = input.replace(/\\\r?\n/g, "")
-  let words: string[] = []
+  let words: ShellWord[] = []
   let word = ""
+  let bare = true
   let started = false
   let quote = ""
   let redirect: string | undefined
@@ -95,9 +97,10 @@ function shellCommands(input: string): string[][] {
   function flushWord() {
     if (!started) return
     if (redirect === "<<" || redirect === "<<-") heredocs.push({ end: word, tabs: redirect === "<<-" })
-    if (!redirect) words.push(word)
+    if (!redirect) words.push({ value: word, bare })
     redirect = undefined
     word = ""
+    bare = true
     started = false
   }
 
@@ -112,9 +115,11 @@ function shellCommands(input: string): string[][] {
     }
     if (char === "'" || char === '"') {
       quote = char
+      bare = false
       started = true
     } else if (char === "\\" && next !== undefined) {
       word += source[++i]
+      bare = false
       started = true
     } else if (char === "#" && !started) {
       i = source.indexOf("\n", i)
@@ -123,6 +128,7 @@ function shellCommands(input: string): string[][] {
     } else if (char === "<" || char === ">") {
       if (/^\d+$/u.test(word)) {
         word = ""
+        bare = true
         started = false
       }
       flushWord()
@@ -205,12 +211,39 @@ export function isSelf(address: string, bot: BotIdentity): boolean {
   return value === bot.id.toLowerCase() || value === bot.name.toLowerCase()
 }
 
+const shellPrefixes = new Set(["{", "!", "then", "do", "else", "if"])
+
+function commandPosition(words: ShellWord[]): number {
+  let index = 0
+  for (let word = words[index]; word; word = words[index]) {
+    const { value, bare } = word
+    if (/^[A-Za-z_]\\w*=/u.test(value) || (bare && shellPrefixes.has(value))) {
+      index++
+    } else if (value === "command" || value === "exec" || (bare && value === "time")) {
+      index++
+      if ((value === "command" || value === "time") && words[index]?.value === "-p") index++
+      if (words[index]?.value === "--") index++
+    } else if (basename(value) === "env") {
+      index++
+      while (true) {
+        const option = words[index]?.value ?? ""
+        if (/^(?:-i|--ignore-environment|-[uC].+|--(?:unset|chdir)=.+)$/u.test(option)) index++
+        else if (/^(?:-[uC]|--unset|--chdir)$/u.test(option)) index += 2
+        else break
+      }
+      if (words[index]?.value === "--") index++
+    } else {
+      break
+    }
+  }
+  return index
+}
+
 export function commandTargets(command: string, bot?: BotIdentity, executable?: string): Target[] {
   const targets = new Set<Target>()
   for (const words of shellCommands(command)) {
-    let index = 0
-    while (/^(?:[A-Za-z_]\w*=|command$|exec$|env$|!$|then$|do$|else$|if$)/u.test(words[index] ?? "")) index++
-    const bin = words[index]
+    const index = commandPosition(words)
+    const bin = words[index]?.value
     if (
       !bin ||
       !(
@@ -220,7 +253,7 @@ export function commandTargets(command: string, bot?: BotIdentity, executable?: 
       )
     )
       continue
-    const { options, positional } = readOptions(words.slice(index + 1))
+    const { options, positional } = readOptions(words.slice(index + 1).map(word => word.value))
     if (options.has("--help") || positional.includes("-h")) continue
     const [area, verb, subject] = positional
     if (area === "bot" && verb === "item" && subject === "add") targets.add("item")

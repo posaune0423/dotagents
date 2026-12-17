@@ -87,6 +87,44 @@ test("parallel calls open one final-titled tab and never deliver the same event 
   expect(journal).not.toContain("event-1")
 })
 
+test("a delivered event ID refuses changed title or brief", async () => {
+  const args = ["--event-id", "event-1"]
+  expect((await open("検索", url, args)).code).toBe(0)
+  expect((await open("別のタイトル", url, args)).code).toBe(2)
+  writeFileSync(brief, "A different brief")
+  expect((await open("検索", url, args)).code).toBe(2)
+  expect(data().sends).toHaveLength(1)
+})
+
+test("a linked item identifies an accepted handoff renamed before discovery", async () => {
+  change({ newChatTitle: "改名後の題名" })
+  const original = ["--event-id", "event-1"]
+  expect((await open("検索", url, original)).out).toContain("the chat ID is not yet known")
+  expect((await open("検索", url, ["--event-id", "event-2"])).err).toContain("Another send")
+  change({ items: [item("topic-0")] })
+  expect((await open("検索", url, ["--event-id", "event-2"], "topic-0")).out).toContain("HERE chat:topic-0")
+  expect((await open("検索", url, original)).out).toContain("SENT chat:topic-0")
+  expect((await open("検索", url, ["--event-id", "event-3"])).out).toContain("SENT chat:topic-0")
+  expect(data().sends.map(send => send.route)).toEqual(["new", "topic-0"])
+})
+
+test("renames a fixed automation chat in place so it can accept new work", async () => {
+  writeFileSync(join(home, "topic-chat.json"), JSON.stringify({ maxTitle: 5 }))
+  change({
+    chats: [...data().chats, chat("fixed", "Daily summary")],
+    automations: [automation("fixed", "chat", "chat", "fixed")],
+  })
+  expect((await invoke(["item-add", "--title", "調査"], "fixed")).err).toContain("Shorten the title")
+  expect((await invoke(["rename", "--title", "巡回確認"], "fixed")).code).toBe(0)
+  expect((await invoke(["item-add", "--title", "調査"], "fixed")).code).toBe(0)
+  expect(
+    (await invoke(["automation", "edit", "fixed", "--name", "巡回", "--runs-in", "chat:fixed"], "fixed")).code,
+  ).toBe(0)
+  expect((await invoke(["rename", "--title", "窓口"], "home")).code).toBe(2)
+  expect(data().chats[1].title).toBe("巡回確認")
+  expect(data().mutations).toEqual(["chat rename", "bot item add", "automations edit"])
+})
+
 test("matches a linked item before title and uses its exact chat address", async () => {
   change({ chats: [...data().chats, chat("owner", "A different title")], items: [item("owner")] })
   expect((await open("PR #12 検索", url)).code).toBe(0)
@@ -244,7 +282,7 @@ test("shared Antigravity invokes Orca for self identity without a numeric or pro
       })
     ).out.trim(),
   ).toBe("home")
-  expect((await invoke(["kind"], "home", { ORCA_AGENT_SESSION_ID: "" })).code).toBe(2)
+  expect((await invoke(["kind"], "home", { ORCA_AGENT_SESSION_ID: "", ANTIGRAVITY_CONVERSATION_ID: "" })).code).toBe(2)
 })
 
 test("guarded lookup errors produce no mutations and account checks precede Orca calls", async () => {

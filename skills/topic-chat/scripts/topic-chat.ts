@@ -75,20 +75,31 @@ async function open(orca: Orca, args: string[]) {
     const key = digest(JSON.stringify([...source, linkHash ?? titleKey(title)]))
     let entry = journal.data.sends[key]
 
-    if (
-      entry?.phase === "pending" &&
-      (entry.caller !== self.id || entry.brief !== briefHash || entry.title !== titleHash)
-    ) {
-      throw new Error("This event has an unresolved send. Reconcile it with the original chat, title and brief.")
+    if (entry && (entry.caller !== self.id || entry.brief !== briefHash || entry.title !== titleHash)) {
+      throw new Error("This event already has a send. Use the original chat, title and brief to check its delivery.")
     }
-    if (!entry) {
-      if (
-        Object.values(journal.data.sends).some(
-          send => send.target === "new" && !send.chat && (send.title === titleHash || send.topic === topicHash),
-        )
-      ) {
-        throw new Error("Another send for this topic still needs to be reconciled. Do that before opening a new chat.")
+
+    const linkedIds = new Set(linked.map(item => item.chat.id))
+    const liveOwners = chats.filter(chat => !chat.closed && linkedIds.has(chat.id))
+    const known = new Set(["named", "fixed", "thread"])
+    const eligible = chats.filter(chat => !chat.closed && known.has(kind(chat)))
+    const byItem = eligible.find(chat => linkedIds.has(chat.id))
+    const unlocated = Object.values(journal.data.sends).filter(send => send.target === "new" && !send.chat)
+    if (linkHash && byItem && liveOwners.length === 1) {
+      const matched = unlocated.filter(
+        send => send.phase === "sent" && send.topic === linkHash && !send.before.includes(byItem.id),
+      )
+      for (const send of matched) {
+        send.chat = byItem.id
+        send.before = []
       }
+      if (matched.length) {
+        journal.data.links[linkHash] = byItem.id
+        journal.save()
+      }
+    }
+
+    if (!entry) {
       if (linked.some(item => item.chat.id === self.id) || selfKind === "fixed" || selfKind === "thread") {
         return useHere(self)
       }
@@ -96,20 +107,21 @@ async function open(orca: Orca, args: string[]) {
       if (selfKind === "untitled")
         throw new Error("Name this owner or thread chat with topic-chat rename and continue here.")
 
-      const known = new Set(["named", "fixed", "thread"])
-      const candidate = (chat: Chat) => !chat.closed && known.has(kind(chat))
-      const eligible = chats.filter(candidate)
-      const linkedIds = [...new Set(linked.map(item => item.chat.id))]
-      const liveOwners = chats.filter(chat => !chat.closed && linkedIds.includes(chat.id))
       if (liveOwners.length > 1)
         throw new Error("Several open chats own items for this link. Resolve item ownership first.")
-      const byItem = eligible.find(chat => linkedIds.includes(chat.id))
       if (!byItem && liveOwners.length) {
         throw new Error(
           "This link already has an open item in a Home or automation chat. Finish it in its owning chat.",
         )
       }
       const byLink = eligible.find(chat => linkHash && journal.data.links[linkHash] === chat.id)
+      if (
+        !byItem &&
+        !byLink &&
+        unlocated.some(send => !send.chat && (send.title === titleHash || send.topic === topicHash))
+      ) {
+        throw new Error("Another send for this topic still needs to be reconciled. Do that before opening a new chat.")
+      }
       // An exact title can identify an unlinked chat. A recorded different link rules out a match.
       const differentLink = (chat: Chat) =>
         !!linkHash && Object.entries(journal.data.links).some(([link, id]) => id === chat.id && link !== linkHash)
@@ -162,7 +174,7 @@ async function open(orca: Orca, args: string[]) {
         brief: briefHash,
         title: titleHash,
         topic: topicHash,
-        before: chats.filter(chat => titleKey(chat.title) === titleKey(title)).map(chat => chat.id),
+        before: existing ? [] : chats.map(chat => chat.id),
       }
       journal.data.sends[key] = entry
       journal.save()
@@ -182,7 +194,7 @@ async function open(orca: Orca, args: string[]) {
     if (!entry.chat) {
       // Commit the send before trying to discover a new tab. A delayed inventory must never send again.
       if (entry.target !== "new") entry.chat = entry.target
-      else if (entry.title === titleHash) {
+      else {
         for (let i = 0; i < 8 && !entry.chat; i++) {
           const { chats } = await orca.inventory()
           const created = chats.filter(
@@ -199,7 +211,10 @@ async function open(orca: Orca, args: string[]) {
         }
       }
     }
-    if (entry.chat && linkHash) journal.data.links[linkHash] = entry.chat
+    if (entry.chat) {
+      entry.before = []
+      if (linkHash) journal.data.links[linkHash] = entry.chat
+    }
     journal.save()
     console.log(
       entry.chat
@@ -256,7 +271,7 @@ function allowWork(orca: Orca, context: Awaited<ReturnType<typeof inspect>>, cha
   if (kind === "home" || kind === "run") throw new Error("Pass new work to its topic with topic-chat open.")
   if (kind === "unknown") throw new Error("The chat kind is unknown. Verify its Orca history.")
   const issue = titleProblem(chat.title, orca.settings.maxTitle, chat.lastAsked)
-  if (issue) throw new Error(issue + " Use topic-chat rename in the owner or thread chat.")
+  if (issue) throw new Error(issue + " Use topic-chat rename in the owning chat.")
 }
 
 async function automation(orca: Orca, argv: string[], context: Awaited<ReturnType<typeof inspect>>) {
@@ -324,8 +339,10 @@ async function main(args: string[]) {
   }
   if (command === "rename") {
     if (argv.length !== 2 || argv[0] !== "--title") throw new Error("Use rename --title <topic> in the current chat.")
-    if (!["named", "untitled", "thread"].includes(kind(self))) {
-      throw new Error("Name only the current owner or thread chat. Use topic-chat open to route new work.")
+    if (!["named", "untitled", "thread", "fixed"].includes(kind(self))) {
+      throw new Error(
+        "Name the current topic, thread, or fixed automation chat. Use topic-chat open to route new work.",
+      )
     }
     const title = formatTitle(requiredText(options.get("--title")), orca.settings)
     await orca.call(["chat", "rename", "--session", self.id, "--name", title])

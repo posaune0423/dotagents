@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { record, requiredText } from "./orca"
 
@@ -13,11 +13,25 @@ export function missing(error: unknown): boolean {
 
 export function atomicWrite(path: string, contents: string, mode = 0o600) {
   const temp = join(dirname(path), ".topic-chat-" + randomUUID() + ".tmp")
-  writeFileSync(temp, contents, { mode, flag: "wx" })
+  let fd: number | undefined = openSync(temp, "wx", mode)
   try {
+    writeFileSync(fd, contents)
+    closeSync(fd)
+    fd = undefined
     renameSync(temp, path)
   } catch (error) {
-    unlinkSync(temp)
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {
+        // Preserve the write or close error.
+      }
+    }
+    try {
+      unlinkSync(temp)
+    } catch {
+      // Cleanup must not replace the original error.
+    }
     throw error
   }
 }

@@ -16,7 +16,7 @@ bun /path/to/dotagents/skills/topic-chat/scripts/topic-chat.ts open \
 - `HERE chat:…` が返ったら、そのチャットで作業を続ける。`SENT chat:…` が返ったら、元の窓口では引き継いだ旨だけ伝える。外部のスレッドに内部タイトルやチャット ID を書かない。
 - `--link` には PR、issue、スレッドの URL を渡す。イベントの配信 ID が分かる場合は再試行でも同じ `--event-id` を使う。1回の巡回で複数件を渡す場合はそれぞれの URL を付ける。
 - 近いタイトルで止まったら、案内されたチャットが同じ話題か確認する。再利用する場合は同じリンクか既存タイトルを指定する。タイトル形式が設定されている場合は書式を除いた話題部分を渡す。別の話題と確認できた場合は `--force-new` を使う。リンク一致と完全一致は引き続き優先される。
-- オーナーが開いた無題のチャットや、既に受け持っている外部スレッドは、その場で `rename --title '<話題>'` を実行する。迷った場合は `kind` を使う。
+- オーナーが開いた無題のチャットや、既に受け持っている外部スレッドは、その場で `rename --title '<話題>'` を実行する。固定の自動実行チャットも、タイトルが上限を超えた場合はその場で改名できる。迷った場合は `kind` を使う。
 - 新規 item は `item-add`、worker の起動は `worker-start`、定期 automation は `automation create` または `automation edit` を使う。各サブコマンドは Orca の対応するコマンドの引数を取る。完了済みの item を作り直したり、既存 item を移動したりせず、開いている item は元のチャットから更新する。
 - 定期巡回は `--runs-in new --results-to none` で実行先と結果の送付先を指定する。既存チャットでの実行が必要なら `--runs-in chat:<id>` で指定する。Home への結果コピーが目的なら `--results-to chat --allow-home-result` を明示する。毎回起動する必要がない定期巡回では Orca の `--precheck` を使える。外部スレッドに結果を返すイベントでは `--results-to thread` を維持する。
 
