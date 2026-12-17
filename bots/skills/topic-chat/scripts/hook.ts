@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, realpathSync } from "node:fs"
+import { join, sep } from "node:path"
 import { readIdentity, record } from "./orca"
 import { commandTargets, hosts, type Host } from "./policy"
 
@@ -7,8 +7,20 @@ export function shellQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\"'\"'") + "'"
 }
 
+/** A version-free Bun path, so a mise upgrade that removes the old version does not break installed hooks. */
+export function stableBun(execPath = process.execPath, exists: (path: string) => boolean = existsSync): string {
+  const marker = `${sep}installs${sep}bun${sep}`
+  const at = execPath.indexOf(marker)
+  if (at < 0) return execPath
+  const rest = execPath.slice(at + marker.length)
+  const version = rest.split(sep)[0]
+  if (!version || version === "latest") return execPath
+  const latest = execPath.slice(0, at + marker.length) + "latest" + rest.slice(version.length)
+  return exists(latest) ? latest : execPath
+}
+
 export function cliCommand(home: string): string {
-  return [process.execPath, join(import.meta.dir, "topic-chat.ts"), "--home", home].map(shellQuote).join(" ")
+  return [stableBun(), join(import.meta.dir, "topic-chat.ts"), "--home", home].map(shellQuote).join(" ")
 }
 
 function guidance(home: string) {

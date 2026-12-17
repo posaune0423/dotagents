@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
-import { stableBun } from "../scripts/install"
+import { stableBun } from "../scripts/hook"
 import { hosts, type Host } from "../scripts/policy"
 
 const bun = process.execPath

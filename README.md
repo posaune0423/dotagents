@@ -149,7 +149,7 @@ just link-project /path/to/your-project
 
 ### Orca bot 専用スキル
 
-[bots/manifest.json](bots/manifest.json) で、bot 家の `bot.json` の `id` と導入する skill を指定します。表示名は任意の `note` に記録できます。試験導入では Luster PM・Luster Tech Lead（Codex）と Luster Design Lead（Claude）を登録しています。別アカウントで動く窓口 bot は、その bot 自身が導入します。hooks が不要なスキルでは `hooks` を省きます。
+[bots/manifest.json](bots/manifest.json) で、bot 家の `bot.json` の `id` と導入する skill を指定します。表示名は任意の `note` に記録できます。試験導入では Luster PM・Luster Tech Lead（Codex）と Luster Design Lead（Claude）を登録しています。別アカウントで動く窓口 bot も宣言に含め、その bot 自身が `--bot <id>` を付けて導入します。hooks が不要なスキルでは `hooks` を省きます。
 
 ```json
 {
