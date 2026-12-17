@@ -133,3 +133,16 @@ test("defaults to ~/.orca/bots, not Orca's app data folder", () => {
   expect(result.exitCode).toBe(0)
   expect(result.stdout.toString()).toContain("example-private")
 })
+
+test("a batch run skips declared bots with no home here, but an explicit --bot still fails", () => {
+  manifest([
+    { id: "selected", skills: [{ name: "example-private" }] },
+    { id: "elsewhere", skills: [{ name: "example-private" }] },
+  ])
+  const batch = run("install", "--dry-run")
+  expect(batch.exitCode).toBe(0)
+  expect(batch.stdout.toString()).toContain("elsewhere: skipped")
+  expect(batch.stdout.toString()).toContain("example-private")
+  const explicit = run("install", "--dry-run", "--bot", "elsewhere")
+  expect(explicit.exitCode).toBe(2)
+})
