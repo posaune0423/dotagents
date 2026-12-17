@@ -297,6 +297,78 @@ EOF"
 	assert_denied 'git push origin :'
 	assert_denied 'git push origin "refs/heads/*:refs/heads/*"'
 
+	mkdir -p "${TMP}/not-a-repo"
+	hook_cwd="${TMP}/not-a-repo" assert_denied 'git push'
+	assert_allowed 'git push'
+
+	git -C "${hook_cwd}" switch -q --detach
+	assert_allowed 'git push'
+	assert_allowed 'git push origin HEAD:refs/heads/feature/safe'
+	assert_denied 'git push origin HEAD:refs/heads/feature/moonberryfixture'
+
+	work_repo="${TMP}/work repo"
+	public_repo="${TMP}/public"
+	git init -q -b main "${work_repo}"
+	git init -q -b main "${public_repo}"
+	git -C "${work_repo}" remote add origin git@github.com:fixture-work/service.git
+	git -C "${work_repo}" remote add public https://github.com/fixture-work-extra/public.git
+	git -C "${public_repo}" remote add origin https://github.com/fixture-personal/public.git
+	hook_cwd="${work_repo}" assert_denied 'git commit -m moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'gh pr create -b moonberryfixture'
+
+	printf ' Fixture-Work\r\nfixture-partner/only\n' >"${XDG_CONFIG_HOME}/dotagents/blocked-terms-allowed-repos"
+	hook_cwd="${work_repo}" assert_allowed 'git commit -m moonberryfixture'
+	hook_cwd="${work_repo}" assert_allowed 'git -c user.name=Fixture commit -m moonberryfixture'
+	hook_cwd="${work_repo}" assert_allowed 'git branch feature/moonberryfixture'
+	hook_cwd="${public_repo}" assert_denied 'git commit -m moonberryfixture'
+	hook_cwd="${public_repo}" assert_allowed 'git commit -m "仕事用"'
+	assert_denied 'git commit -m moonberryfixture' # No remote.
+	assert_allowed 'git commit -m "仕事用"'
+	hook_cwd="${public_repo}" assert_allowed 'git -C .. -C "work repo" commit -m moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'git -C ../public branch feature/moonberryfixture'
+	printf 'moonberryfixture\n' >"${work_repo}/work.txt"
+	git -C "${work_repo}" add work.txt
+	hook_cwd="${work_repo}" assert_allowed 'git commit -m safe'
+
+	hook_cwd="${work_repo}" assert_denied 'git push public HEAD:feature/moonberryfixture'
+	hook_cwd="${public_repo}" assert_allowed 'git push https://github.com/fixture-work/service.git HEAD:feature/moonberryfixture'
+	git -C "${public_repo}" config url.https://github.com/fixture-personal/.pushInsteadOf https://github.com/fixture-work/
+	hook_cwd="${public_repo}" assert_denied 'git push https://github.com/fixture-work/service.git HEAD:feature/moonberryfixture'
+	git -C "${public_repo}" config --unset url.https://github.com/fixture-personal/.pushInsteadOf
+	hook_cwd="${work_repo}" assert_allowed 'git push --repo=origin origin HEAD:feature/moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'git push --repo=origin public HEAD:feature/moonberryfixture'
+	git -C "${work_repo}" remote set-url --push origin https://github.com/fixture-personal/publish.git
+	hook_cwd="${work_repo}" assert_denied 'git push origin HEAD:feature/moonberryfixture'
+	git -C "${work_repo}" config branch.main.remote public
+	hook_cwd="${work_repo}" assert_denied 'git branch feature/moonberryfixture'
+	git -C "${public_repo}" remote add work https://github.com/fixture-work/service.git
+	git -C "${public_repo}" config branch.main.remote work
+	hook_cwd="${public_repo}" assert_allowed 'git branch feature/moonberryfixture'
+	git -C "${public_repo}" branch -m feature/moonberryfixture
+	git -C "${public_repo}" config remote.pushDefault work
+	hook_cwd="${public_repo}" assert_allowed 'git push'
+	git -C "${public_repo}" config branch.feature/moonberryfixture.pushRemote origin
+	hook_cwd="${public_repo}" assert_denied 'git push'
+
+	hook_cwd="${work_repo}" assert_denied 'gh pr edit 1 -R fixture-personal/public -b moonberryfixture'
+	hook_cwd="${public_repo}" assert_allowed 'gh pr edit 1 -R fixture-work/service -b moonberryfixture'
+	hook_cwd="${public_repo}" assert_allowed 'gh --repo=github.com/fixture-partner/only issue create -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'gh issue create --repo=fixture-partner/other -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'gh issue create --repo=other.example/fixture-work/service -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'GH_REPO=fixture-personal/public gh issue create -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'export GH_REPO=fixture-personal/public && gh issue create -b moonberryfixture'
+	hook_cwd="${public_repo}" assert_allowed 'env GH_REPO=fixture-work/service gh issue create -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'gh pr comment https://github.com/fixture-personal/public/pull/1 -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'gh pr create -R fixture-work/service -b moonberryfixture && gh pr create -R fixture-personal/public -b moonberryfixture'
+	git -C "${work_repo}" config remote.origin.gh-resolved base
+	hook_cwd="${work_repo}" assert_allowed 'gh pr create -b moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied 'git remote set-url origin https://github.com/fixture-personal/service.git && gh pr create -b moonberryfixture'
+	git -C "${work_repo}" config remote.origin.gh-resolved fixture-personal/public
+	hook_cwd="${work_repo}" assert_denied 'gh pr create -b moonberryfixture'
+	git -C "${work_repo}" remote remove public
+	git -C "${work_repo}" config --unset remote.origin.gh-resolved
+	hook_cwd="${work_repo}" assert_allowed 'gh pr create -b moonberryfixture'
+
 	out="$(run_hook 'git commit -m moonberryfixture')"
 	if [[ "${out}" != *'仕事用'* ]] || grep -qiF moonberryfixture <<<"${out}"; then
 		fail_msg 'deny reason must suggest 仕事用 without echoing the blocked term'
