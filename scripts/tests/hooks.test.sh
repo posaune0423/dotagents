@@ -218,6 +218,8 @@ else
 	assert_allowed 'git commit -am "Clean initial commit"'
 
 	assert_denied 'git branch feature/MoonberryFixture'
+	assert_denied 'git branch --create-reflog feature/MoonberryFixture'
+	assert_allowed 'git branch --create-reflog feature/safe'
 	assert_denied 'git checkout -b feature/moonberryfixture'
 	assert_denied 'git switch --create feature/moonberryfixture'
 	assert_denied 'git branch -m old feature/moonberryfixture'
@@ -232,10 +234,17 @@ else
 	assert_denied 'gh pr create --body "moonberryfixture"'
 	assert_denied 'gh pr edit 1 --body="moonberryfixture"'
 	assert_denied 'gh pr comment 1 -bmoonberryfixture'
+	assert_denied 'gh pr close 1 -c moonberryfixture'
+	assert_denied 'gh pr reopen 1 --comment moonberryfixture'
+	assert_allowed 'gh pr reopen 1 -c "仕事用"'
 	assert_denied 'GH_REPO=example/repo gh issue create --body moonberryfixture'
 	assert_denied 'command gh issue edit 1 -F "notes/message body.md"'
 	assert_denied 'cd notes && gh issue comment 1 --body-file="message body.md"'
 	assert_allowed 'cd notes && gh issue comment 1 --body-file="clean body.md"'
+	cp "${hook_cwd}/notes/clean body.md" "${hook_cwd}/body.md"
+	cp "${hook_cwd}/notes/message body.md" "${hook_cwd}/notes/body.md"
+	assert_denied '{ cd notes; } && gh pr edit 1 -F body.md'
+	assert_allowed '(cd notes) && gh pr edit 1 -F body.md'
 	assert_denied 'env GH_REPO=example/repo gh pr create --body-file=notes/message\ body.md'
 	assert_denied 'gh pr create --template "notes/message body.md"'
 	assert_denied 'gh pr edit 1 --body-file - < "notes/message body.md"'
@@ -271,6 +280,22 @@ EOF"
 	assert_allowed 'git commit -m safe'
 	assert_denied 'git commit -am safe'
 	assert_denied 'git commit -m safe -- draft'
+	printf 'draft\n' >"${hook_cwd}/paths.txt"
+	assert_denied 'git commit --pathspec-from-file paths.txt -m safe'
+	assert_denied 'git commit --pathspec-from-file=paths.txt -m safe'
+	GIT_INDEX_FILE="${TMP}/alternate-index" git -C "${hook_cwd}" read-tree HEAD
+	GIT_INDEX_FILE="${TMP}/alternate-index" git -C "${hook_cwd}" add -- draft
+	assert_denied "GIT_INDEX_FILE=\"${TMP}/alternate-index\" git commit -m safe"
+	assert_denied "env GIT_INDEX_FILE=\"${TMP}/alternate-index\" git commit -m safe"
+	assert_allowed 'GIT_AUTHOR_NAME=Fixture git commit -m safe'
+
+	assert_allowed 'git push --all origin'
+	git -C "${hook_cwd}" branch feature/moonberryfixture
+	assert_denied 'git push --all origin'
+	assert_denied 'git push --branches origin'
+	assert_denied 'git push --mirror origin'
+	assert_denied 'git push origin :'
+	assert_denied 'git push origin "refs/heads/*:refs/heads/*"'
 
 	out="$(run_hook 'git commit -m moonberryfixture')"
 	if [[ "${out}" != *'仕事用'* ]] || grep -qiF moonberryfixture <<<"${out}"; then

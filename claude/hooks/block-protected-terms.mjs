@@ -83,6 +83,8 @@ const ghOptions = new Set([...ghFiles, "-b", "--body", "-t", "--title", "--comme
 const branchOptions = new Set(["-b", "-B"])
 const switchOptions = new Set(["-c", "-C", "--create", "--force-create", "--orphan"])
 const gitGlobalValues = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"])
+const gitInspectionEnv =
+  /^GIT_(?:INDEX_FILE|DIR|WORK_TREE|COMMON_DIR|NAMESPACE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG(?:_.*)?)$/
 
 function fileText(dir, path) {
   if (!path || path.includes(unknown)) return unknown
@@ -132,7 +134,7 @@ function addedLines(diff) {
     .join("\n")
 }
 
-function gitPayloads(args, dir, stdin, pendingIndex) {
+function gitPayloads(args, dir, stdin, pendingIndex, assignments) {
   const original = dir
   const location = []
   while (args[0]?.startsWith("-")) {
@@ -147,10 +149,16 @@ function gitPayloads(args, dir, stdin, pendingIndex) {
   }
   const sub = args.shift()
   if (["add", "update-index"].includes(sub)) pendingIndex.add(dir)
+  const changedInspection = assignments.some(name => gitInspectionEnv.test(name))
   if (sub === "commit") {
     const { values, flags, operands } = options(args, commitOptions, "aisqvnoep")
     if (flags.has("--dry-run") || flags.has("--help")) return []
-    if (pendingIndex.has(dir) || flags.has("-p") || flags.has("--interactive") || flags.has("--patch")) return [unknown]
+    if (
+      changedInspection ||
+      pendingIndex.has(dir) ||
+      ["--pathspec-from-file", "-p", "--interactive", "--patch"].some(flag => flags.has(flag))
+    )
+      return [unknown]
     // Git opens -F/-t relative to the last -C. Git plumbing uses the original cwd.
     const messages = values.map(([key, value]) => {
       if (commitFiles.has(key)) return value === "-" ? stdin() : fileText(dir, value)
@@ -189,7 +197,8 @@ function gitPayloads(args, dir, stdin, pendingIndex) {
   if (sub === "branch") {
     const { flags, operands } = options(args, new Set(["--set-upstream-to", "-u"]), "dDmMcClafq")
     if (["-m", "-M", "-c", "-C", "--move", "--copy"].some(flag => flags.has(flag))) return operands.slice(-1)
-    if ([...flags].some(flag => !/^(-f|-q|--force|--quiet|-t|--track|--no-track)$/.test(flag))) return []
+    if ([...flags].some(flag => !/^(-f|-q|--force|--quiet|-t|--track|--no-track|--(?:no-)?create-reflog)$/.test(flag)))
+      return []
     return operands.slice(0, 1)
   }
   if (sub === "worktree" && args.shift() === "add") {
@@ -204,7 +213,16 @@ function gitPayloads(args, dir, stdin, pendingIndex) {
       "ufvqnd",
     )
     if (["--delete", "-d", "--dry-run", "-n"].some(flag => flags.has(flag))) return []
-    const refs = operands.slice(flags.has("--repo") ? 0 : 1)
+    const refs = operands.slice(flags.has("--repo") ? 0 : 1).map(ref => ref.replace(/^\+/, ""))
+    if (refs.some(ref => ref.includes("*"))) return [unknown]
+    const mirror = flags.has("--mirror")
+    const matching = flags.has("--all") || flags.has("--branches") || refs.includes(":")
+    if (changedInspection && (mirror || matching || !refs.length)) return [unknown]
+    if (mirror || matching) {
+      const patterns = mirror ? [] : ["refs/heads/"]
+      const names = gitRead(original, location, ["for-each-ref", "--format=%(refname)", ...patterns])
+      return [names]
+    }
     if (!refs.length) {
       const branch = gitRead(original, location, ["branch", "--show-current"])
       return branch === unknown ? [] : [branch.trim()]
@@ -214,11 +232,13 @@ function gitPayloads(args, dir, stdin, pendingIndex) {
   return []
 }
 
-function commandArgs(args) {
+function commandArgs(args, assignments) {
   while (["command", "exec", "env"].includes(args[0])) {
     const wrapper = args.shift()
-    if (wrapper === "command" && args[0] === "--") args.shift()
-    if (wrapper === "env") while (/^[\w]+=/u.test(args[0] ?? "")) args.shift()
+    if (args[0] === "--") args.shift()
+    if (wrapper === "env") {
+      while (/^[\w]+=/u.test(args[0] ?? "")) assignments.push(args.shift().split("=", 1)[0])
+    }
   }
   return args
 }
@@ -235,7 +255,7 @@ function ghPayloads(tool, args, dir, stdin) {
     ) {
       return []
     }
-    if (group === "issue" && ["close", "reopen"].includes(action)) {
+    if (["close", "reopen"].includes(action)) {
       return options(args, new Set(["-c", "--comment"])).values.map(([, value]) => value ?? unknown)
     }
   }
@@ -263,15 +283,17 @@ function checkTree(node, dir, context, pipeInput) {
     const rightDir = checkTree(cmd.Y, op === "&&" ? leftDir : dir, context, fromCat)
     return op === "&&" ? rightDir : dir
   }
+  if (cmd?.Type === "Block") return checkTree(cmd.Stmts, dir, context)
   if (cmd?.Type === "CallExpr") {
-    const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts)) ?? [])
+    const assignments = cmd.Assigns?.map(assign => assign.Name.Value) ?? []
+    const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts)) ?? [], assignments)
     let tool = basename(args.shift() ?? "")
     if (tool === "cd" && args.length === 1 && !args[0].startsWith("-")) return resolve(dir, args[0])
     if (["bash", "sh"].includes(tool) && args[0] && !args[0].startsWith("-")) tool = basename(args.shift())
     const stdin = () => stdinText(redirs, dir, pipeInput, context.source)
     const payloads =
       tool === "git"
-        ? gitPayloads(args, dir, stdin, context.pendingIndex)
+        ? gitPayloads(args, dir, stdin, context.pendingIndex, assignments)
         : ["gh", "gh-pr-create-with-meta.sh", "pr-body-update.sh"].includes(tool)
           ? ghPayloads(tool, args, dir, stdin)
           : []
