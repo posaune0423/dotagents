@@ -49,7 +49,7 @@
    orca automations edit "$automation_id" --environment local --enabled --json
    ```
 
-   事前チェックはボットホームと設定の ID を照合し、ローカルの Orca CLI で対象ボットの完了項目を取得する。過去30 UTC 日の項目に絞り、ページをまたぐ重複を除く。履歴本文はメモリ上だけで処理する。ボットが所有者のために閉じたと確認できた項目の完了メモを使う。取得に失敗すると直前の取り込みを保持し、次回に再試行する。変更があれば終了コード `0`、変化がなく `no-op` なら `3`、エラーなら `1`。Orca の定期実行は `0` のときだけモデルを起動する。「今すぐ実行」は事前チェックを通らない。
+   事前チェックはボットホームと設定の ID を照合し、ローカルの Orca CLI で対象ボット自身の過去30 UTC 日の完了項目を取得する。ページをまたぐ重複を除き、取得に失敗すると直前の取り込みを保持する。新しいレビュー候補、手順の提案、または比較可能なケース数の変化があれば終了コード `0`。変化がない場合や不明事例しかない場合は `no-op` と `3`、エラーは `1`。Orca の定期実行は `0` のときだけモデルを起動する。「今すぐ実行」は事前チェックを通らない。
 
 5. 手動レビューや、取り込み後に起動できなかったレビューはボットホームで再開する。手動の記録を使う場合は、Home Chat に `.bot-self-improve/skill/SKILL.md` の「Manual evidence」を読むよう依頼する。
 
@@ -77,6 +77,10 @@
 
 自動取り込みは、完了メモにバッククォートで記録された操作から、準備操作と末尾の異なる2つの検証操作の順番を抽出する。操作名は許可リストの値だけを使い、引数やパスを提案に含めない。独立した2件以上で順番が一致すれば候補にする。たとえば `jq → sort → cmp → shasum -c` は、抽出と整列を1つのローカルスクリプトにまとめる候補になる。題名が似ていても、抽出と整列の順が異なる2件だけでは候補が出ない。作業の目的、検証の合否、スクリプト化の可否はレビューで判断する。
 
+コマンド形を抽出できない場合は、同じボットが自分の完了項目に残したコメントの件数と段落・リストの形を使う。32文字以上のコメントがある独立した2件から候補を作り、1群につき最大6件の参照を返す。事前チェックが出すのは件数と不透明な参照だけ。本文は取り込みファイルに保存しない。個人用ボットの非共有の Home Chat で `inspect` を実行する。CLI は同じボットの会話であることを Orca に照会し、本数と長さを制限してコメントの抜粋を返す。参照先やコードなどは伏せる。抜粋はそのチャットのモデル入力に入る。
+
+目的、実施した作業、完了条件を比較し、2件以上に共通する手順が確認できれば `decide` でスクリプト案かスキル編集案を保存する。目的が違う場合、根拠が不足する場合、既存手順でカバー済みの場合は理由を選んで見送る。同じ候補への同じ判断の再送は1件として扱う。判断はホームの `.bot-self-improve/decisions/` に保存する。
+
 所有者が提案を承認し、合成入力で正常系と異常系を確認して適用したら、提案の `id` と承認したスクリプトの呼び出しを記録する。スキル編集で既存スクリプトの呼び出しを加えた場合も同じ手順を使う。
 
 ```sh
@@ -101,9 +105,22 @@ node "$cli" rollback --bot-home "$bot"
 
 導入時に作ったリンクだけを外す。記録と提案は残る。再導入すると同じストアから集計を再開する。
 
+所有者が実 CLI を使って確認する場合は、対象の個人用ボットの `bot.json` がある使い捨てのホームを指定する。リンクの作成や定期実行の設定は不要。`unknownItems` はコマンド形を抽出できなかった件数で、その中から文章レビューの候補が出ることもある。`proposals` と `abstentions` は現在の候補に対して保存済みの判断件数。初回の一時ホームではどちらも0になる。
+
+```sh
+repo="/absolute/path/to/dotagents"
+bot="/absolute/path/to/disposable-personal-bot-home"
+bot_id="$(node -p 'require(process.argv[1]).id' "$bot/bot.json")"
+rc=0
+ORCA_CLI_COMMAND="$(command -v orca)" node "$repo/skills/bot-self-improve/scripts/self-improve.mjs" \
+  precheck --bot-home "$bot" --bot-id "$bot_id" --dry-run || rc=$?
+printf 'exit_code=%s\n' "$rc"
+```
+
 ```sh
 node --test skills/bot-self-improve/tests/*.test.mjs
 BOT_SELF_IMPROVE_DEMO=1 node --test --test-name-pattern 'an unseen export-check' skills/bot-self-improve/tests/intake.test.mjs
+BOT_SELF_IMPROVE_DEMO=1 node --test --test-name-pattern 'Japanese prose' skills/bot-self-improve/tests/intake.test.mjs
 just check
 ```
 
