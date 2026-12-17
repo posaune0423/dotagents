@@ -10,8 +10,13 @@ import { cwd, env, stdout } from "node:process"
 const config = join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dotagents")
 const unknown = "\0"
 const blocked = "公開・記録する内容に使用できない名称が含まれています。仕事用に置き換えてから再実行してください。"
-const unverified =
-  "記録する内容を確認できません。仕事用と表記し、本文ファイルの生成やステージングを別の呼び出しで済ませてから再実行してください。"
+const bashSyntax =
+  "Bash コマンドを解析できません。コマンドの構文と shfmt のインストールを確認してから再実行してください。"
+const hookInput = "フックへの入力を読み取れません。Bash ツールからコマンドを再実行してください。"
+const termsFile = "blocked-terms を読み取れません。設定ファイルの読み取り権限を確認してから再実行してください。"
+const indexDiff = "コミットする Git 差分"
+const stageFirst = "別の呼び出しで対象ファイルをステージしてから再実行してください。"
+const staticText = "確認できない箇所を固定の文字列で指定してから再実行してください。"
 
 function deny(reason) {
   stdout.write(
@@ -26,7 +31,7 @@ function deny(reason) {
 }
 
 // Use the shell AST to preserve quoted arguments and distinguish commands from message text.
-function text(parts, quoted = false) {
+function text(parts, source, quoted = false) {
   return (parts ?? [])
     .map(part => {
       switch (part.Type) {
@@ -35,7 +40,12 @@ function text(parts, quoted = false) {
         case "SglQuoted":
           return part.Dollar ? unknown : part.Value
         case "DblQuoted":
-          return text(part.Parts, true)
+          return text(part.Parts, source, true)
+        case "CmdSubst": {
+          const output = literalSubstitution(part, source)
+          // Unquoted output can change the argument list through splitting or globbing.
+          return quoted || /^[\w./:@%+-]+$/.test(output) ? output : unknown
+        }
         default:
           return unknown
       }
@@ -111,17 +121,50 @@ function operator(node, source) {
   return /^(?:<<<|<<-|<<|<&|<>|<|&&|\|\||\|&|\|)/.exec(source.toString("utf8", offset, offset + 3))?.[0]
 }
 
+function literalSubstitution({ Stmts: statements }, source) {
+  if (statements?.length !== 1) return unknown
+  const { Cmd: cmd, Redirs: redirs = [], Background, Coprocess, Negated } = statements[0]
+  if (Background || Coprocess || Negated || cmd?.Type !== "CallExpr" || cmd.Assigns?.length) return unknown
+  const [name, format, value] = (cmd.Args ?? []).map(arg => (arg.Parts?.length === 1 ? arg.Parts[0] : undefined))
+  if (name?.Type !== "Lit") return unknown
+  if (
+    name.Value === "printf" &&
+    cmd.Args.length === 3 &&
+    !redirs.length &&
+    format?.Type === "SglQuoted" &&
+    !format.Dollar &&
+    format.Value === "%s" &&
+    value?.Type === "SglQuoted" &&
+    !value.Dollar
+  ) {
+    return value.Value.replace(/\n+$/, "")
+  }
+  if (name.Value !== "cat" || cmd.Args.length !== 1 || redirs.length !== 1) return unknown
+
+  const redir = redirs[0]
+  const op = operator(redir, source)
+  if (!["<<", "<<-"].includes(op) || (redir.N && redir.N.Value !== "0")) return unknown
+  const parts = redir.Hdoc?.Parts ?? []
+  if (parts.some(part => part.Type !== "Lit")) return unknown
+  const body = parts.map(part => part.Value).join("")
+  const quoted = redir.Word.Parts.some(
+    part => ["SglQuoted", "DblQuoted"].includes(part.Type) || (part.Type === "Lit" && part.Value.includes("\\")),
+  )
+  if (!quoted && /[$`\\]/.test(body)) return unknown
+  return (op === "<<-" ? body.replace(/^\t+/gm, "") : body).replace(/\n+$/, "")
+}
+
 function stdinText(redirs, dir, pipeInput, source) {
   for (const redir of [...redirs].reverse()) {
     const op = operator(redir, source)
-    if (op === "<") return fileText(dir, text(redir.Word.Parts))
-    if (op === "<<<" || op === "<<" || op === "<<-") return text((redir.Hdoc ?? redir.Word).Parts, true)
+    if (op === "<") return fileText(dir, text(redir.Word.Parts, source))
+    if (op === "<<<" || op === "<<" || op === "<<-") return text((redir.Hdoc ?? redir.Word).Parts, source, true)
   }
   return pipeInput ?? unknown
 }
 
 function gitRead(dir, location, args) {
-  if (dir.includes(unknown) || location.some(arg => arg.includes(unknown))) return unknown
+  if ([dir, ...location, ...args].some(arg => arg.includes(unknown))) return unknown
   const result = spawnSync("git", ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", ...location, ...args], {
     cwd: dir,
     env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
@@ -155,6 +198,22 @@ function addedLines(diff) {
     .filter(line => line.startsWith("+"))
     .map(line => line.slice(1))
     .join("\n")
+}
+
+function payload(value, subject, action = staticText) {
+  value ??= unknown
+  return { value, reason: value.includes(unknown) ? `${subject}を確認できません。${action}` : undefined }
+}
+
+function filePayload(dir, path, stdin, subject) {
+  if (path === "-") {
+    return payload(stdin(), `${subject}の標準入力`, "読み取れる本文ファイルを指定してから再実行してください。")
+  }
+  return payload(
+    fileText(dir, path),
+    `${subject}のファイル`,
+    "本文ファイルを先に作成し、読み取れるパスを指定してから再実行してください。",
+  )
 }
 
 function gitInvocation(args, dir, assignments) {
@@ -221,75 +280,114 @@ function gitPayloads({ args, sub, dir, read, push, changedInspection }, stdin, p
   if (sub === "commit") {
     const { values, flags, operands } = options(args, commitOptions, "aisqvnoep")
     if (flags.has("--dry-run") || flags.has("--help")) return []
-    if (
-      changedInspection ||
-      pendingIndex.has(dir) ||
-      ["--pathspec-from-file", "-p", "--interactive", "--patch"].some(flag => flags.has(flag))
-    )
-      return [unknown]
     // Git opens -F/-t relative to the last -C.
     const messages = values.map(([key, value]) => {
-      if (commitFiles.has(key)) return value === "-" ? stdin() : fileText(dir, value)
+      if (commitFiles.has(key)) return filePayload(dir, value, stdin, "コミットメッセージ")
       if (commitRefs.has(key)) {
         const ref = value?.replace(/^(amend|reword):/, "")
-        return ref && !ref.startsWith("-") ? read("show", "-s", "--format=%B", ref, "--") : unknown
+        const message = ref && !ref.startsWith("-") ? read("show", "-s", "--format=%B", ref, "--") : unknown
+        return payload(
+          message,
+          "参照先のコミットメッセージ",
+          "確認できるコミットか固定のメッセージを指定してから再実行してください。",
+        )
       }
-      return value ?? unknown
+      const subject = commitText.has(key) ? "コミットメッセージ" : `git commit の ${key}`
+      return payload(value, subject)
     })
     if (
       flags.has("--amend") &&
       !values.some(([key]) => commitText.has(key) || commitFiles.has(key) || commitRefs.has(key))
     ) {
-      messages.push(read("show", "-s", "--format=%B", "HEAD", "--"))
+      messages.push(
+        payload(
+          read("show", "-s", "--format=%B", "HEAD", "--"),
+          "HEAD のコミットメッセージ",
+          "固定のメッセージを指定してから再実行してください。",
+        ),
+      )
+    }
+    if (changedInspection) {
+      return [
+        ...messages,
+        payload(
+          unknown,
+          "Git 環境変数で指定されたコミット差分",
+          "Git の環境変数を解除し、対象ファイルをステージしてから再実行してください。",
+        ),
+      ]
+    }
+    if (
+      pendingIndex.has(dir) ||
+      ["--pathspec-from-file", "-p", "--interactive", "--patch"].some(flag => flags.has(flag))
+    ) {
+      return [...messages, payload(unknown, indexDiff, stageFirst)]
+    }
+    if (operands.some(path => path.includes(unknown))) {
+      return [...messages, payload(unknown, "コミット対象のパス")]
     }
 
     const diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "-U0"]
     const staged = () => read(...diff, "--cached", "--")
+    const diffs = []
     const stagedOrWorktree = flags.has("-a") || flags.has("--all") || operands.length > 0
     if (stagedOrWorktree) {
       const head = read("rev-parse", "--verify", "HEAD")
       const base = head === unknown ? read("hash-object", "-t", "tree", "--stdin") : head
-      messages.push(addedLines(read(...diff, base.trim(), "--", ...operands)))
-    } else messages.push(addedLines(staged()))
+      diffs.push(read(...diff, base.trim(), "--", ...operands))
+    } else diffs.push(staged())
     if (operands.length && (flags.has("-i") || flags.has("--include"))) {
-      messages.push(addedLines(staged()))
+      diffs.push(staged())
     }
-    return messages
+    // A missing Git context cannot supply a diff. The explicit message still needs a check.
+    const repoUnavailable = diffs.includes(unknown) && read("rev-parse", "--git-dir") === unknown
+    return [
+      ...messages,
+      ...diffs
+        .filter(diff => diff !== unknown || !repoUnavailable)
+        .map(diff => payload(addedLines(diff), indexDiff, stageFirst)),
+    ]
   }
   if (sub === "checkout" || sub === "switch") {
     const names = sub === "checkout" ? new Set([...branchOptions, "--orphan"]) : switchOptions
-    return options(args, names, "fq").values.map(([, name]) => name ?? unknown)
+    return options(args, names, "fq").values.map(([, name]) => payload(name, "ブランチ名"))
   }
   if (sub === "branch") {
     const { flags, operands } = options(args, new Set(["--set-upstream-to", "-u"]), "dDmMcClafq")
-    if (["-m", "-M", "-c", "-C", "--move", "--copy"].some(flag => flags.has(flag))) return operands.slice(-1)
+    if (["-m", "-M", "-c", "-C", "--move", "--copy"].some(flag => flags.has(flag))) {
+      return operands.slice(-1).map(name => payload(name, "ブランチ名"))
+    }
     if ([...flags].some(flag => !/^(-f|-q|--force|--quiet|-t|--track|--no-track|--(?:no-)?create-reflog)$/.test(flag)))
       return []
-    return operands.slice(0, 1)
+    return operands.slice(0, 1).map(name => payload(name, "ブランチ名"))
   }
   if (sub === "worktree" && args.shift() === "add") {
     const { values, operands, flags } = options(args, new Set([...branchOptions, "--reason"]), "fq")
-    const named = values.filter(([key]) => branchOptions.has(key)).map(([, value]) => value ?? unknown)
-    return !named.length && operands.length === 1 && !flags.has("--detach") ? [basename(operands[0])] : named
+    const named = values.filter(([key]) => branchOptions.has(key)).map(([, value]) => payload(value, "ブランチ名"))
+    return !named.length && operands.length === 1 && !flags.has("--detach")
+      ? [payload(basename(operands[0]), "ブランチ名")]
+      : named
   }
   if (push) {
     const { flags, operands } = push
     if (["--delete", "-d", "--dry-run", "-n"].some(flag => flags.has(flag))) return []
     const refs = operands.slice(1).map(ref => ref.replace(/^\+/, ""))
-    if (refs.some(ref => ref.includes("*"))) return [unknown]
+    const pushPayload = value =>
+      payload(value, "push 先の ref 名", "push 先の ref を展開なしで明示してから再実行してください。")
+    if (refs.some(ref => ref.includes("*"))) return [pushPayload(unknown)]
     const mirror = flags.has("--mirror")
     const matching = flags.has("--all") || flags.has("--branches") || refs.includes(":")
-    if (changedInspection && (mirror || matching || !refs.length)) return [unknown]
+    if (changedInspection && (mirror || matching || !refs.length)) return [pushPayload(unknown)]
     if (mirror || matching) {
       const patterns = mirror ? [] : ["refs/heads/"]
       const names = read("for-each-ref", "--format=%(refname)", ...patterns)
-      return [names]
+      return [pushPayload(names)]
     }
     if (!refs.length) {
       const branch = read("branch", "--show-current")
-      return branch === unknown ? [unknown] : [branch.trim()]
+      return [pushPayload(branch.trim())]
     }
-    return refs.filter(ref => !ref.startsWith(":")).map(ref => ref.split(":").at(-1))
+    return refs.filter(ref => !ref.startsWith(":")).map(ref => pushPayload(ref.split(":").at(-1)))
   }
   return []
 }
@@ -372,12 +470,13 @@ function ghRepoAllowed({ repos, operands }, dir, assignments, allowed) {
 
 function checkPayloads(payloads, context, exempt) {
   const { terms, repoSelectionChanged } = context
-  let reason
-  if (payloads.some(value => terms.some(term => value.toLowerCase().includes(term)))) reason = blocked
-  else if (payloads.some(value => value.includes(unknown))) reason = unverified
-  if (!reason) return
-  const allowed = context.allowedRepos()
-  if (repoSelectionChanged || !allowed.size || !exempt(allowed)) throw reason
+  const matching = payloads.some(({ value }) => terms.some(term => value.toLowerCase().includes(term)))
+  if (matching) {
+    const allowed = context.allowedRepos()
+    if (repoSelectionChanged || !allowed.size || !exempt(allowed)) throw blocked
+  }
+  const reason = payloads.find(item => item.reason)?.reason
+  if (reason) throw reason
 }
 
 function checkTree(node, dir, context, pipeInput) {
@@ -391,15 +490,17 @@ function checkTree(node, dir, context, pipeInput) {
     const op = operator(cmd, context.source)
     const leftDir = checkTree(cmd.X, dir, context)
     const piped = ["|", "|&"].includes(op)
-    const left = cmd.X.Cmd?.Args?.map(arg => text(arg.Parts)) ?? []
+    const left = cmd.X.Cmd?.Args?.map(arg => text(arg.Parts, context.source)) ?? []
     const fromCat = piped && left[0] === "cat" && left.length === 2 ? fileText(dir, left[1]) : undefined
     const rightDir = checkTree(cmd.Y, op === "&&" ? leftDir : dir, context, fromCat)
     return op === "&&" ? rightDir : dir
   }
   if (cmd?.Type === "Block") return checkTree(cmd.Stmts, dir, context)
   if (cmd?.Type === "CallExpr") {
-    const assignments = new Map(cmd.Assigns?.map(assign => [assign.Name.Value, text(assign.Value?.Parts)]))
-    const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts)) ?? [], assignments)
+    const assignments = new Map(
+      cmd.Assigns?.map(assign => [assign.Name.Value, text(assign.Value?.Parts, context.source)]),
+    )
+    const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts, context.source)) ?? [], assignments)
     let tool = basename(args.shift() ?? "")
     if (!tool || tool === "export" || tool === "unset") {
       const names = [...assignments.keys(), ...args.map(arg => arg.split("=", 1)[0])]
@@ -429,8 +530,8 @@ function checkTree(node, dir, context, pipeInput) {
       const gh = ghInvocation(tool, args)
       if (gh) {
         const payloads = gh.content.map(([key, value]) => {
-          if (!ghFiles.has(key)) return value ?? unknown
-          return value === "-" ? stdin() : fileText(dir, value)
+          const subject = ["--title", "-t"].includes(key) ? "GitHub のタイトル" : "GitHub の本文"
+          return ghFiles.has(key) ? filePayload(dir, value, stdin, subject) : payload(value, subject)
         })
         checkPayloads(payloads, context, allowed => ghRepoAllowed(gh, dir, assignments, allowed))
       }
@@ -448,7 +549,7 @@ function readLines(name, optional = false) {
       .filter(Boolean)
   } catch (error) {
     if (optional || error.code === "ENOENT") return []
-    throw unverified
+    throw termsFile
   }
 }
 
@@ -460,7 +561,7 @@ function check() {
   const command = input.tool_input?.command
   if (typeof command !== "string" || !/\b(?:git|gh|pr-body-update\.sh)\b/.test(command)) return
   const parsed = spawnSync("shfmt", ["-ln", "bash", "-tojson"], { input: command, encoding: "utf8", timeout: 2000 })
-  if (parsed.status !== 0) throw unverified
+  if (parsed.status !== 0) throw bashSyntax
   let allowed
   checkTree(JSON.parse(parsed.stdout), input.cwd || cwd(), {
     terms,
@@ -473,5 +574,5 @@ function check() {
 try {
   check()
 } catch (error) {
-  deny(error === blocked ? blocked : unverified)
+  deny(typeof error === "string" ? error : hookInput)
 }
