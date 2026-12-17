@@ -111,9 +111,10 @@ NEW_PRIV=$(dotenvx get DOTENV_PRIVATE_KEY_PRODUCTION -f .env.keys)
 # 4. Update CI secret to the new key (before the merge)
 gh secret set DOTENV_PRIVATE_KEY_PRODUCTION --body "$NEW_PRIV" --env production
 
-# 5. Commit, push, and open a PR for the new ciphertext (merge and deploy after review)
+# 5. Commit and push the new ciphertext, then open a PR with the create-pr skill and merge/deploy after review
 git add .env.production && git commit -m "chore: rotate production dotenv key"
 git push -u origin HEAD
+# Open a PR via the create-pr skill (or gh pr create) and merge after review
 
 # 6. Cleanup
 unset OLD_PRIV; set -o history

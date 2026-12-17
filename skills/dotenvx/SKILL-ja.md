@@ -110,9 +110,10 @@ NEW_PRIV=$(dotenvx get DOTENV_PRIVATE_KEY_PRODUCTION -f .env.keys)
 # 4. CI secret を新 key に更新（merge より先）
 gh secret set DOTENV_PRIVATE_KEY_PRODUCTION --body "$NEW_PRIV" --env production
 
-# 5. 新暗号文を commit・push して PR を作成（レビュー後に merge・deploy）
+# 5. 新暗号文を commit・push し、create-pr skill で PR を作成（レビュー後に merge・deploy）
 git add .env.production && git commit -m "chore: rotate production dotenv key"
 git push -u origin HEAD
+# create-pr skill（または gh pr create）で PR を作成し、レビュー後に merge する
 
 # 6. クリーンアップ
 unset OLD_PRIV; set -o history

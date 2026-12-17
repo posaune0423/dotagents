@@ -109,9 +109,10 @@ After a successful merge, check if we're in a git worktree:
 
 ## Squashing commits (if requested)
 
-Do not run `git rebase -i`, because an agent cannot drive an interactive editor. Confirm with the user before rewriting published history, then squash non-interactively against the merge-base:
+Do not run `git rebase -i`, because an agent cannot drive an interactive editor. Confirm with the user before rewriting published history, verify the index and working tree are clean first (stop if either has changes so unrelated staged edits are not folded into the squashed commit), then squash non-interactively against the merge-base:
 
 ```bash
+test -z "$(git status --porcelain)"
 git fetch origin main
 git reset --soft "$(git merge-base HEAD origin/main)"
 git commit -m "<type>(<scope>): <subject>"
