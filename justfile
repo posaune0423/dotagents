@@ -12,6 +12,26 @@ link-global:
 verify-global:
     ./scripts/link-dotagents.sh --verify
 
+# Preview links and hook merges for the Orca bots declared in bots/manifest.json
+[positional-arguments]
+plan-bot-skills *args:
+    bun bots/scripts/link.ts install --dry-run "$@"
+
+# Install the declared bot-only skills and hooks from the main checkout
+[positional-arguments]
+link-bot-skills *args:
+    bun bots/scripts/link.ts install "$@"
+
+# Report missing or changed links and hooks without writing to bot homes
+[positional-arguments]
+verify-bot-skills *args:
+    bun bots/scripts/link.ts verify "$@"
+
+# Remove only the declared bot-only links and managed hooks
+[positional-arguments]
+unlink-bot-skills *args:
+    bun bots/scripts/link.ts uninstall "$@"
+
 # Integration tests for global and project skill links
 test-links:
     ./scripts/tests/link-dotagents.test.sh && ./scripts/tests/project-links.test.sh
@@ -40,7 +60,7 @@ test-hooks:
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
 
-# Run tracked shell, Node.js and Python skill tests (skills/<name>/tests)
+# Run tracked shell, Node.js and Python skill tests and bot-only distribution tests
 test-skills:
     ./scripts/run-skill-tests.sh
 

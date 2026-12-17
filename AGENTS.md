@@ -11,6 +11,7 @@
 ## Repository Layout
 
 - `skills/`, `commands/`, and `rules/` contain the shared agent assets linked into `~/.agents` and consumer projects.
+- `bots/skills/` contains Orca bot-only skills. Install and verify them through `bots/manifest.json` and the bot-skill maintenance recipes.
 - `codex/`, `claude/`, and `gemini/` contain version-controlled global tool entries. Do not rename them back to hidden directories.
 - `scripts/` and `justfile` own installation, linking, and verification behavior.
 - Consumer projects still use tool-required hidden paths such as `.codex/`, `.claude/`, and `.cursor/`; only this repository's source directories are non-hidden.

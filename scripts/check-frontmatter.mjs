@@ -69,9 +69,13 @@ export function frontmatterErrors(text, { expectedName = null, minDescription = 
 // Tracked skills and agents, plus machine-local project skills (skills/<name> linked into
 // skills/projects/). Skills that other tools install into skills/ are not ours to fix.
 function targets(root) {
-  const tracked = execFileSync("git", ["-C", root, "ls-files", "skills/*/SKILL.md", "claude/agents/*.md"], {
-    encoding: "utf8",
-  })
+  const tracked = execFileSync(
+    "git",
+    ["-C", root, "ls-files", "skills/*/SKILL.md", "bots/skills/*/SKILL.md", "claude/agents/*.md"],
+    {
+      encoding: "utf8",
+    },
+  )
   const files = new Set(tracked.split("\n").filter(Boolean))
   const skills = path.join(root, "skills")
   const projects = path.join(realpathSync(skills), "projects") + path.sep
@@ -89,9 +93,9 @@ function targets(root) {
 
 export function checkRepo(root) {
   return targets(root).flatMap(file => {
-    const isSkill = file.startsWith("skills/")
+    const isSkill = file.endsWith("/SKILL.md")
     const options = {
-      expectedName: isSkill ? file.split("/")[1] : null,
+      expectedName: isSkill ? path.basename(path.dirname(file)) : null,
       minDescription: SHORT_DESCRIPTION_ALLOWED.has(file) ? 0 : MIN_DESCRIPTION,
     }
     return frontmatterErrors(readFileSync(path.join(root, file), "utf8"), options).map(error => `${file}: ${error}`)

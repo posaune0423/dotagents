@@ -9,7 +9,8 @@ pass=0
 fail=0
 
 fail_msg() {
-	echo "FAIL: $*" >&2
+	local msg="$*"
+	echo "FAIL: ${msg:0:300}" >&2
 	fail=$((fail + 1))
 }
 
@@ -140,6 +141,13 @@ assert_allowed 'printf "%s" "git switch -c codex/bar"'
 assert_allowed "$(printf 'cat > doc.md <<%s\ngit checkout -b claude/foo\nEOF\n' "'EOF'")"
 assert_allowed "$(printf 'cat > s.sh <<-%s\n\tgit switch -c codex/bar\n\tEOF\n' "'EOF'")"
 
+# A command larger than the pipe buffer must be judged like a small one. Piping
+# it into `grep -q` under pipefail fails with SIGPIPE (141) once grep matches
+# and exits early, which read as "no match" (ShellCheck SC2337). A branch name
+# is a single line, which grep reads whole, so this case guards the shape only.
+big="$(head -c 80000 /dev/zero | tr '\0' a)"
+assert_denied "git checkout -b claude/${big}"
+
 branch_pass="${pass}"
 
 # --- PR attribution footer ---------------------------------------------------
@@ -170,6 +178,16 @@ assert_allowed "bash skills/create-pr/scripts/pr-body-update.sh --pr 1 --file ${
 # Text that only mentions the command and the footer is not a PR body.
 assert_allowed "git commit -m \"Block gh pr create when the body has ${footer}\""
 assert_allowed "rg 'Generated with Claude Code' claude/hooks"
+
+# A heredoc body larger than the pipe buffer is still checked for the footer.
+assert_denied "gh pr create --title t --body-file - <<'EOF'
+${footer}
+${big}
+EOF"
+assert_allowed "gh pr create --title t --body-file - <<'EOF'
+## Why
+${big}
+EOF"
 
 if [[ "${fail}" -ne 0 ]]; then
 	echo "FAIL: ${fail} case(s) failed, ${pass} passed" >&2

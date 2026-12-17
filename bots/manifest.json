@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "bots": [
+    {
+      "id": "4f5b351b-f598-4da9-bf8f-9a6f61382965",
+      "note": "📋 Luster PM",
+      "skills": [{ "name": "topic-chat", "hooks": { "hosts": ["codex"], "promptReminder": false } }]
+    },
+    {
+      "id": "f6d8b141-d367-40e2-a49f-0c205afb054f",
+      "note": "👨🏻‍💻 Luster Tech Lead",
+      "skills": [{ "name": "topic-chat", "hooks": { "hosts": ["codex"], "promptReminder": false } }]
+    },
+    {
+      "id": "4a81fc65-af6f-48fc-9e4a-aa4f2dee990e",
+      "note": "🎨 Luster Design Lead",
+      "skills": [{ "name": "topic-chat", "hooks": { "hosts": ["claude"], "promptReminder": false } }]
+    }
+  ]
+}
