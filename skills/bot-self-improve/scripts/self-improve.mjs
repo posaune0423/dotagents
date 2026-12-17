@@ -32,7 +32,7 @@ const usage = `Usage:
   node self-improve.mjs precheck --bot-id ID [--as-of YYYY-MM-DD] [--dry-run]
   node self-improve.mjs inspect --group ID [--as-of YYYY-MM-DD]
   node self-improve.mjs decide --group ID (--abstain REASON | --kind script|skill --refs REF,REF --summary TEXT --change TEXT --verify TEXT)
-  node self-improve.mjs applied --proposal ID --script "node path.mjs" [--as-of YYYY-MM-DD]
+  node self-improve.mjs applied --proposal ID (--script "node path.mjs" | --synthetic-cases N --before-pass N --after-pass N) [--as-of YYYY-MM-DD]
   node self-improve.mjs record [--bot-home DIR] --item N --closed YYYY-MM-DD --links VALUE --proof VALUE
   node self-improve.mjs run [--bot-home DIR] [--as-of YYYY-MM-DD] [--dry-run]
   node self-improve.mjs rollback [--bot-home DIR] [--dry-run]
@@ -142,31 +142,71 @@ function appliedChanges(store) {
     .map(name => readJson(join(dir, name), "Invalid applied change."))
 }
 
+function appliedProposal(store, id) {
+  for (const source of ["proposals", "decisions"]) {
+    const dir = join(store, source)
+    const path = join(dir, `${id}.json`)
+    if (!localDirectory(dir) || !lstatSync(path, { throwIfNoEntry: false })) continue
+    const proposal = readJson(path, "Invalid saved proposal.")
+    if ((source === "proposals" && proposal.id === id) || (source === "decisions" && proposal.outcome === "proposal")) {
+      return proposal
+    }
+  }
+  throw new Error("Use a saved proposal ID from run or decide.")
+}
+
+function syntheticMetrics(values) {
+  const counts = [values["synthetic-cases"], values["before-pass"], values["after-pass"]]
+  const [cases, beforePassed, afterPassed] = counts.map(Number)
+  if (
+    values.script !== undefined ||
+    !counts.every(count => /^(0|[1-9]\d{0,5})$/.test(count ?? "")) ||
+    cases < 2 ||
+    beforePassed > cases ||
+    afterPassed > cases
+  ) {
+    throw new Error(
+      "Provide paired synthetic pass counts within the number of cases (at least two cases), without a script.",
+    )
+  }
+  return { cases, beforePassed, afterPassed }
+}
+
 function markApplied(store, values, window) {
   const id = values.proposal
-  if (!/^[a-z0-9-]{1,128}$/.test(id ?? "") || !scriptInvocation(values.script)) {
-    throw new Error("Use a saved proposal ID and a node or bash script invocation without arguments.")
-  }
-  const proposals = join(store, "proposals")
-  localDirectory(proposals)
-  const proposal = readJson(
-    join(proposals, `${id}.json`),
-    "Save the draft with run before recording an applied change.",
-  )
+  if (!/^[a-z0-9-]{1,128}$/.test(id ?? "")) throw new Error("Use a saved proposal ID from run or decide.")
+  const proposal = appliedProposal(store, id)
   const baseline = proposal.nextRun?.baseline
   const steps = proposal.evidence?.steps
-  if (proposal.id !== id || !Array.isArray(steps) || !(baseline?.metrics?.comparableItems >= 2)) {
-    throw new Error("This proposal has no recorded workflow baseline.")
+  if (baseline && window.through < baseline.window.through) {
+    throw new Error("Use an application date on or after the baseline.")
   }
-  if (window.through < baseline.window.through) throw new Error("Use an application date on or after the baseline.")
+  const change = { id, appliedOn: window.through }
+  if (Array.isArray(steps)) {
+    if (!(baseline?.metrics?.comparableItems >= 2) || !scriptInvocation(values.script)) {
+      throw new Error(
+        "A command-based proposal needs a baseline and a node or bash script invocation without arguments.",
+      )
+    }
+    if (["synthetic-cases", "before-pass", "after-pass"].some(flag => values[flag] !== undefined)) {
+      throw new Error("Use the script invocation alone for a command-based proposal.")
+    }
+    Object.assign(change, { script: values.script, steps, checks: steps.slice(-2), baseline })
+  } else {
+    change.synthetic = syntheticMetrics(values)
+  }
   const dir = join(store, "applied")
   localDirectory(dir, true)
   const path = join(dir, `${id}.json`)
-  const change = { id, script: values.script, steps, checks: steps.slice(-2), appliedOn: window.through, baseline }
   if (publish(path, change)) return { status: "applied-recorded" }
   const prior = readJson(path, "Invalid applied change.")
-  if (prior.id !== id || prior.script !== change.script)
+  if (
+    prior.id !== id ||
+    prior.script !== change.script ||
+    JSON.stringify(prior.synthetic) !== JSON.stringify(change.synthetic)
+  ) {
     throw new Error("This proposal has a different applied change.")
+  }
   return { status: "already-applied" }
 }
 
@@ -286,7 +326,20 @@ function run(store, botId, window, dryRun) {
     : []
   const { metrics, proposals } = review(records, window)
   const rows = readIntake(store, botId, window)
-  const work = reviewPatterns(rows, window, appliedChanges(store))
+  const applied = appliedChanges(store)
+  const work = reviewPatterns(
+    rows,
+    window,
+    applied.filter(change => !change.synthetic),
+  )
+  const syntheticComparisons = applied
+    .filter(change => change.synthetic && change.appliedOn <= window.through)
+    .map(({ id, appliedOn, synthetic }) => ({
+      proposal: id,
+      status: "review-synthetic-comparison",
+      appliedOn,
+      ...synthetic,
+    }))
   const decisions = reviewDecisions(store, proseGroups(rows))
   const out = join(store, "proposals")
   const pending = unsavedProposals(store, [...proposals, ...work.proposals])
@@ -307,7 +360,7 @@ function run(store, botId, window, dryRun) {
     window,
     metrics,
     intake: work.intake,
-    comparisons: work.comparisons,
+    comparisons: [...work.comparisons, ...syntheticComparisons],
     proposals: emitted,
     candidateGroups: decisions.candidateGroups,
     reviewDecisions: decisions.counts,
@@ -331,7 +384,7 @@ function main([command, ...args]) {
     precheck: ["bot-home", "bot-id", "as-of", "dry-run"],
     inspect: ["group", "as-of"],
     decide: ["group", "as-of", "abstain", "kind", "refs", "summary", "change", "verify"],
-    applied: ["bot-home", "proposal", "script", "as-of"],
+    applied: ["bot-home", "proposal", "script", "synthetic-cases", "before-pass", "after-pass", "as-of"],
     run: ["bot-home", "as-of", "dry-run"],
   }
   if (!Object.hasOwn(flags, command)) throw new Error(usage)
@@ -357,7 +410,7 @@ function main([command, ...args]) {
   if (command === "record") return record(store, values)
   const window = reviewWindow(values["as-of"] ?? new Date().toISOString().slice(0, 10))
   if (command === "precheck") {
-    const applied = appliedChanges(store)
+    const applied = appliedChanges(store).filter(change => !change.synthetic)
     const dryRun = values["dry-run"]
     const result = intake(store, manifest, values["bot-id"], window, applied, dryRun, state =>
       intakeSummary(store, window, applied, dryRun, state),

@@ -405,6 +405,20 @@ test("Japanese prose yields private review candidates, a supported proposal, and
   assert.deepEqual(settled.candidateGroups, [])
   assert.equal(settled.reviewDecisions.proposals, 1)
   assert.equal(settled.reviewDecisions.abstentions, 1)
+  const evaluation = ["--as-of", today, "--synthetic-cases", "2", "--before-pass", "1", "--after-pass", "2"]
+  assert.match(call(first, ["applied", "--proposal", abstention.group, ...evaluation], 1), /saved proposal/i)
+  assert.equal(call(first, ["applied", "--proposal", proposal.group, ...evaluation]).status, "applied-recorded")
+  assert.deepEqual(call(first, ["run", "--as-of", today]).comparisons, [
+    {
+      proposal: proposal.group,
+      status: "review-synthetic-comparison",
+      appliedOn: today,
+      cases: 2,
+      beforePassed: 1,
+      afterPassed: 2,
+    },
+  ])
+  assert.deepEqual(call(second, ["run", "--as-of", today]).comparisons, [])
   const prev = calls().length
   const unchanged = precheck(call, first, firstId, today, 3)
   assert.equal(unchanged.proposals, 1)

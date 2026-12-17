@@ -33,7 +33,7 @@ Work from your own Orca bot home. The owner opts in by installing the local `.bo
    Record `--abstain different-goals` when the goals differ, `--abstain insufficient-evidence` when fewer than two items support the same operation, or `--abstain already-covered` when a local script or skill covers it. Use an abstention on its own in place of the proposal flags.
 
 4. Review command-based drafts with the same criteria. Explain the supporting observations, the smallest script or skill edit, the check, and the next measurement. Read the target skill before recommending an edit. Wait for the owner's approval before applying any change.
-5. For a comparison, report the baseline and later manual and script counts, the number of comparable and unknown cases, and any difference in the tasks. Confirm that the approved script preserved both checks before interpreting the count change. If the result is `no-op` and there are no comparisons or candidate groups, end the review.
+5. For a command comparison, report the baseline and later manual and script counts, the number of comparable and unknown cases, and any difference in the tasks. Confirm that the approved script preserved both checks before interpreting the count change. For `review-synthetic-comparison`, report the owner's before and after pass counts and the number of paired synthetic cases. Use those counts only for the tested acceptance criteria. If the result is `no-op` and there are no comparisons or candidate groups, end the review.
 
 ## Manual evidence
 

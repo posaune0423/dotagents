@@ -84,6 +84,33 @@ test("propose reuse of the existing verifier and a skill edit on independent clo
   assert.equal(result.proposals[1].nextRun.rate.numerator, "proofAfterFeedback")
   assert.equal(result.metrics.closedItems, 2)
   assert.equal(call(first, run).status, "no-op")
+  const applied = [
+    "applied",
+    "--proposal",
+    result.proposals[1].id,
+    "--as-of",
+    today,
+    "--synthetic-cases",
+    "3",
+    "--before-pass",
+    "1",
+    "--after-pass",
+    "3",
+  ]
+  assert.match(call(first, [...applied.slice(0, -1), "4"], { code: 1 }), /synthetic.*counts/i)
+  assert.match(call(second, applied, { code: 1 }), /saved proposal/i)
+  assert.equal(call(first, applied).status, "applied-recorded")
+  assert.equal(call(first, applied).status, "already-applied")
+  assert.deepEqual(call(first, run).comparisons, [
+    {
+      proposal: result.proposals[1].id,
+      status: "review-synthetic-comparison",
+      appliedOn: today,
+      cases: 3,
+      beforePassed: 1,
+      afterPassed: 3,
+    },
+  ])
   record(first, 3, "manual-pass", "after-feedback")
   assert.equal(call(first, run).status, "no-op")
   const control = call(second, run)
