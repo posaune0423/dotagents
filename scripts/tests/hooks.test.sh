@@ -16,7 +16,8 @@ fail_msg() {
 
 # Feed one Bash tool call through the hook and print whatever it decides.
 run_hook() {
-	jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}' | bash "${HOOK}"
+	jq -cn --arg c "$1" --arg cwd "${hook_cwd:-${PWD}}" \
+		'{tool_name: "Bash", cwd: $cwd, tool_input: {command: $c}}' | "${HOOK}"
 }
 
 # A blocked command must produce a well-formed PreToolUse deny decision.
@@ -27,8 +28,8 @@ assert_denied() {
 		fail_msg "expected deny: $1"
 		return
 	fi
-	if ! jq -e '.hookSpecificOutput.hookEventName == "PreToolUse"' <<<"${out}" >/dev/null; then
-		fail_msg "deny payload missing PreToolUse event name: $1"
+	if ! jq -e '.hookSpecificOutput | .hookEventName == "PreToolUse" and .permissionDecision == "deny"' <<<"${out}" >/dev/null; then
+		fail_msg "invalid PreToolUse deny payload: $1"
 		return
 	fi
 	pass=$((pass + 1))
@@ -189,8 +190,91 @@ assert_allowed "gh pr create --title t --body-file - <<'EOF'
 ${big}
 EOF"
 
+attribution_pass=$((pass - branch_pass))
+
+# --- Machine-local blocked terms --------------------------------------------
+HOOK="${ROOT}/claude/hooks/block-protected-terms.mjs"
+if [[ ! -x "${HOOK}" ]]; then
+	fail_msg "hook is missing or not executable: ${HOOK}"
+else
+	export XDG_CONFIG_HOME="${TMP}/config"
+	hook_cwd="${TMP}/repo"
+	git init -q "${hook_cwd}"
+	mkdir -p "${XDG_CONFIG_HOME}/dotagents" "${hook_cwd}/notes"
+	assert_allowed 'git commit -m "MoonberryFixture"'
+	assert_allowed "git commit -m '${big}MoonberryFixture'"
+	: >"${XDG_CONFIG_HOME}/dotagents/blocked-terms"
+	assert_allowed 'git commit -m "MoonberryFixture"'
+	printf 'MoonberryFixture\n\nTest.Term[1]\r\n' >"${XDG_CONFIG_HOME}/dotagents/blocked-terms"
+	printf 'First line\nMOONBERRYFIXTURE\n' >"${hook_cwd}/notes/message body.md"
+	printf 'A safe body mentions 仕事用.\n' >"${hook_cwd}/notes/clean body.md"
+
+	assert_denied 'git commit -m "Fix | moonberryfixture; follow-up"'
+	assert_denied 'git commit -m safe -m "test.term[1]"'
+	assert_denied "git commit -m'Moonberry'Fixture"
+	assert_denied 'git -C notes commit --file="message body.md"'
+	assert_denied 'git commit -F"notes/message body.md"'
+	assert_allowed 'git commit -m "TestXTerm1 and 仕事用"'
+	assert_allowed 'git commit -am "Clean initial commit"'
+
+	assert_denied 'git branch feature/MoonberryFixture'
+	assert_denied 'git checkout -b feature/moonberryfixture'
+	assert_denied 'git switch --create feature/moonberryfixture'
+	assert_denied 'git branch -m old feature/moonberryfixture'
+	assert_denied 'git worktree add -b feature/moonberryfixture ../new'
+	assert_denied 'git worktree add ../moonberryfixture'
+	assert_denied 'git push origin HEAD:refs/heads/feature/moonberryfixture'
+	assert_allowed 'git branch -m feature/moonberryfixture feature/safe'
+	assert_allowed 'git checkout -- notes/moonberryfixture'
+	assert_allowed 'git branch --delete feature/moonberryfixture'
+	assert_allowed 'git push origin :feature/moonberryfixture'
+
+	assert_denied 'gh pr create --body "moonberryfixture"'
+	assert_denied 'gh pr edit 1 --body="moonberryfixture"'
+	assert_denied 'gh pr comment 1 -bmoonberryfixture'
+	assert_denied 'GH_REPO=example/repo gh issue create --body moonberryfixture'
+	assert_denied 'command gh issue edit 1 -F "notes/message body.md"'
+	assert_denied 'cd notes && gh issue comment 1 --body-file="message body.md"'
+	assert_denied 'env GH_REPO=example/repo gh pr create --body-file=notes/message\ body.md'
+	assert_denied 'gh pr create --template "notes/message body.md"'
+	assert_denied 'gh pr edit 1 --body-file - < "notes/message body.md"'
+	assert_denied 'cat "notes/message body.md" | gh pr edit 1 -F -'
+	assert_allowed 'cat "notes/clean body.md" | gh pr edit 1 -F -'
+	assert_denied "gh pr comment 1 --body-file - <<'EOF'
+moonberryfixture
+EOF"
+	assert_denied 'bash skills/create-pr/scripts/gh-pr-create-with-meta.sh --body-file "notes/message body.md"'
+	assert_denied 'bash skills/create-pr/scripts/pr-body-update.sh --file "notes/message body.md"'
+	assert_allowed 'gh pr create --body-file "notes/clean body.md"'
+	assert_allowed 'gh pr merge 1 --squash'
+	assert_allowed 'printf "%s" "gh pr create --body moonberryfixture"'
+	assert_allowed "cat <<'EOF'
+git commit -m moonberryfixture
+EOF"
+
+	printf 'moonberryfixture\n' >"${hook_cwd}/draft"
+	assert_allowed 'git commit -m safe'
+	assert_denied 'git add -- draft && git commit -m safe'
+	git -C "${hook_cwd}" add -- draft
+	assert_denied 'git commit -m safe'
+	printf '仕事用\n' >"${hook_cwd}/draft"
+	git -C "${hook_cwd}" add -- draft
+	git -C "${hook_cwd}" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm clean
+	printf 'MoonberryFixture\n' >"${hook_cwd}/draft"
+	assert_allowed 'git commit -m safe'
+	assert_denied 'git commit -am safe'
+	assert_denied 'git commit -m safe -- draft'
+
+	out="$(run_hook 'git commit -m moonberryfixture')"
+	if [[ "${out}" != *'仕事用'* ]] || grep -qiF moonberryfixture <<<"${out}"; then
+		fail_msg 'deny reason must suggest 仕事用 without echoing the blocked term'
+	else
+		pass=$((pass + 1))
+	fi
+fi
+
 if [[ "${fail}" -ne 0 ]]; then
 	echo "FAIL: ${fail} case(s) failed, ${pass} passed" >&2
 	exit 1
 fi
-echo "PASS: ${branch_pass} branch-name hook case(s), $((pass - branch_pass)) PR attribution hook case(s)"
+echo "PASS: ${branch_pass} branch-name hook case(s), ${attribution_pass} PR attribution hook case(s), $((pass - branch_pass - attribution_pass)) blocked-term hook case(s)"

@@ -3,7 +3,33 @@
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70"
   },
   "permissions": {
-    "allow": ["mcp__pencil"]
+    "allow": ["mcp__pencil"],
+    "deny": [
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(//**/.env)",
+      "Read(//**/.env.*)",
+      "Bash(git reset --hard *)",
+      "Bash(git clean *)",
+      "Bash(git checkout -- *)",
+      "Bash(git restore *)",
+      "Bash(git stash drop *)",
+      "Bash(git push *--force*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/block-protected-terms.mjs",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   },
   "model": "fable",
   "enabledPlugins": {
