@@ -12,7 +12,7 @@
    node "$cli" doctor
    ```
 
-   Codex は `codex plugin list` のインストール情報と `CODEX_HOME` のキャッシュ、Claude Code は `CLAUDE_CONFIG_DIR` のユーザー登録とキャッシュ、Antigravity は `agy plugin list` が返すインストール先を確認する。Codex と Claude Code は Orca から標準のプラグイン領域へのリンクも確認する。別プロファイルを指す Claude の登録は `registered-path-unverified` と出る。選択したプロファイルのキャッシュだけで必要ファイルを確認できる場合も、登録先の有効性は未確認のまま扱う。
+   Codex は `codex plugin list` のインストール情報と `CODEX_HOME` のキャッシュ、Claude Code は `CLAUDE_CONFIG_DIR` のユーザー登録とキャッシュ、Antigravity は `agy plugin list` が返すインストール先を確認する。Codex と Claude Code は Orca から標準のプラグイン領域へのリンクも確認する。Claude Code の登録先が選択中のプロファイルの同じ版のキャッシュと同じ実パスに解決されれば、その登録を受け入れる。照合できない外部の登録先は `registered-path-unverified` と出る。
 
    `versionDrift: true` は確認できた版に差がある状態を示す。版差だけなら終了コードは 0。未導入、無効、必要ファイルの欠落、登録先の未確認があれば終了コードは 1。設定とプラグインの変更が必要なら、そのプロファイルを管理する人がホスト側で対応する。
 
@@ -26,17 +26,39 @@
 
    `.bot-self-improve/skill` が Git 管理のスキルを指す。このリンクがボット単位の有効化設定になる。チェックアウトを移動する場合は、元のチェックアウトからロールバックしてから新しい場所で入れ直す。
 
-3. ボットの Home Chat で「`.bot-self-improve/skill/SKILL.md` を読んで、今回完了した自分の項目を記録し、改善レビューを実行して」と明示する。既存の記録だけを集計する場合は「記録済みの項目で改善レビューを実行して」と依頼する。Home Chat と同じボットホームから CLI を直接実行してもよい。
+3. 自動取り込みを有効にする場合は、個人用のローカルボットを選ぶ。共有メンバーや仕事用の履歴を持つボットは対象から外す。ボットホームで事前チェックを試す。
 
    ```sh
    cd "$bot"
+   bot_id="$(node -p 'require("./bot.json").id')"
+   node .bot-self-improve/skill/scripts/self-improve.mjs precheck --bot-id "$bot_id" --dry-run
+   ```
+
+4. 同じボットホームから、所有者が無効状態の定期実行を作る。例は日本時間の毎日 09:00。出力の ID を `automation_id` に入れ、`show` で対象と時刻を確認した後に有効にする。
+
+   ```sh
+   node_bin="$(node -p 'process.execPath')"
+   orca_bin="$(command -v orca)"
+   precheck="ORCA_CLI_COMMAND='$orca_bin' '$node_bin' .bot-self-improve/skill/scripts/self-improve.mjs precheck --bot-id '$bot_id'"
+   orca automations create --environment local --bot "$bot_id" \
+     --name "Bot self-improvement review" --trigger daily --time 09:00 --timezone Asia/Tokyo \
+     --runs-in chat --results-to none --precheck "$precheck" --precheck-timeout 180 --disabled \
+     --prompt 'Read .bot-self-improve/skill/SKILL.md and follow Scheduled review using the saved local evidence.' --json
+   automation_id="<returned automation ID>"
+   orca automations show "$automation_id" --environment local --json
+   orca automations edit "$automation_id" --environment local --enabled --json
+   ```
+
+   事前チェックはボットホームと設定の ID を照合し、ローカルの Orca CLI で対象ボットの完了項目を取得する。過去30 UTC 日の項目に絞り、ページをまたぐ重複を除く。履歴本文はメモリ上だけで処理する。ボットが所有者のために閉じたと確認できた項目の完了メモを使う。取得に失敗すると直前の取り込みを保持し、次回に再試行する。変更があれば終了コード `0`、変化がなく `no-op` なら `3`、エラーなら `1`。Orca の定期実行は `0` のときだけモデルを起動する。「今すぐ実行」は事前チェックを通らない。
+
+5. 手動レビューや、取り込み後に起動できなかったレビューはボットホームで再開する。手動の記録を使う場合は、Home Chat に `.bot-self-improve/skill/SKILL.md` の「Manual evidence」を読むよう依頼する。
+
+   ```sh
    node .bot-self-improve/skill/scripts/self-improve.mjs run --dry-run
    node .bot-self-improve/skill/scripts/self-improve.mjs run
    ```
 
-   実行にはモデル API、外部サービス、Orca の定期実行やフックを使わない。Home Chat で依頼する場合は、その応答自体に通常のモデル利用が発生する。Orca のスキル検出は使わず、依頼に含めたパスを読む。
-
-## 記録する項目
+## 手動で記録する項目
 
 | 引数       | 値                                                                                                                                                                     |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -45,15 +67,26 @@
 | `--links`  | dotagents のプロジェクトリンク仕様を手で確認して合格した `manual-pass`、既存スクリプトで判定した `script-pass` / `script-fail`、結果が不明の `unknown`、対象外の `n/a` |
 | `--proof`  | 成果物の検証を初回納品で示した `first-delivery`、指摘後に示した `after-feedback`、必要な検証が欠けたことを確認した `missing`、結果が不明の `unknown`、対象外の `n/a`   |
 
-項目の帰属と完了は記録する人が確かめる。CLI は Orca の DB、アカウント間の履歴、過去ログを読み込まない。モデルで記録を補完したり、自動で履歴を分類したりする処理はない。
+手動記録の帰属と完了は記録する人が確かめる。自動取り込みには項目ごとのラベル付けは不要。自動で拾えない観測は不明として集計する。
 
-入力と提案はホームの `.bot-self-improve/evidence/` と `.bot-self-improve/proposals/` に保存する。ストアは所有者だけがアクセスできるディレクトリとし、Git 作業ツリー内や別領域にリンクしたストアを拒否する。ファイルを別ボットと共有したり Git に入れたりしない。同一項目の再送は1件として扱う。矛盾する再送はエラーになる。訂正が必要な場合は、所有者がローカルで該当レコードを確認する。
+取り込みの SQLite ファイル、手動記録、提案、適用記録はボットホームの `.bot-self-improve/` に保存する。ストアは所有者だけがアクセスできるディレクトリとし、Git 作業ツリー内や別領域にリンクしたストアを拒否する。ファイルを別ボットと共有したり Git に入れたりしない。手動記録の同一項目の再送は1件として扱う。矛盾する再送はエラーになる。訂正が必要な場合は、所有者がローカルで該当レコードを確認する。
 
 ## 提案の扱い
 
-集計は UTC の当日を含む直近30日。`--as-of YYYY-MM-DD` で終点を固定できる。対象件数、観測件数、不明件数を分けて返す。同じルールの提案はボットごとに一度だけ保存する。既に保存した提案は `proposals/` で確認する。提案の検証と採否は人が判断し、CLI は変更案を適用しない。
+集計は UTC の当日を含む直近30日。`--as-of YYYY-MM-DD` で終点を固定できる。対象件数、観測件数、不明件数を分けて返す。同じ操作順の提案はボットごとに一度だけ `proposals/` に保存する。
 
-- 手作業のプロジェクトリンク検証が繰り返された場合は [既存検証スクリプト](../../scripts/verify-project-links.sh) を使う変更を出す。正常なリンクで合格し、リンクを1つ壊すと失敗することを確認する。
+自動取り込みは、完了メモにバッククォートで記録された操作から、準備操作と末尾の異なる2つの検証操作の順番を抽出する。操作名は許可リストの値だけを使い、引数やパスを提案に含めない。独立した2件以上で順番が一致すれば候補にする。たとえば `jq → sort → cmp → shasum -c` は、抽出と整列を1つのローカルスクリプトにまとめる候補になる。題名が似ていても、抽出と整列の順が異なる2件だけでは候補が出ない。作業の目的、検証の合否、スクリプト化の可否はレビューで判断する。
+
+所有者が提案を承認し、合成入力で正常系と異常系を確認して適用したら、提案の `id` と承認したスクリプトの呼び出しを記録する。スキル編集で既存スクリプトの呼び出しを加えた場合も同じ手順を使う。
+
+```sh
+node .bot-self-improve/skill/scripts/self-improve.mjs applied \
+  --proposal jq-sort-cmp-shasum-check --script 'node checks/verify-export.mjs'
+```
+
+次の `run` は、適用日の翌 UTC 日以降の項目から、元の操作順と、指定のスクリプトに同じ2つの検証操作が続くケースを数える。比較対象が2件以上になれば、保存した基準値と手作業の割合の差を出す。日付が重なる項目、別のスクリプト、順番や結果の不明なメモから効果を推定しない。比較は完了メモで観測した手順の採用率を示す。時間短縮や品質の向上は別途検証する。
+
+- 手動記録でプロジェクトリンク検証が繰り返された場合は [既存検証スクリプト](../../scripts/verify-project-links.sh) を使う変更を出す。正常なリンクで合格し、リンクを1つ壊すと失敗することを確認する。
 - 指摘後に成果物の検証を追加した事例が繰り返された場合は、適切な既存スキルへ初回納品時の検証を加える案を出す。対応するスキルがなければ、新規スキルを起草する案になる。
 
 提案には、発生件数と観測件数、変更範囲、検証方法、比較用の基準値が含まれる。決定的なチェックは、同じ合成入力と異常系を使って再現する。モデルによる判断が必要な変更は、所有者が許可した合成データで [既存の A/B ハーネス](../../ab/README.md) の `just ab` を使い、同じタスクとモデル条件で変更前後を比較する。比較期間の対象が異なる場合や観測件数がゼロの場合は判定を保留する。
@@ -61,6 +94,7 @@
 ## ロールバックと検証
 
 ```sh
+orca automations edit "$automation_id" --environment local --disabled --json
 node "$cli" rollback --bot-home "$bot" --dry-run
 node "$cli" rollback --bot-home "$bot"
 ```
@@ -68,7 +102,8 @@ node "$cli" rollback --bot-home "$bot"
 導入時に作ったリンクだけを外す。記録と提案は残る。再導入すると同じストアから集計を再開する。
 
 ```sh
-node --test skills/bot-self-improve/tests/cli.test.mjs
+node --test skills/bot-self-improve/tests/*.test.mjs
+BOT_SELF_IMPROVE_DEMO=1 node --test --test-name-pattern 'an unseen export-check' skills/bot-self-improve/tests/intake.test.mjs
 just check
 ```
 

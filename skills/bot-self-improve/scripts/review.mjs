@@ -48,11 +48,14 @@ const rules = [
   },
 ]
 
-export function review(records, asOf) {
+export function reviewWindow(asOf) {
   if (!validDay(asOf)) throw new Error("Use a valid UTC date for --as-of (YYYY-MM-DD).")
   const since = new Date(Date.parse(asOf) - 29 * dayMs).toISOString().slice(0, 10)
-  const window = { since, through: asOf, days: 30, timezone: "UTC" }
-  const recent = records.filter(row => row.closed >= since && row.closed <= asOf)
+  return { since, through: asOf, days: 30, timezone: "UTC" }
+}
+
+export function review(records, window) {
+  const recent = records.filter(row => row.closed >= window.since && row.closed <= window.through)
   const count = predicate => recent.filter(predicate).length
   const metrics = {
     closedItems: recent.length,

@@ -20,12 +20,16 @@ import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { parseArgs } from "node:util"
 import { doctor } from "./doctor.mjs"
-import { evidence, review } from "./review.mjs"
+import { intake, readIntake } from "./intake.mjs"
+import { reviewPatterns, scriptInvocation } from "./patterns.mjs"
+import { evidence, review, reviewWindow } from "./review.mjs"
 
 const skill = realpathSync(join(import.meta.dirname, ".."))
 const usage = `Usage:
   node self-improve.mjs install [--bot-home DIR] [--dry-run]
   node self-improve.mjs doctor
+  node self-improve.mjs precheck --bot-id ID [--as-of YYYY-MM-DD] [--dry-run]
+  node self-improve.mjs applied --proposal ID --script "node path.mjs" [--as-of YYYY-MM-DD]
   node self-improve.mjs record [--bot-home DIR] --item N --closed YYYY-MM-DD --links VALUE --proof VALUE
   node self-improve.mjs run [--bot-home DIR] [--as-of YYYY-MM-DD] [--dry-run]
   node self-improve.mjs rollback [--bot-home DIR] [--dry-run]
@@ -72,7 +76,7 @@ function botHome(path) {
   }
   const manifest = readJson(join(home, "bot.json"), "Expected Orca bot.json in the bot home.")
   if (typeof manifest?.id !== "string" || !manifest.id) throw new Error("Expected a bot ID in bot.json.")
-  return home
+  return { home, manifest }
 }
 
 function publish(path, value) {
@@ -126,7 +130,44 @@ function record(store, values) {
   return { status: "already-recorded" }
 }
 
-function run(store, asOf, dryRun) {
+function appliedChanges(store) {
+  const dir = join(store, "applied")
+  if (!localDirectory(dir)) return []
+  return readdirSync(dir)
+    .filter(name => /^[a-z0-9-]+\.json$/.test(name))
+    .sort()
+    .map(name => readJson(join(dir, name), "Invalid applied change."))
+}
+
+function markApplied(store, values, window) {
+  const id = values.proposal
+  if (!/^[a-z0-9-]{1,128}$/.test(id ?? "") || !scriptInvocation(values.script)) {
+    throw new Error("Use a saved proposal ID and a node or bash script invocation without arguments.")
+  }
+  const proposals = join(store, "proposals")
+  localDirectory(proposals)
+  const proposal = readJson(
+    join(proposals, `${id}.json`),
+    "Save the draft with run before recording an applied change.",
+  )
+  const baseline = proposal.nextRun?.baseline
+  const steps = proposal.evidence?.steps
+  if (proposal.id !== id || !Array.isArray(steps) || !(baseline?.metrics?.comparableItems >= 2)) {
+    throw new Error("This proposal has no recorded workflow baseline.")
+  }
+  if (window.through < baseline.window.through) throw new Error("Use an application date on or after the baseline.")
+  const dir = join(store, "applied")
+  localDirectory(dir, true)
+  const path = join(dir, `${id}.json`)
+  const change = { id, script: values.script, steps, checks: steps.slice(-2), appliedOn: window.through, baseline }
+  if (publish(path, change)) return { status: "applied-recorded" }
+  const prior = readJson(path, "Invalid applied change.")
+  if (prior.id !== id || prior.script !== change.script)
+    throw new Error("This proposal has a different applied change.")
+  return { status: "already-applied" }
+}
+
+function run(store, botId, window, dryRun) {
   const dir = join(store, "evidence")
   const records = localDirectory(dir)
     ? readdirSync(dir)
@@ -137,10 +178,11 @@ function run(store, asOf, dryRun) {
           return row
         })
     : []
-  const { window, metrics, proposals } = review(records, asOf)
+  const { metrics, proposals } = review(records, window)
+  const work = reviewPatterns(readIntake(store, botId, window), window, appliedChanges(store))
   const out = join(store, "proposals")
   localDirectory(out)
-  const pending = proposals.filter(proposal => {
+  const pending = [...proposals, ...work.proposals].filter(proposal => {
     const stat = lstatSync(join(out, `${proposal.id}.json`), { throwIfNoEntry: false })
     if (stat && !stat.isFile()) throw new Error("Expected a regular proposal file.")
     return !stat
@@ -155,6 +197,8 @@ function run(store, asOf, dryRun) {
     status: emitted.length ? (dryRun ? "would-propose" : "proposed") : "no-op",
     window,
     metrics,
+    intake: work.intake,
+    comparisons: work.comparisons,
     proposals: emitted,
   }
 }
@@ -173,6 +217,8 @@ function main([command, ...args]) {
     install: ["bot-home", "dry-run"],
     rollback: ["bot-home", "dry-run"],
     record: ["bot-home", "item", "closed", "links", "proof"],
+    precheck: ["bot-home", "bot-id", "as-of", "dry-run"],
+    applied: ["bot-home", "proposal", "script", "as-of"],
     run: ["bot-home", "as-of", "dry-run"],
   }
   if (!Object.hasOwn(flags, command)) throw new Error(usage)
@@ -185,7 +231,8 @@ function main([command, ...args]) {
   } catch {
     throw new Error(usage)
   }
-  const store = join(botHome(resolve(values["bot-home"] ?? ".")), ".bot-self-improve")
+  const { home, manifest } = botHome(resolve(values["bot-home"] ?? "."))
+  const store = join(home, ".bot-self-improve")
   const entry = join(store, "skill")
   const stat = localDirectory(store) ? lstatSync(entry, { throwIfNoEntry: false }) : undefined
   const installed = stat?.isSymbolicLink() && readlinkSync(entry) === skill
@@ -193,7 +240,14 @@ function main([command, ...args]) {
   if (command === "install" || command === "rollback") return optIn(command, values["dry-run"], store, entry, installed)
   if (!installed) throw new Error("This bot has not opted in. Run install for its home.")
   if (command === "record") return record(store, values)
-  return run(store, values["as-of"] ?? new Date().toISOString().slice(0, 10), values["dry-run"])
+  const window = reviewWindow(values["as-of"] ?? new Date().toISOString().slice(0, 10))
+  if (command === "precheck") {
+    const result = intake(store, manifest, values["bot-id"], window, appliedChanges(store), values["dry-run"])
+    if (result.status === "no-op") process.exitCode = 3
+    return result
+  }
+  if (command === "applied") return markApplied(store, values, window)
+  return run(store, manifest.id, window, values["dry-run"])
 }
 
 try {
