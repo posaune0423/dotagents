@@ -1,5 +1,5 @@
 {
-  description = "Pinned CLI tooling for developing dotagents (just, Bun/JS, Python/uv, jq/fd/rg, Lefthook, shell format & lint)";
+  description = "Pinned CLI tooling for developing dotagents (just, Bun/JS, jq/fd/rg, Lefthook, shell format & lint)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -18,8 +18,6 @@
       repoPackages = pkgs: [
         pkgs.just
         pkgs.bun
-        pkgs.python3
-        pkgs.uv
         pkgs.gitMinimal
         pkgs.fd
         pkgs.jq

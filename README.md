@@ -20,7 +20,7 @@
 
 ### Nix を使わない場合
 
-- [just](https://github.com/casey/just#installation)、[Bun](https://bun.sh)、[uv](https://docs.astral.sh/uv/getting-started/installation/)、[Python 3.11 以上](https://www.python.org/downloads/) を用意してください。`just check` と `just test-skills` はスキルの Python テストを uv で実行します。
+- [just](https://github.com/casey/just#installation) と [Bun](https://bun.sh) を用意してください。
 - リポジトリのルートで `bun install` を実行してください（`prepare` で lefthook が入ります）。
 
 ## リポジトリ構成（概要）
@@ -72,7 +72,7 @@ Claude Code は各マシン・プロファイルで `/plugin` → **Marketplaces
 
 新規セッションでは Claude Code の `/pstack-orca:poteto-mode`、Codex の `$pstack-orca:poteto-mode`、Antigravity の `/poteto-mode` を使います。`setup-pstack` も同じ形式で呼び出せます。モデルの役割設定はプロジェクトの `.pstack/models.json` が優先され、ユーザー共通の設定は `~/.config/pstack-orca/models.json` に置きます。
 
-[Orca ボットの完了項目レビュー](skills/bot-self-improve/README.md) は、ボットごとの記録から検証スクリプトの再利用やスキルの変更を提案します。実行には uv と Python 3.11 以上を使います。
+[Orca ボットの完了項目レビュー](skills/bot-self-improve/README.md) は、ボットごとの記録から検証スクリプトの再利用やスキルの変更を提案します。TypeScript を Bun で直接実行します。
 
 ### Git 管理するスキル
 
