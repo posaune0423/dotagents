@@ -19,7 +19,12 @@
       "Bash(git checkout -- *)",
       "Bash(git restore *)",
       "Bash(git stash drop *)",
-      "Bash(git push *--force*)"
+      "Bash(git push --force *)",
+      "Bash(git push * --force)",
+      "Bash(git push * --force *)",
+      "Bash(git push -f *)",
+      "Bash(git push * -f)",
+      "Bash(git push * -f *)"
     ]
   },
   "hooks": {
