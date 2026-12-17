@@ -15,7 +15,7 @@ from intake import inspect_group, intake, read_intake
 from patterns import review_patterns, script_invocation
 from prose import prose_groups
 from review import ITEM, evidence, in_window, review, review_window
-from runtime import CliError, json_text, local_directory, lstat, obj, publish, read_json, utf16_length
+from runtime import TEXT_SPACE, CliError, json_text, local_directory, lstat, obj, publish, read_json, utf16_length
 
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -206,7 +206,7 @@ def decide(store, summary, values):
             raise CliError("A proposal needs at least two distinct refs from this candidate group.")
         kind, description, change, verify = (values[key] for key in ("kind", "summary", "change", "verify"))
         if kind not in ("script", "skill") or not all(
-            text and text.strip() and utf16_length(text) <= 400 for text in (description, change, verify)
+            text and text.strip(TEXT_SPACE) and utf16_length(text) <= 400 for text in (description, change, verify)
         ):
             raise CliError("Use a script or skill proposal with a bounded summary, change, and verification.")
         decision = {"outcome": "proposal", "kind": kind, "refs": refs, "summary": description,

@@ -3,6 +3,8 @@
 from collections import Counter
 import re
 
+from runtime import TEXT_SPACE, utf16_length
+
 
 PREPARATION = set("jq sort uniq cut tr head tail wc rg find stat".split())
 VERIFICATION = set("cmp diff test shasum-check sha256sum-check".split())
@@ -28,12 +30,12 @@ def command_shape(command):
 
 
 def observed_steps(note, applied):
-    if not isinstance(note, str) or len(note.encode("utf-16-le", "surrogatepass")) > 16384 or "```" in note:
+    if not isinstance(note, str) or utf16_length(note) > 8192 or "```" in note:
         return None
     commands = re.findall(r"`([^`\n]+)`", note)
     if not 3 <= len(commands) <= 8:
         return None
-    steps = [command_shape(command.strip()) for command in commands]
+    steps = [command_shape(command.strip(TEXT_SPACE)) for command in commands]
     checks = steps[-2:]
     if len(set(checks)) != 2 or any(step not in VERIFICATION for step in checks):
         return None

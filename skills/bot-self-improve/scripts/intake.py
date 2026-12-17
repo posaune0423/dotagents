@@ -160,11 +160,13 @@ def work_evidence(item, bot_id, history):
     if (
         any(isinstance(audience, list) and any(obj(asker).get("kind") == "person" for asker in audience)
             for audience in audiences)
-        or any(obj(event.get("actor")).get("kind") == "owner" and obj(event.get("actor")).get("person")
+        or any(obj(event.get("actor")).get("kind") == "owner"
+               and obj(event.get("actor")).get("person") not in (None, False, "")
                for event in events)
     ):
         return None
     closure_data = obj(closure.get("data"))
+    forced = closure_data.get("forced") not in (None, False, "")
 
     def own_actor(event):
         actor = obj(event.get("actor"))
@@ -172,11 +174,11 @@ def work_evidence(item, bot_id, history):
 
     note = (
         closure_data.get("note")
-        if own_actor(closure) and owner_only(closure_data.get("actsFor")) and not closure_data.get("forced")
+        if own_actor(closure) and owner_only(closure_data.get("actsFor")) and not forced
         else None
     )
     private_history = (
-        closure and complete and not closure_data.get("forced")
+        closure and complete and not forced
         and (
             owner_only(closure_data.get("actsFor"))
             or any(event.get("kind") == "made" and owner_only(obj(event.get("data")).get("actsFor")) for event in events)

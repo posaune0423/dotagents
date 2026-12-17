@@ -333,6 +333,22 @@ class CliTest(unittest.TestCase):
         saved = self.state(self.first)
         self.assertNotRegex(json.dumps(saved["intake.sqlite"], ensure_ascii=False), "定員表|設備点検|TEST_SECRET")
 
+    def test_ambiguous_owner_metadata_and_unicode_path_redaction(self):
+        note = "申込数と定員を照合して待機順を確認し、取消分について繰り上げ案内を準備しました。"
+        rows = [work(FIRST, number, comments=[note + "\ufeff/private/TEST_SECRET.txt"])
+                for number in (341, 342, 343, 344)]
+        rows[2]["events"].insert(0, {"actor": {"kind": "owner", "person": {}}})
+        rows[3]["events"][-1]["data"]["forced"] = {}
+        self.seed(rows)
+        self.call(self.first, "install")
+        summary = self.precheck(self.first)
+        self.assertEqual((summary["itemsRead"], summary["closedItems"]), (4, 3))
+        group, = summary["candidateGroups"]
+        self.assertEqual(group["itemCount"], 2)
+        review = self.call(self.first, "inspect", "--group", group["id"], "--as-of", TODAY)
+        self.assertNotIn("TEST_SECRET", json.dumps(review))
+        self.assertEqual(len(review["items"]), 2)
+
     def test_doctor_canonical_cache_and_version_drift(self):
         codex, claude = self.root / "codex", self.root / "claude"
         env = {"PATH": str(self.bin), "HOME": str(self.root), "CODEX_HOME": str(codex),
