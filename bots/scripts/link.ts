@@ -88,8 +88,8 @@ function botHome(root: string, id: string) {
       throw error
     }
   })
-  if (matches.length !== 1) throw new Error("Expected exactly one bot.json with ID " + id + " under " + root)
-  return join(root, matches[0].name)
+  if (matches.length > 1) throw new Error("Expected exactly one bot.json with ID " + id + " under " + root)
+  return matches.length ? join(root, matches[0].name) : undefined
 }
 
 function requireMainCheckout() {
@@ -210,9 +210,20 @@ async function main() {
   }
   requireMainCheckout()
   const root = realpathSync(values["bots-root"] ?? join(homedir(), ".orca", "bots"))
-  const homes = targets.map(target => botHome(root, target.id))
+  const homes = targets.map(target => {
+    const home = botHome(root, target.id)
+    // An explicit --bot must exist here; a batch run skips bots that live on another account or machine.
+    if (!home && values.bot !== undefined)
+      throw new Error("Expected exactly one bot.json with ID " + target.id + " under " + root)
+    return home
+  })
   for (const [index, target] of targets.entries()) {
-    const changed = await processBot(homes[index], target, action, values["dry-run"] ?? false)
+    const home = homes[index]
+    if (!home) {
+      console.log(target.id + ": skipped, no bot home under " + root + ".")
+      continue
+    }
+    const changed = await processBot(home, target, action, values["dry-run"] ?? false)
     if (action === "verify" && changed) process.exitCode = 2
   }
 }
