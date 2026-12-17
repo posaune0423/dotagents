@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
@@ -188,6 +188,13 @@ test("doctor distinguishes a missing CLI, install, capability, and version drift
   assert.equal(ready.versionDrift, true)
   assert.equal(ready.hosts.antigravity.version, "0.1.0")
   assert.equal(ready.hosts.claude.version, "0.1.5")
+  const canonical = join(root, "shared-plugin-copy")
+  const registeredAlias = join(root, "registered-plugin-alias")
+  renameSync(claudePath, canonical)
+  symlinkSync(canonical, claudePath)
+  symlinkSync(canonical, registeredAlias)
+  configureClaude(registeredAlias)
+  assert.equal(call(root, ["doctor"], { env }).hosts.claude.status, "ready")
   rmSync(join(codexPath, "skills", "reflect", "SKILL.md"))
   configureClaude(codexPath)
   const incomplete = call(root, ["doctor"], { env, code: 1 })

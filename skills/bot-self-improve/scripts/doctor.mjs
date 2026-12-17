@@ -7,6 +7,7 @@ import process from "node:process"
 const plugin = "pstack-orca"
 const pluginId = `${plugin}@${plugin}`
 const cachePath = ["plugins", "cache", plugin, plugin]
+const versionPattern = /^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/
 const capabilities = {
   "poteto-mode": ["skills/poteto-mode/SKILL.md", "skills/poteto-mode/worker.md", "docs/harness/runtime.md"],
   reflect: ["skills/reflect/SKILL.md"],
@@ -56,11 +57,11 @@ function listing(command, args) {
   }
 }
 
-function inspect({ home, path, version, enabled, manifest, shared, warning }) {
-  if (typeof version !== "string" || !/^\d+\.\d+\.\d+(-[A-Za-z0-9.-]+)?$/.test(version)) {
+function inspect({ home, path, version, enabled, manifest, shared, warning, trustedCache }) {
+  if (typeof version !== "string" || !versionPattern.test(version)) {
     return { status: "invalid-version" }
   }
-  const root = pluginFile(home, path, shared)
+  const root = path === trustedCache ? trustedCache : pluginFile(home, path, shared)
   const metadata = root && jsonWithin(root, join(root, manifest))
   const missingCapabilities = Object.entries(capabilities)
     .filter(
@@ -107,14 +108,18 @@ function claude() {
   const entries = registered?.filter(row => row?.scope === "user") ?? []
   if (entries.length !== 1) return { status: entries.length ? "ambiguous" : "missing" }
   const [{ installPath, version }] = entries
+  if (typeof version !== "string" || !versionPattern.test(version)) return { status: "invalid-version" }
   const settings = jsonWithin(home, join(home, "settings.json"))
   const marketplace = jsonWithin(home, join(home, "plugins", "known_marketplaces.json"), shared)
+  const cache = join(home, ...cachePath, version)
+  const trustedCache = canonicalDirectory(cache)
+  const registeredRoot = canonicalDirectory(installPath)
   const listedPath =
-    typeof installPath === "string" &&
-    isAbsolute(installPath) &&
-    (within(home, installPath) || within(shared, installPath)) &&
-    pluginFile(home, installPath, shared)
-  const cache = join(home, ...cachePath, typeof version === "string" ? version : "")
+    registeredRoot === trustedCache
+      ? trustedCache
+      : registeredRoot &&
+        (within(home, installPath) || within(shared, installPath)) &&
+        pluginFile(home, installPath, shared)
   const warning = listedPath
     ? marketplace?.[plugin] && settings
       ? undefined
@@ -123,12 +128,23 @@ function claude() {
   return inspect({
     home,
     shared,
-    path: listedPath || cache,
+    path: listedPath || trustedCache || cache,
     version,
     enabled: settings?.enabledPlugins?.[pluginId] !== false,
     manifest: ".claude-plugin/plugin.json",
     warning,
+    trustedCache,
   })
+}
+
+function canonicalDirectory(path) {
+  if (typeof path !== "string" || !isAbsolute(path)) return null
+  try {
+    const resolved = realpathSync(path)
+    return statSync(resolved).isDirectory() ? resolved : null
+  } catch {
+    return null
+  }
 }
 
 function antigravity() {
