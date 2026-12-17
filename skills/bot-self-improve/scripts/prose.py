@@ -18,7 +18,10 @@ MAX_REVIEW_COMMENT = 4096
 BACKTICK_CODE = re.compile(
     r"(?<!`)(?:"
     r"(?P<fence>`{3,}+)[\s\S]*?(?:(?<!`)(?P=fence)`*|\Z)"
-    r"|(?P<span>`{1,2}+)(?!`)[\s\S]*?(?<!`)(?P=span)(?!`)"
+    r"|(?P<span>`{1,2}+)(?!`)(?:"
+    r"[\s\S]*?(?<!`)(?P=span)(?!`)"
+    r"|[\s\S]*?(?<!`)(?P=span)`+"
+    r")"
     r")"
 )
 REDACTIONS = (

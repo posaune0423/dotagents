@@ -386,6 +386,17 @@ class CliTest(unittest.TestCase):
             ["[omitted: comment too long]"], [note],
         ])
 
+    def test_prose_review_redacts_code_with_asymmetric_backticks(self):
+        note = "申込数と定員を照合して待機順を確認し、取消分について繰り上げ案内を準備しました。"
+        self.seed([
+            work(FIRST, 381, comments=[note + " `pin=echo`` 照合済み"]),
+            work(FIRST, 382, comments=[note + " `pin=foxtrot `` pin=golf` 照合済み"]),
+        ])
+        self.call(self.first, "install")
+        group, = self.precheck(self.first)["candidateGroups"]
+        review = self.call(self.first, "inspect", "--group", group["id"], "--as-of", TODAY)
+        self.assertEqual([item["excerpts"] for item in review["items"]], [[note + " [code] 照合済み"]] * 2)
+
     def test_doctor_canonical_cache_and_version_drift(self):
         codex, claude = self.root / "codex", self.root / "claude"
         env = {"PATH": str(self.bin), "HOME": str(self.root), "CODEX_HOME": str(codex),
