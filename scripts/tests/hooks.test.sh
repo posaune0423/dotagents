@@ -260,6 +260,16 @@ COMMAND
 	)"
 	assert_allowed "git commit -m \"\$(printf '%s' 'fix: update docs')\""
 	assert_denied "git commit -m \"Moonberry\$(printf '%s' 'Fixture')\""
+	assert_denied "printf() { echo \"\$MESSAGE\"; }; git commit -m \"\$(printf '%s' 'fix: update docs')\""
+	assert_denied "$(
+		cat <<'COMMAND'
+cat() { echo "$MESSAGE"; }
+git commit -m "$(cat <<'EOF'
+fix: update docs
+EOF
+)"
+COMMAND
+	)"
 	assert_allowed 'git commit -m "fix: update docs" -m "Add usage examples."'
 	assert_denied "git commit -m \"\$MESSAGE\""
 	dynamic_cd="cd \"\$(cat /tmp/x)/a\""

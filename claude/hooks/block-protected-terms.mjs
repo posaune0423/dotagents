@@ -31,7 +31,7 @@ function deny(reason) {
 }
 
 // Use the shell AST to preserve quoted arguments and distinguish commands from message text.
-function text(parts, source, quoted = false) {
+function text(parts, context, quoted = false) {
   return (parts ?? [])
     .map(part => {
       switch (part.Type) {
@@ -40,9 +40,9 @@ function text(parts, source, quoted = false) {
         case "SglQuoted":
           return part.Dollar ? unknown : part.Value
         case "DblQuoted":
-          return text(part.Parts, source, true)
+          return text(part.Parts, context, true)
         case "CmdSubst": {
-          const output = literalSubstitution(part, source)
+          const output = literalSubstitution(part, context)
           // Unquoted output can change the argument list through splitting or globbing.
           return quoted || /^[\w./:@%+-]+$/.test(output) ? output : unknown
         }
@@ -121,12 +121,19 @@ function operator(node, source) {
   return /^(?:<<<|<<-|<<|<&|<>|<|&&|\|\||\|&|\|)/.exec(source.toString("utf8", offset, offset + 3))?.[0]
 }
 
-function literalSubstitution({ Stmts: statements }, source) {
+function shellFunctions(node, names = new Set()) {
+  if (!node || typeof node !== "object") return names
+  if (node.Type === "FuncDecl") names.add(node.Name.Value)
+  for (const value of Object.values(node)) shellFunctions(value, names)
+  return names
+}
+
+function literalSubstitution({ Stmts: statements }, { source, functions }) {
   if (statements?.length !== 1) return unknown
   const { Cmd: cmd, Redirs: redirs = [], Background, Coprocess, Negated } = statements[0]
   if (Background || Coprocess || Negated || cmd?.Type !== "CallExpr" || cmd.Assigns?.length) return unknown
   const [name, format, value] = (cmd.Args ?? []).map(arg => (arg.Parts?.length === 1 ? arg.Parts[0] : undefined))
-  if (name?.Type !== "Lit") return unknown
+  if (name?.Type !== "Lit" || functions.has(name.Value)) return unknown
   if (
     name.Value === "printf" &&
     cmd.Args.length === 3 &&
@@ -154,11 +161,11 @@ function literalSubstitution({ Stmts: statements }, source) {
   return (op === "<<-" ? body.replace(/^\t+/gm, "") : body).replace(/\n+$/, "")
 }
 
-function stdinText(redirs, dir, pipeInput, source) {
+function stdinText(redirs, dir, pipeInput, context) {
   for (const redir of [...redirs].reverse()) {
-    const op = operator(redir, source)
-    if (op === "<") return fileText(dir, text(redir.Word.Parts, source))
-    if (op === "<<<" || op === "<<" || op === "<<-") return text((redir.Hdoc ?? redir.Word).Parts, source, true)
+    const op = operator(redir, context.source)
+    if (op === "<") return fileText(dir, text(redir.Word.Parts, context))
+    if (op === "<<<" || op === "<<" || op === "<<-") return text((redir.Hdoc ?? redir.Word).Parts, context, true)
   }
   return pipeInput ?? unknown
 }
@@ -490,17 +497,15 @@ function checkTree(node, dir, context, pipeInput) {
     const op = operator(cmd, context.source)
     const leftDir = checkTree(cmd.X, dir, context)
     const piped = ["|", "|&"].includes(op)
-    const left = cmd.X.Cmd?.Args?.map(arg => text(arg.Parts, context.source)) ?? []
+    const left = cmd.X.Cmd?.Args?.map(arg => text(arg.Parts, context)) ?? []
     const fromCat = piped && left[0] === "cat" && left.length === 2 ? fileText(dir, left[1]) : undefined
     const rightDir = checkTree(cmd.Y, op === "&&" ? leftDir : dir, context, fromCat)
     return op === "&&" ? rightDir : dir
   }
   if (cmd?.Type === "Block") return checkTree(cmd.Stmts, dir, context)
   if (cmd?.Type === "CallExpr") {
-    const assignments = new Map(
-      cmd.Assigns?.map(assign => [assign.Name.Value, text(assign.Value?.Parts, context.source)]),
-    )
-    const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts, context.source)) ?? [], assignments)
+    const assignments = new Map(cmd.Assigns?.map(assign => [assign.Name.Value, text(assign.Value?.Parts, context)]))
+    const args = commandArgs(cmd.Args?.map(arg => text(arg.Parts, context)) ?? [], assignments)
     let tool = basename(args.shift() ?? "")
     if (!tool || tool === "export" || tool === "unset") {
       const names = [...assignments.keys(), ...args.map(arg => arg.split("=", 1)[0])]
@@ -510,7 +515,7 @@ function checkTree(node, dir, context, pipeInput) {
     }
     if (tool === "cd" && args.length === 1 && !args[0].startsWith("-")) return resolve(dir, args[0])
     if (["bash", "sh"].includes(tool) && args[0] && !args[0].startsWith("-")) tool = basename(args.shift())
-    const stdin = () => stdinText(redirs, dir, pipeInput, context.source)
+    const stdin = () => stdinText(redirs, dir, pipeInput, context)
     if (tool === "git") {
       const git = gitInvocation(args, dir, assignments)
       checkPayloads(gitPayloads(git, stdin, context.pendingIndex), context, allowed => gitRepoAllowed(git, allowed))
@@ -562,12 +567,14 @@ function check() {
   if (typeof command !== "string" || !/\b(?:git|gh|pr-body-update\.sh)\b/.test(command)) return
   const parsed = spawnSync("shfmt", ["-ln", "bash", "-tojson"], { input: command, encoding: "utf8", timeout: 2000 })
   if (parsed.status !== 0) throw bashSyntax
+  const tree = JSON.parse(parsed.stdout)
   let allowed
-  checkTree(JSON.parse(parsed.stdout), input.cwd || cwd(), {
+  checkTree(tree, input.cwd || cwd(), {
     terms,
     allowedRepos: () => (allowed ??= new Set(readLines("blocked-terms-allowed-repos", true))),
     pendingIndex: new Set(),
     source: Buffer.from(command),
+    functions: shellFunctions(tree),
   })
 }
 
