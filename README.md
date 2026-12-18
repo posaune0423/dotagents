@@ -51,7 +51,7 @@
 - **Subagent**: 形式がツールごとに異なる（Claude Code は `claude/agents/*.md`、Codex は `codex/agents/*.toml`）ため `~/.agents` では共有せず、それぞれのhome標準パスへlinkする
 - **プロジェクト固有の subagent**: 必要な場合は `<project>/.claude/agents/` に直接置く（`<project>/.agents` 経由では配布しない）
 - **Hook**: hook scriptは `claude/hooks/` と `codex/hooks/` でGit管理し、`just link-global` で `~/.claude/hooks` と `~/.codex/hooks` へsymlinkする。hookの登録先（`~/.claude/settings.json` の `hooks`、`codex/hooks.json`）は起動側の設定なので、Claude側はhome固有設定として扱う
-- **ルール**: Claude Code は `rules/*.md` の `paths:` に一致するファイルを操作すると本文を読み込む。Cursor の `.mdc` は同じ本文の参照先と対象 glob だけを持つ。Cursor の全セッション向け User Rules は Customize → Rules で管理する。Codex の execpolicy は `.rules` を使う。
+- **ルール**: Claude Code は `~/.claude/rules/` または `<project>/.claude/rules/` 内の `.md` を、`paths:` に一致するファイルを操作すると読み込む。Cursor の `.mdc` は同じ本文の参照先と対象 glob だけを持つ。Cursor の全セッション向け User Rules は Customize → Rules で管理する。Codex の execpolicy は `.rules` を使う。
 - **コミット規約**: [commit-style](skills/commit-style/SKILL.md) をコミットや PR タイトルの作成時に読み込む。規約本文を起動時から常駐させる設定は不要。
 
 ## 外部スキルの管理
@@ -132,6 +132,8 @@ just link-global
 
 > `just link-global` はGitのcommon directoryからmain checkoutを解決し、worktree内から実行しても
 > home linkをmain checkoutへ向けます。`just verify-global` は全管理対象とinstruction bridgeのdriftを検出します。
+
+共有ルールとスキルのリンクは `~/.agents/{rules,skills}` に作られます。Claude Code でユーザー共通に使う場合は、`~/.claude/rules` と `~/.claude/skills` からそれぞれ `~/.agents/rules` と `~/.agents/skills` を参照する既存のリンクを使います。これらのリンクがない環境では、下記の `just link-project` でプロジェクトの `.claude/` 配下に配置できます。
 
 - **Codex 固有**（`~/.codex/commands` を削除し、`~/.codex/prompts` を `~/.agents/commands` に symlink）:
 
