@@ -76,5 +76,6 @@ export default defineConfig([
       },
     },
   },
+  { files: ["claude/hooks/*.ts"], extends: [tseslint.configs.recommended] },
   prettier,
 ])

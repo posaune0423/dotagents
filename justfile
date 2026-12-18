@@ -54,6 +54,7 @@ test-cleanup:
 
 # Integration tests for the Claude Code hook scripts in claude/hooks
 test-hooks:
+    bun run tsc -p claude/hooks/tsconfig.json
     ./scripts/tests/hooks.test.sh
 
 # Integration tests for the account resolver used by the dotfiles fish hook

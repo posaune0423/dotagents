@@ -1,0 +1,1 @@
+{ "extends": "../../bots/tsconfig.json", "include": ["block-protected-terms.ts"] }
