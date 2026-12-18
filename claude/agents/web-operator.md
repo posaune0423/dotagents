@@ -33,7 +33,7 @@ retrieval yourself and never hand the task to another agent, even one with this 
 ## Profile resolution
 
 Follow the shared `browser-account-check` skill. Run its resolver
-(`scripts/pins.mjs resolve --url <target>`) in this session and call `select_browser` with the
+(`scripts/pins.ts resolve --url <target>`) in this session and call `select_browser` with the
 `deviceId` it returns. On `blocked`, return `BLOCKED` with the resolver's `reason` and `detail`
 and do not pick a browser yourself. The caller can record a pin after the owner confirms the mapping.
 

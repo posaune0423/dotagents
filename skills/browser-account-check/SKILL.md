@@ -10,7 +10,7 @@ Choose the connector the task actually uses. Claude in Chrome and the Codex Chro
 Run the resolver in the acting session's environment, with the target URL or an explicit profile key:
 
 ```bash
-node "<skill directory>/scripts/pins.mjs" resolve --url "<target url>"   # or --profile <key>
+bun "<skill directory>/scripts/pins.ts" resolve --url "<target url>"   # or --profile <key>
 ```
 
 It prints `{status, deviceId, pin, reason}` and decides the match itself. Do not match browsers by name or listing order yourself.
@@ -27,14 +27,14 @@ It prints `{status, deviceId, pin, reason}` and decides the match itself. Do not
 
 Never present "Browser N" names or device IDs to the owner as choices, and do not follow the Claude in Chrome hint to ask with `AskUserQuestion` and the browser list. Claude in Chrome replaces the owner's browser names with "Browser N" before the model sees them, so the owner cannot answer that question. Ask in terms of Chrome profile names, as the `ask` line does.
 
-Never change the user's selected account, broadcast a pairing request with `switch_browser`, or edit a pin by hand. Pins change only through `--remember`, `pins.mjs set-profile`, and the resolver's own repair.
+Never change the user's selected account, broadcast a pairing request with `switch_browser`, or edit a pin by hand. Pins change only through `--remember`, `pins.ts set-profile`, and the resolver's own repair.
 
 ## Claude in Chrome: when a call fails
 
-In Claude Code a hook runs `scripts/chrome-recover.mjs` on each failed call and adds the next action ([registration and details](references/claude-hook.md)). Elsewhere, run it yourself and pass a session ID so repeats are counted:
+In Claude Code a hook runs `scripts/chrome-recover.ts` on each failed call and adds the next action ([registration and details](references/claude-hook.md)). Elsewhere, run it yourself and pass a session ID so repeats are counted:
 
 ```bash
-node "<skill directory>/scripts/chrome-recover.mjs" --error "<tool error text>" [--url <target url>] --session <id>
+bun "<skill directory>/scripts/chrome-recover.ts" --error "<tool error text>" [--url <target url>] --session <id>
 ```
 
 | Error text contains                                                        | Cause                                                           | Next action                                                                       |
@@ -49,7 +49,7 @@ Each recovery step runs once. When the same failure returns in the session, the 
 ## Diagnose connections without a task
 
 ```bash
-node "<skill directory>/scripts/claude-browsers.mjs"
+bun "<skill directory>/scripts/claude-browsers.ts"
 bash "<skill directory>/scripts/session-account.sh" --harness claude --profile <key>   # or --harness codex
 ```
 
@@ -80,7 +80,7 @@ The resolver reads `BROWSER_PROFILES_FILE`, else `${XDG_CONFIG_HOME:-$HOME/.conf
 }
 ```
 
-`--remember` adds `deviceId` and `orgId` (the confirmed connection and the Claude org that saw it), which is what the resolver matches on. `chromeProfile` is the Chrome profile name (or directory) from Chrome's Local State (`CHROME_LOCAL_STATE` overrides the path); the probe needs it to identify a reconnected browser. When the owner names it, record it with `node "<skill directory>/scripts/pins.mjs" set-profile <pin> "<Chrome profile name>"`. `browser`, the extension's display name, is optional and only helps repair a stale ID when the owner assigned the name.
+`--remember` adds `deviceId` and `orgId` (the confirmed connection and the Claude org that saw it), which is what the resolver matches on. `chromeProfile` is the Chrome profile name (or directory) from Chrome's Local State (`CHROME_LOCAL_STATE` overrides the path); the probe needs it to identify a reconnected browser. When the owner names it, record it with `bun "<skill directory>/scripts/pins.ts" set-profile <pin> "<Chrome profile name>"`. `browser`, the extension's display name, is optional and only helps repair a stale ID when the owner assigned the name.
 
 ## Sites that keep login per tab
 

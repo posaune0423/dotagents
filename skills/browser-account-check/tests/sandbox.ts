@@ -12,7 +12,15 @@ export const WORK_BROWSER = "00000000-0000-4000-8000-000000000004"
 // A fake `claude` that answers `auth status` and the Claude in Chrome MCP inventory
 // per CLAUDE_CONFIG_DIR, plus fake `pgrep` / `open` that record whether Chrome was launched.
 // `localState` is written as Chrome's Local State; without it the file is absent, so tests never read real profiles.
-export function sandbox(t, { accounts, chromeRunning = true, pins, localState }) {
+export function sandbox(
+  t: import("node:test").TestContext,
+  {
+    accounts,
+    chromeRunning = true,
+    pins,
+    localState,
+  }: { accounts: Record<string, object>; chromeRunning?: boolean; pins?: object; localState?: object },
+) {
   const dir = mkdtempSync(join(tmpdir(), "chrome-recover-"))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const bin = join(dir, "bin")

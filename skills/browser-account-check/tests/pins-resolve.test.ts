@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
-import { PROBE_URL, accountHash, profileAccount } from "../scripts/pins.mjs"
+import { fields } from "../scripts/inventory.ts"
+import { loadPins as pinsOf, PROBE_URL, accountHash, profileAccount } from "../scripts/pins.ts"
 import {
   LIVE_CHROME,
   NEW_VIEWER,
@@ -20,19 +21,30 @@ import {
   twoBrowsers,
   twoProfiles,
   work,
-} from "./sandbox.mjs"
+} from "./sandbox.ts"
 
-const cli = fileURLToPath(new URL("../scripts/pins.mjs", import.meta.url))
+const cli = fileURLToPath(new URL("../scripts/pins.ts", import.meta.url))
 const URL_LIVE = "https://app.example.com/live"
 
-function resolve(env, ...args) {
+function resolve(env: NodeJS.ProcessEnv, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, "resolve", ...args], { encoding: "utf8", timeout: 20000, env })
-  const verdict = JSON.parse(run.stdout)
-  assert.equal(run.status, { blocked: 2, probe: 3 }[verdict.status] ?? 0, run.stderr)
+  const verdict = fields(JSON.parse(run.stdout))
+  assert.equal(run.status, verdict.status === "blocked" ? 2 : verdict.status === "probe" ? 3 : 0, run.stderr)
   return verdict
 }
 
-const pinsOf = file => JSON.parse(readFileSync(file, "utf8"))
+function readProbe(value: unknown) {
+  const row = fields(value),
+    probe = fields(row.probe)
+  assert.ok(typeof probe.script === "string" && typeof probe.salt === "string" && typeof probe.url === "string")
+  assert.ok(Array.isArray(row.candidates) && row.candidates.every((v: unknown) => typeof v === "string"))
+  return {
+    ...row,
+    status: row.status,
+    candidates: row.candidates,
+    probe: { script: probe.script, salt: probe.salt, url: probe.url },
+  }
+}
 
 test("a pin with only deviceId and orgId resolves live, whatever the browser is called", t => {
   const pins = {
@@ -89,7 +101,7 @@ test("blocked: no pin covers the target", t => {
   assert.equal(verdict.status, "blocked")
   assert.equal(verdict.reason, "no-match")
   assert.equal(verdict.deviceId, null)
-  assert.match(verdict.detail, /app\.slack\.com/)
+  assert.match(String(verdict.detail), /app\.slack\.com/)
 })
 
 test("blocked: the pinned browser is not connected and nothing can stand in for it", t => {
@@ -128,7 +140,7 @@ test("blocked: elimination is not unique and the pin names no Chrome profile to 
     assert.equal(verdict.status, "blocked")
     assert.equal(verdict.reason, "ambiguous")
     assert.equal(verdict.candidates, undefined, "device ids are never offered as choices")
-    assert.match(verdict.ask, /Which Chrome profile is pin 'chrome' for \('Private' \/ 'Work'\)/)
+    assert.match(String(verdict.ask), /Which Chrome profile is pin 'chrome' for \('Private' \/ 'Work'\)/)
     assert.deepEqual(pinsOf(pinsFile), pins)
   }
 })
@@ -167,11 +179,10 @@ test("elimination ignores and never moves a stale pin confirmed under another Cl
   assert.deepEqual(after.profiles.office, pins.profiles.office)
 })
 
-const AsyncFunction = (async () => {}).constructor
-const runProbeScript = (script, text) =>
-  new AsyncFunction("document", `return ${script}`)({ body: { innerText: text } })
+const runProbeScript = (script: string, text: string) =>
+  new Function("document", `return (async () => ${script})()`)({ body: { innerText: text } })
 // Roughly what the probe page shows: a JSON list of signed-in accounts, the primary one first.
-const accountsPage = (...accounts) =>
+const accountsPage = (...accounts: string[]) =>
   JSON.stringify(["gaia.l.a.r", accounts.map((a, i) => ["gaia.l.a", 1, `Name ${i}`, a, "https://example.com/p.png"])])
 
 test("probe: a stale pin is matched to the browser whose primary Google account is its Chrome profile's", async t => {
@@ -192,7 +203,7 @@ test("probe: a stale pin is matched to the browser whose primary Google account 
   })
   assert.equal(run.status, 3, run.stderr)
   assert.doesNotMatch(run.stdout, /@example\.com/)
-  const plan = JSON.parse(run.stdout)
+  const plan = readProbe(JSON.parse(run.stdout))
   assert.equal(plan.status, "probe")
   assert.deepEqual([...plan.candidates].sort(), [WORK_BROWSER, LIVE_CHROME].sort())
   assert.equal(plan.probe.url, PROBE_URL)
@@ -204,7 +215,7 @@ test("probe: a stale pin is matched to the browser whose primary Google account 
     [WORK_BROWSER]: await runProbeScript(plan.probe.script, accountsPage(WORK_ACCOUNT.toUpperCase())),
   }
   assert.deepEqual(seen[WORK_BROWSER], [accountHash(plan.probe.salt, WORK_ACCOUNT)])
-  const verdict = resolve(env, "--url", URL_LIVE, "--salt", plan.probe.salt, "--seen", JSON.stringify(seen))
+  const verdict = resolve(env, "--url", URL_LIVE, "--salt", readProbe(plan).probe.salt, "--seen", JSON.stringify(seen))
   assert.deepEqual(verdict, { status: "repaired", deviceId: WORK_BROWSER, pin: "work", reason: "probe" })
   assert.deepEqual(pinsOf(pinsFile).profiles.work.previousDeviceIds, [OLD_VIEWER])
   assert.equal(resolve(env, "--url", URL_LIVE).status, "live")
@@ -225,7 +236,7 @@ test("probe: no unique match stops with a question that names Chrome profiles", 
     const verdict = resolve(env, "--url", URL_LIVE, "--salt", salt, "--seen", JSON.stringify(seen))
     assert.equal(verdict.status, "blocked")
     assert.equal(verdict.reason, "ambiguous")
-    assert.match(verdict.ask, /Chrome profile 'Work'/)
+    assert.match(String(verdict.ask), /Chrome profile 'Work'/)
     assert.doesNotMatch(JSON.stringify(verdict), /Browser \d|@example\.com/)
   }
   assert.deepEqual(pinsOf(pinsFile), pins)
@@ -241,8 +252,8 @@ test("probe: a connected pin with no recorded org is confirmed by its profile's 
   const plan = resolve(env, "--url", URL_LIVE)
   assert.equal(plan.status, "probe")
   assert.deepEqual(plan.candidates, [WORK_BROWSER])
-  const seen = { [WORK_BROWSER]: [accountHash(plan.probe.salt, WORK_ACCOUNT)] }
-  const verdict = resolve(env, "--url", URL_LIVE, "--salt", plan.probe.salt, "--seen", JSON.stringify(seen))
+  const seen = { [WORK_BROWSER]: [accountHash(readProbe(plan).probe.salt, WORK_ACCOUNT)] }
+  const verdict = resolve(env, "--url", URL_LIVE, "--salt", readProbe(plan).probe.salt, "--seen", JSON.stringify(seen))
   assert.equal(verdict.status, "repaired")
   assert.equal(pinsOf(pinsFile).profiles.work.orgId, "org-personal")
 })
@@ -254,7 +265,8 @@ test("set-profile records only a Chrome profile that Local State knows", t => {
     pins,
     localState: twoProfiles,
   })
-  const set = name => spawnSync(process.execPath, [cli, "set-profile", "chrome", name], { encoding: "utf8", env })
+  const set = (name: string) =>
+    spawnSync(process.execPath, [cli, "set-profile", "chrome", name], { encoding: "utf8", env })
   const unknown = set("Missing")
   assert.equal(unknown.status, 1)
   assert.match(unknown.stderr, /'Private' \/ 'Work'/)
@@ -272,10 +284,10 @@ test("profileAccount names why a Chrome profile cannot identify its browser", ()
   ]
   assert.deepEqual(profileAccount(profiles, "Private"), { account: "a@example.com" })
   assert.deepEqual(profileAccount(profiles, "Default"), { account: "a@example.com" })
-  assert.match(profileAccount(profiles, undefined).why, /no chromeProfile/)
-  assert.match(profileAccount(profiles, "Missing").why, /no profile named 'Missing'/)
-  assert.match(profileAccount(profiles, "Guest").why, /not signed in/)
-  assert.match(profileAccount(profiles, "Work").why, /same Google account/)
+  assert.match(profileAccount(profiles, undefined).why ?? "", /no chromeProfile/)
+  assert.match(profileAccount(profiles, "Missing").why ?? "", /no profile named 'Missing'/)
+  assert.match(profileAccount(profiles, "Guest").why ?? "", /not signed in/)
+  assert.match(profileAccount(profiles, "Work").why ?? "", /same Google account/)
 })
 
 test("blocked: the pin was confirmed under another Claude org, or under none", t => {
@@ -310,12 +322,12 @@ test("blocked: the pinned browser is connected to another Claude account on this
   )
   assert.equal(verdict.status, "blocked")
   assert.equal(verdict.reason, "account-mismatch")
-  assert.match(verdict.detail, /Personal/)
+  assert.match(String(verdict.detail), /Personal/)
   assert.deepEqual(pinsOf(pinsFile), pins)
 })
 
 const UNMAPPED = "https://unmapped.example.net/page"
-const twoOrgPins = defaultPin => ({
+const twoOrgPins = (defaultPin: string | Record<string, string>) => ({
   default: defaultPin,
   profiles: {
     private: { deviceId: LIVE_CHROME, orgId: "org-personal", hosts: ["example.com"] },
@@ -326,7 +338,11 @@ const sessions = {
   personal: { ...personal, browsers: twoBrowsers },
   work: { ...work, browsers: [{ name: "Browser 1", deviceId: WORK_BROWSER }] },
 }
-const verdictFor = (t, session, defaultPin) => {
+const verdictFor = (
+  t: import("node:test").TestContext,
+  session: keyof typeof sessions,
+  defaultPin: string | Record<string, string>,
+) => {
   const { env } = sandbox(t, { accounts: { "": sessions[session] }, pins: twoOrgPins(defaultPin) })
   const { status, pin, reason } = resolve(env, "--url", UNMAPPED)
   return { status, pin, reason }
