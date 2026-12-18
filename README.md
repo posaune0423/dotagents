@@ -28,7 +28,7 @@
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `skills/`    | エージェントスキル（SSoT）                                                                                                                                                                                                                                   |
 | `bots/`      | Orca bot 専用スキルと、bot 家ごとの配布宣言                                                                                                                                                                                                                  |
-| `rules/`     | ルール（`.mdc` など）                                                                                                                                                                                                                                        |
+| `rules/`     | Claude Code のパス別ルール（`.md`）と、同じ本文を参照する Cursor 用 `.mdc`                                                                                                                                                                                   |
 | `commands/`  | Cursor / エージェント向けコマンド定義                                                                                                                                                                                                                        |
 | `schedules/` | Codex / Claudeなどで共通利用するscheduled task定義。home配下へsymlinkせず、各providerへ明示的に反映する                                                                                                                                                      |
 | `scripts/`   | リンク・同期・検証シェル                                                                                                                                                                                                                                     |
@@ -51,7 +51,8 @@
 - **Subagent**: 形式がツールごとに異なる（Claude Code は `claude/agents/*.md`、Codex は `codex/agents/*.toml`）ため `~/.agents` では共有せず、それぞれのhome標準パスへlinkする
 - **プロジェクト固有の subagent**: 必要な場合は `<project>/.claude/agents/` に直接置く（`<project>/.agents` 経由では配布しない）
 - **Hook**: hook scriptは `claude/hooks/` と `codex/hooks/` でGit管理し、`just link-global` で `~/.claude/hooks` と `~/.codex/hooks` へsymlinkする。hookの登録先（`~/.claude/settings.json` の `hooks`、`codex/hooks.json`）は起動側の設定なので、Claude側はhome固有設定として扱う
-- **Cursorのglobal rule**: file symlinkではなくCursorの Customize → Rules で管理する。root `AGENTS.md` はproject ruleとして利用できる
+- **ルール**: Claude Code は `rules/*.md` の `paths:` に一致するファイルを操作すると本文を読み込む。Cursor の `.mdc` は同じ本文の参照先と対象 glob だけを持つ。Cursor の全セッション向け User Rules は Customize → Rules で管理する。Codex の execpolicy は `.rules` を使う。
+- **コミット規約**: [commit-style](skills/commit-style/SKILL.md) をコミットや PR タイトルの作成時に読み込む。規約本文を起動時から常駐させる設定は不要。
 
 ## 外部スキルの管理
 

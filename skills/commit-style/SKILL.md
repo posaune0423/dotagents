@@ -1,6 +1,8 @@
 ---
-description: Commit message format and conventions
-alwaysApply: false
+name: commit-style
+description: >-
+  Format Git commit messages and pull request titles using Conventional Commits.
+  Use when drafting or reviewing a commit message or PR title, or before staging and committing changes.
 ---
 
 # Commit Style
@@ -21,26 +23,26 @@ If the repository has its own commit command or rule (`.claude/commands/commit.m
 
 - **No emoji** anywhere in the subject or the PR title. Do not copy emoji from the existing `git log`; older commits may still have them.
 - **type** (required): one of the types below.
-- **scope** (optional): add it when the affected area is clear (e.g. `fix(payment): ...`, `feat(creator-dashboard): ...`). Without a scope, drop the parentheses too: `<type>: <subject>`, never `feat(): ...`. The same applies to the `${scope}` templates below and in the skills.
+- **scope** (optional): add it when the affected area is clear (e.g. `fix(payment): ...`, `feat(creator-dashboard): ...`). Without a scope, use `<type>: <subject>` and omit the parentheses.
 - **subject** (required): what changed, briefly, in the repository's language (e.g. Japanese for Japanese-language repositories). End with the imperative form (「〜する」「〜を追加」「〜を修正」) and no trailing period (句点).
 - **body** (optional): why the change was made. What changed is readable from the diff, so keep it minimal.
 - **footer** (optional): references (`Refs: #1234`, `Closes: #5678`) or a breaking change (`BREAKING CHANGE: ...`).
 
 ## Types
 
-| type     | usage                                              |
-| -------- | -------------------------------------------------- |
-| feat     | new feature                                        |
-| fix      | bug fix                                            |
-| refactor | code cleanup that does not change behavior         |
-| perf     | performance improvement                            |
-| docs     | documentation only                                 |
-| test     | add or fix tests                                   |
+| type     | usage                                                 |
+| -------- | ----------------------------------------------------- |
+| feat     | new feature                                           |
+| fix      | bug fix                                               |
+| refactor | code cleanup that does not change behavior            |
+| perf     | performance improvement                               |
+| docs     | documentation only                                    |
+| test     | add or fix tests                                      |
 | build    | build or dependency changes (package.json, lockfiles) |
-| ci       | CI configuration                                   |
-| chore    | anything else                                      |
+| ci       | CI configuration                                      |
+| chore    | anything else                                         |
 | style    | formatting or whitespace that does not change meaning |
-| revert   | revert an earlier commit                           |
+| revert   | revert an earlier commit                              |
 
 ## Commit Order
 
