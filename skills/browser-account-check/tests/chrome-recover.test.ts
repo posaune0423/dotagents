@@ -7,7 +7,8 @@ import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
-import { accountHash } from "../scripts/pins.mjs"
+import { fields } from "../scripts/inventory.ts"
+import { accountHash, loadPins } from "../scripts/pins.ts"
 import {
   LIVE_CHROME,
   NEW_VIEWER,
@@ -20,11 +21,11 @@ import {
   twoBrowsers,
   twoProfiles,
   work,
-} from "./sandbox.mjs"
+} from "./sandbox.ts"
 
-const cli = fileURLToPath(new URL("../scripts/chrome-recover.mjs", import.meta.url))
+const cli = fileURLToPath(new URL("../scripts/chrome-recover.ts", import.meta.url))
 
-function runHook(env, payload) {
+function hookOutput(env: NodeJS.ProcessEnv, payload: Record<string, unknown>) {
   const run = spawnSync(process.execPath, [cli, "--hook"], {
     input: JSON.stringify({ session_id: "s1", ...payload }),
     encoding: "utf8",
@@ -33,19 +34,30 @@ function runHook(env, payload) {
   })
   assert.equal(run.status, 0, run.stderr)
   if (!run.stdout.trim()) return null
-  const out = JSON.parse(run.stdout)
-  assert.equal(out.hookSpecificOutput.hookEventName, payload.hook_event_name)
-  return out.hookSpecificOutput.additionalContext
+  const out = fields(fields(JSON.parse(run.stdout)).hookSpecificOutput)
+  assert.equal(out.hookEventName, payload.hook_event_name)
+  assert.equal(typeof out.additionalContext, "string")
+  return String(out.additionalContext)
 }
 
-const failure = (tool, error, input = {}) => ({
+function runHook(env: NodeJS.ProcessEnv, payload: Record<string, unknown>) {
+  const context = hookOutput(env, payload)
+  assert.ok(context)
+  return context
+}
+function capture(context: string, pattern: RegExp) {
+  const result = context.match(pattern)
+  assert.ok(result)
+  return result
+}
+const failure = (tool: string, error: string, input = {}) => ({
   hook_event_name: "PostToolUseFailure",
   tool_name: `mcp__claude-in-chrome__${tool}`,
   tool_input: input,
   error,
 })
 
-const unselected = url =>
+const unselected = (url?: string) =>
   failure(
     "navigate",
     "Multiple Chrome browsers are connected to this account and none has been selected for this session.",
@@ -54,9 +66,9 @@ const unselected = url =>
 
 test("ignores browser errors that are not about the connection", t => {
   const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: [] } } })
-  assert.equal(runHook(env, failure("get_page_text", "No text content found. Page may contain only images.")), null)
+  assert.equal(hookOutput(env, failure("get_page_text", "No text content found. Page may contain only images.")), null)
   assert.equal(
-    runHook(env, {
+    hookOutput(env, {
       hook_event_name: "PostToolUse",
       tool_name: "mcp__claude-in-chrome__tabs_context_mcp",
       tool_input: {},
@@ -91,7 +103,7 @@ test("moves a single stale pin to the single unclaimed browser and records the o
     }),
   )
   assert.match(context, new RegExp(`select_browser.*${NEW_VIEWER}`))
-  const pin = JSON.parse(readFileSync(pinsFile, "utf8")).profiles["chrome-viewer"]
+  const pin = loadPins(pinsFile).profiles["chrome-viewer"]
   assert.equal(pin.deviceId, NEW_VIEWER)
   assert.deepEqual(pin.previousDeviceIds, [OLD_VIEWER])
   assert.equal(pin.orgId, "org-personal")
@@ -145,12 +157,12 @@ test("a stale pin with several candidates gets probe steps, and the probe answer
   assert.doesNotMatch(context, /@example\.com/)
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
 
-  const salt = context.match(/--salt ([0-9a-f]+)/)[1]
+  const salt = capture(context, /--salt ([0-9a-f]+)/)[1]
   const seen = {
     [WORK_BROWSER]: [accountHash(salt, WORK_ACCOUNT)],
     [LIVE_CHROME]: [accountHash(salt, PRIVATE_ACCOUNT)],
   }
-  const command = context.match(/run: node "([^"]+)" resolve/)[1]
+  const command = capture(context, /run: bun "([^"]+)" resolve/)[1]
   const run = spawnSync(
     process.execPath,
     [command, "resolve", "--profile", "work", "--salt", salt, "--seen", JSON.stringify(seen)],
@@ -158,7 +170,7 @@ test("a stale pin with several candidates gets probe steps, and the probe answer
   )
   assert.equal(run.status, 0, run.stderr)
   assert.deepEqual(JSON.parse(run.stdout), { status: "repaired", deviceId: WORK_BROWSER, pin: "work", reason: "probe" })
-  const pin = JSON.parse(readFileSync(pinsFile, "utf8")).profiles.work
+  const pin = loadPins(pinsFile).profiles.work
   assert.equal(pin.deviceId, WORK_BROWSER)
   assert.deepEqual(pin.previousDeviceIds, [OLD_VIEWER])
 })
@@ -219,7 +231,7 @@ test("does not use a live pin that records no Claude org, and asks for its Chrom
   assert.deepEqual(JSON.parse(readFileSync(pinsFile, "utf8")), pins)
 
   // The owner's answer is recorded by the command the advice names, and the next resolve probes.
-  const [, pinsCli, pin] = context.match(/node "([^"]+)" set-profile (\S+) /)
+  const [, pinsCli, pin] = capture(context, /bun "([^"]+)" set-profile (\S+) /)
   const set = spawnSync(process.execPath, [pinsCli, "set-profile", pin, "Work"], { encoding: "utf8", env })
   assert.equal(set.status, 0, set.stderr)
   const next = spawnSync(process.execPath, [pinsCli, "resolve", "--profile", pin], { encoding: "utf8", env })
@@ -265,7 +277,7 @@ test("a pin recorded with --remember for a generated browser name is selected on
     env,
   })
   assert.equal(run.status, 0, run.stderr)
-  assert.equal(JSON.parse(readFileSync(pinsFile, "utf8")).profiles.chrome.browser, undefined)
+  assert.equal(loadPins(pinsFile).profiles.chrome.browser, undefined)
   const context = runHook(env, unselected("https://app.example.com/live"))
   assert.match(context, new RegExp(`call select_browser with deviceId ${LIVE_CHROME}`))
 })
@@ -377,15 +389,15 @@ test("failures are counted per session and per kind", t => {
 test("a page call that works clears the count, a connection listing does not", t => {
   const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } } })
   runHook(env, unresponsive)
-  runHook(env, inventoryRead)
+  hookOutput(env, inventoryRead)
   assert.match(runHook(env, unresponsive), /BLOCKED/)
-  runHook(env, pageRead)
+  hookOutput(env, pageRead)
   assert.doesNotMatch(runHook(env, unresponsive), /BLOCKED/)
 })
 
 test("--error counts failures only when the caller names its session", t => {
   const { env } = sandbox(t, { accounts: { "": { ...personal, browsers: twoBrowsers } } })
-  const run = (...extra) =>
+  const run = (...extra: string[]) =>
     spawnSync(process.execPath, [cli, "--error", unresponsive.error, ...extra], {
       encoding: "utf8",
       timeout: 20000,
@@ -421,7 +433,7 @@ test("--remember records a confirmed browser for a pin", t => {
     env,
   })
   assert.equal(run.status, 0, run.stderr)
-  const pin = JSON.parse(readFileSync(pinsFile, "utf8")).profiles["chrome-viewer"]
+  const pin = loadPins(pinsFile).profiles["chrome-viewer"]
   assert.equal(pin.deviceId, NEW_VIEWER)
   assert.deepEqual(pin.previousDeviceIds, [OLD_VIEWER])
   assert.equal(pin.orgId, "org-personal")

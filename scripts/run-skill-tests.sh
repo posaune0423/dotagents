@@ -8,16 +8,18 @@ cd "${ROOT}"
 
 shell_tests=()
 node_tests=()
+bun_tests=()
 while IFS= read -r test_file; do
 	case "${test_file}" in
 	*.sh) shell_tests+=("${test_file}") ;;
+	*.ts) bun_tests+=("${test_file}") ;;
 	*.mjs) node_tests+=("${test_file}") ;;
 	esac
-done < <(git ls-files 'skills/*/tests/*.test.sh' 'skills/*/tests/*.test.mjs' \
+done < <(git ls-files 'skills/*/tests/*.test.sh' 'skills/*/tests/*.test.mjs' 'skills/*/tests/*.test.ts' \
 	'bots/skills/*/tests/*.test.sh' 'bots/skills/*/tests/*.test.mjs' \
 	'bots/tests/*.test.sh' 'bots/tests/*.test.mjs')
 
-if ((${#shell_tests[@]} + ${#node_tests[@]} == 0)); then
+if ((${#shell_tests[@]} + ${#node_tests[@]} + ${#bun_tests[@]} == 0)); then
 	echo "FAIL: no skill tests found" >&2
 	exit 1
 fi
@@ -30,4 +32,8 @@ done
 if ((${#node_tests[@]} > 0)); then
 	echo "==> node --test ${node_tests[*]}"
 	node --test "${node_tests[@]}"
+fi
+
+if ((${#bun_tests[@]} > 0)); then
+	bun test --timeout 30000 "${bun_tests[@]}"
 fi

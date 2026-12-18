@@ -7,7 +7,7 @@ import process from "node:process"
 import test from "node:test"
 import { fileURLToPath, URL } from "node:url"
 
-const cli = fileURLToPath(new URL("../scripts/claude-browsers.mjs", import.meta.url))
+const cli = fileURLToPath(new URL("../scripts/claude-browsers.ts", import.meta.url))
 
 test("only a successful browser list establishes an inventory", t => {
   const bin = mkdtempSync(join(tmpdir(), "claude-inventory-"))
@@ -32,7 +32,7 @@ if (process.argv.slice(2).join(" ") === "auth status --json") {
 `,
     { mode: 0o755 },
   )
-  const content = list => [{ type: "text", text: JSON.stringify(list) }]
+  const content = (list: unknown[]) => [{ type: "text", text: JSON.stringify(list) }]
   const browser = { name: "Browser 1", deviceId: "abc", inUse: true }
   const other = { name: "Work", deviceId: "def", onThisComputer: true }
   for (const [reply, expected, browsers] of [

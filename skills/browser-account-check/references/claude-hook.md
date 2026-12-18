@@ -1,6 +1,6 @@
 # Register the Claude in Chrome recovery hook
 
-`scripts/chrome-recover.mjs` runs in Claude Code as a `PostToolUse` and `PostToolUseFailure` hook on `mcp__claude-in-chrome__.*`. Register it in each Claude config directory's `settings.json` (home-local):
+`scripts/chrome-recover.ts` runs in Claude Code as a `PostToolUse` and `PostToolUseFailure` hook on `mcp__claude-in-chrome__.*`. Register it in each Claude config directory's `settings.json` (home-local):
 
 ```json
 {
@@ -9,7 +9,7 @@
     {
       "type": "command",
       "timeout": 60,
-      "command": "f=\"$HOME/.agents/skills/browser-account-check/scripts/chrome-recover.mjs\"; [ -f \"$f\" ] || exit 0; exec node \"$f\" --hook"
+      "command": "f=\"$HOME/.agents/skills/browser-account-check/scripts/chrome-recover.ts\"; [ -f \"$f\" ] || exit 0; exec bun \"$f\" --hook"
     }
   ]
 }

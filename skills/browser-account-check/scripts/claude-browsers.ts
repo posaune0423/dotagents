@@ -1,5 +1,5 @@
-#!/usr/bin/env node
-import { listBrowsers, sessionAccount } from "./inventory.mjs"
+#!/usr/bin/env bun
+import { listBrowsers, sessionAccount } from "./inventory.ts"
 
 const account = sessionAccount()
 const inventory = await listBrowsers()
