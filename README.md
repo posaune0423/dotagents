@@ -133,7 +133,9 @@ just link-global
 > `just link-global` はGitのcommon directoryからmain checkoutを解決し、worktree内から実行しても
 > home linkをmain checkoutへ向けます。`just verify-global` は全管理対象とinstruction bridgeのdriftを検出します。
 
-共有ルールとスキルのリンクは `~/.agents/{rules,skills}` に作られます。Claude Code でユーザー共通に使う場合は、`~/.claude/rules` と `~/.claude/skills` からそれぞれ `~/.agents/rules` と `~/.agents/skills` を参照する既存のリンクを使います。これらのリンクがない環境では、下記の `just link-project` でプロジェクトの `.claude/` 配下に配置できます。
+共有ルールとスキルのリンクは `~/.agents/{rules,skills}` に作られます。Claude Code でユーザー共通に使う場合は、`~/.claude/rules` と `~/.claude/skills` からそれぞれ `~/.agents/rules` と `~/.agents/skills` を参照する既存のリンクを使います。
+
+プロジェクト単位で使う場合は、`rules/rust.md`、`rules/typescript.md`、`rules/three.md` を `<project>/.claude/rules/` に、`skills/commit-style/SKILL.md` を `<project>/.claude/skills/commit-style/` に実ファイルとしてコピーします。`just link-project` が取り込むルールはプロジェクト外へのリンクです。Claude Code は外部リンクからは `paths:` のないルールだけを承認後に読み込みます。[Claude Code のルール共有仕様](https://code.claude.com/docs/en/memory#share-rules-across-projects-with-symlinks)
 
 - **Codex 固有**（`~/.codex/commands` を削除し、`~/.codex/prompts` を `~/.agents/commands` に symlink）:
 
