@@ -20,7 +20,8 @@
 
 ### Nix を使わない場合
 
-- [just](https://github.com/casey/just) と [Bun](https://bun.sh) をそれぞれ [公式の手順](https://github.com/casey/just#installation)で入れ、ルートで `bun install` を実行してください（`prepare` で lefthook が入ります）。
+- [just](https://github.com/casey/just#installation) と [Bun](https://bun.sh) を用意してください。
+- リポジトリのルートで `bun install` を実行してください（`prepare` で lefthook が入ります）。
 
 ## リポジトリ構成（概要）
 
@@ -71,6 +72,8 @@ agy plugin install https://github.com/posaune0423/pstack-orca
 Claude Code は各マシン・プロファイルで `/plugin` → **Marketplaces** → `pstack-orca` → **Enable auto-update** を選びます。第三者のマーケットプレイスでは自動更新が既定で無効です。 [Claude Code の自動更新手順](https://code.claude.com/docs/en/plugins/install#keep-plugins-updated)
 
 新規セッションでは Claude Code の `/pstack-orca:poteto-mode`、Codex の `$pstack-orca:poteto-mode`、Antigravity の `/poteto-mode` を使います。`setup-pstack` も同じ形式で呼び出せます。モデルの役割設定はプロジェクトの `.pstack/models.json` が優先され、ユーザー共通の設定は `~/.config/pstack-orca/models.json` に置きます。
+
+[Orca ボットの完了項目レビュー](skills/bot-self-improve/README.md) は、ボットごとの記録から検証スクリプトの再利用やスキルの変更を提案します。TypeScript を Bun で直接実行します。
 
 ### Git 管理するスキル
 
