@@ -26,7 +26,7 @@ All script names below refer to `$CREATE_PR_SKILL_DIR/scripts/`.
 
 ## 1. Review, commit, push
 
-Review the change first: test coverage, silent failures, stale comments, new types, general quality. Fix what you find. Then `git diff`, commit per the user's instructions and `rules/commit-style.mdc`, and push (`git push -u origin HEAD` when there is no upstream).
+Review the change first: test coverage, silent failures, stale comments, new types, general quality. Fix what you find. Then `git diff`, load the [commit-style](../commit-style/SKILL.md) skill, commit per the user's instructions and the skill, and push (`git push -u origin HEAD` when there is no upstream).
 
 ## 2. Write the PR body for the reviewer
 
@@ -50,7 +50,7 @@ The reader has ten minutes and no context. Every sentence must save them time or
 
 Scripts check the template's headings and order; you check the contents against the actual diff.
 
-Title: at most 72 characters, `${type}(${scope}): ${subject}` (or `${type}: ${subject}` without a scope) per `rules/commit-style.mdc`. No emoji. With squash merges the title becomes the commit on the base branch.
+Title: at most 72 characters, `${type}(${scope}): ${subject}` (or `${type}: ${subject}` without a scope) per the [commit-style](../commit-style/SKILL.md) skill. No emoji. With squash merges the title becomes the commit on the base branch.
 
 ## 3. Create or update the PR
 

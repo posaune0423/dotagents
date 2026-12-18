@@ -37,7 +37,7 @@ gh pr view <PR_NUMBER> --comments
 gh pr diff <PR_NUMBER>
 ```
 
-3. Commit fixes per `rules/commit-style.mdc` (Conventional Commits) and push:
+3. Load the [commit-style](../commit-style/SKILL.md) skill, commit fixes using Conventional Commits, and push:
 
 ```bash
 git add -u
