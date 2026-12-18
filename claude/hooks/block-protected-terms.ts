@@ -1,7 +1,5 @@
 #!/usr/bin/env bun
 import { Buffer } from "node:buffer"
-import { spawnSync } from "node:child_process"
-import { randomUUID } from "node:crypto"
 import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, isAbsolute, join, resolve } from "node:path"
@@ -226,14 +224,23 @@ function stdinText(redirs: Fields[], dir: string, pipeInput: string | undefined,
 
 function gitRead(dir: string, location: string[], args: string[]) {
   if ([dir, ...location, ...args].some(arg => arg.includes(unknown))) return unknown
-  const result = spawnSync("git", ["-c", "core.quotePath=false", "-c", "core.fsmonitor=false", ...location, ...args], {
-    cwd: dir,
-    env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-    timeout: 3000,
-  })
-  return result.status === 0 ? result.stdout : unknown
+  try {
+    const result = Bun.spawnSync(
+      ["git", "-c", "core.quotePath=false", "-c", "core.fsmonitor=false", ...location, ...args],
+      {
+        cwd: dir,
+        env: { ...env, GIT_OPTIONAL_LOCKS: "0" },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: 3000,
+      },
+    )
+    return result.success ? result.stdout.toString("utf8") : unknown
+  } catch {
+    return unknown
+  }
 }
 
 function githubRepo(url: string) {
@@ -339,7 +346,7 @@ function gitRepoAllowed({ read, push, overriddenConfig, changedInspection }: Git
   let urls = read("remote", "get-url", ...urlOptions, "--", remote)
   if (urls === unknown && push && githubRepo(remote)) {
     // Let Git apply its URL rewrites to an explicit URL as it does to a named remote.
-    const name = `dotagents-${randomUUID()}`
+    const name = `dotagents-${crypto.randomUUID()}`
     const prefix = `${name}\t`
     urls = read("-c", `remote.${name}.url=${remote}`, "remote", "-v")
       .split("\n")
