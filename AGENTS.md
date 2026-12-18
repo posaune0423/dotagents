@@ -14,7 +14,7 @@
 
 - Use TDD for script behavior: add a failing integration test, observe the failure, then implement the smallest fix. Keep repository script tests under `scripts/tests/` and skill scripts/tests inside each skill (`skills/<name>/scripts/`, `skills/<name>/tests/`) because `just test-skills` discovers tracked skill tests there.
 - Keep `justfile` limited to dotagents maintenance tasks (linking, checks, CI). Do not add recipes that run or wrap a skill's scripts; document those commands in the skill itself.
-- Run `just check` before handing off changes (runs lint, format, ShellCheck, `shfmt`, and all test suites) and `scripts/tests/link-dotagents.test.sh` for global-link changes.
+- Run `just check` before handing off changes. It runs lint, format checks, ShellCheck, `shfmt`, and all test suites, including `scripts/tests/link-dotagents.test.sh`.
 
 ## Link Safety
 
