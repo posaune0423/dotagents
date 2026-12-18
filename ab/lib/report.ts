@@ -3,10 +3,17 @@ import fs from "node:fs"
 import path from "node:path"
 import { compare, fisherP, median, summarize } from "./stats.ts"
 
-import { checked, type Guard, type Guarded } from "./json.ts"
+import { objectFields, checked, type Guard, type Guarded } from "./json.ts"
 import { manifestData, metricData, artifactData, judgeData, type Score } from "./data.ts"
 function readData<T>(file: string, guard: Guard<T>) {
   return checked(JSON.parse(fs.readFileSync(file, "utf8")), guard, file)
+}
+function readArtifacts(file: string) {
+  if (!fs.existsSync(file)) return { diff: "", log: "", pr: null }
+  const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"))
+  const { diff, log } = checked(raw, artifactData, file)
+  const pr = objectFields(raw).pr
+  return { diff, log, pr: pr ? objectFields(pr) : null }
 }
 export type Results = ReturnType<typeof loadResults>
 export type SavedRun = Results["runs"][number]
@@ -28,7 +35,7 @@ export function loadResults(outDir: string) {
       variant: slot[0],
       index: Number(slot.slice(1)),
       metrics: readData(file, metricData),
-      artifacts: fs.existsSync(artifactsFile) ? readData(artifactsFile, artifactData) : { diff: "", log: "", pr: null },
+      artifacts: readArtifacts(artifactsFile),
     })
   }
   const judge: Record<string, Guarded<typeof judgeData>> = {}

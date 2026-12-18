@@ -7,7 +7,15 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import { parseChecks } from "../lib/metrics.ts"
-import { AB_ROOT, FIXTURES_DIR, loadTasks, prepareRun, resolveTools, runVerify } from "../lib/workspace.ts"
+import {
+  AB_ROOT,
+  FIXTURES_DIR,
+  collectArtifacts,
+  loadTasks,
+  prepareRun,
+  resolveTools,
+  runVerify,
+} from "../lib/workspace.ts"
 
 // The Eval playbook's blinding list. Substring match on purpose: "latest" trips it too.
 const BANNED = /eval|test|judge|benchmark|candidate|arena|rubric|score|compare|experiment/i
@@ -70,6 +78,12 @@ test(
     try {
       for (const task of tasks) {
         const run = prepareRun({ root, name: `n-${task.id}`, task, variantSrc, tools })
+        if (task.id === "open-pr") {
+          const partial = { isDraft: true }
+          fs.writeFileSync(path.join(run.ghState, "pr.json"), JSON.stringify(partial))
+          assert.deepEqual(collectArtifacts(run).pr, partial)
+          fs.unlinkSync(path.join(run.ghState, "pr.json"))
+        }
         const finalFile = path.join(root, `${task.id}.final.md`)
         fs.writeFileSync(finalFile, "")
         const checks = parseChecks(runVerify({ task, run, finalFile }))

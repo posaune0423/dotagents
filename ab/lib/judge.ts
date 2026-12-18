@@ -46,7 +46,7 @@ export function attemptPacket(label: string, run: SavedRun) {
       `title: ${artifacts.pr.title}`,
       `base: ${artifacts.pr.baseRefName} ← ${artifacts.pr.headRefName}, draft: ${artifacts.pr.isDraft}`,
       "",
-      clip(artifacts.pr.body ?? "", 4000),
+      clip(String(artifacts.pr.body ?? ""), 4000),
     )
   parts.push("", "#### Automatic checks run afterwards", "", checks || "(none)")
   if (metrics.timedOut) parts.push("", "It ran out of time and was stopped.")

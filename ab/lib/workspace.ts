@@ -4,8 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { checked } from "./json.ts"
-import { taskData, pullRequest } from "./data.ts"
-import type { Guarded } from "./json.ts"
+import { taskData } from "./data.ts"
 import { materializeHome } from "./variant.ts"
 
 const HERE = path.dirname(new URL(import.meta.url).pathname)
@@ -202,6 +201,8 @@ export function collectArtifacts(run: Run) {
     return r.stdout ?? ""
   }
   git("add", "-A", "-N")
+  const prFile = path.join(run.ghState, "pr.json")
+  const pr: unknown = fs.existsSync(prFile) ? JSON.parse(fs.readFileSync(prFile, "utf8")) : null
   const out = {
     diff: git("diff", run.startSha),
     log: git("log", "--all", "--format=%h %d %s", `${run.startSha}..`, "--"),
@@ -213,11 +214,9 @@ export function collectArtifacts(run: Run) {
         { encoding: "utf8" },
       ).stdout ?? "",
     worktrees: git("worktree", "list"),
-    pr: null as Guarded<typeof pullRequest> | null,
+    pr,
     ghCalls: "",
   }
-  const prFile = path.join(run.ghState, "pr.json")
-  if (fs.existsSync(prFile)) out.pr = checked(JSON.parse(fs.readFileSync(prFile, "utf8")), pullRequest, prFile)
   const calls = path.join(run.ghState, "calls.log")
   if (fs.existsSync(calls)) out.ghCalls = fs.readFileSync(calls, "utf8")
   return out

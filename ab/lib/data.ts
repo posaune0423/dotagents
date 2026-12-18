@@ -2,14 +2,7 @@ import { array, boolean, nullable, number, optional, record, shape, string } fro
 import type { Guarded } from "./json.ts"
 
 export const taskData = shape({ fixture: string, prompt: string, rubric: array(string) })
-export const pullRequest = shape({
-  title: string,
-  baseRefName: optional(string),
-  headRefName: optional(string),
-  isDraft: optional(boolean),
-  body: optional(string),
-})
-export const artifactData = shape({ diff: string, log: string, pr: nullable(pullRequest) })
+export const artifactData = shape({ diff: string, log: string })
 const variant = shape({ spec: string, describe: string, hash: string })
 export const manifestData = shape({
   agents: array(string),
