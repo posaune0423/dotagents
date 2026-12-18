@@ -8,7 +8,7 @@
 //   --add-dir <home>            loads skills, agents and commands from the variant's home
 //   ancestor walk               loads <home>/.claude/CLAUDE.md and <home>/.claude/rules
 //   CLAUDE_ENV_FILE             gives every shell command HOME=<home> and a fixed PATH
-// `probe` in run.mjs proves each of these on the machine at hand.
+// `probe` in run.ts proves each of these on the machine at hand.
 //
 // Codex: the login is a file, so the process gets HOME and CODEX_HOME inside the run's home
 // and a symlink to the real auth.json (Codex resolves the link before it rewrites the file).
@@ -32,11 +32,22 @@ const CLAUDE_OUTWARD_TOOLS = [
   "Workflow",
 ]
 
-function which(name) {
+import { checked, isRecord } from "./json.ts"
+import { judgeAnswer } from "./data.ts"
+import type { Run } from "./workspace.ts"
+type AgentOptions = {
+  run: Run
+  prompt: string
+  model?: string
+  effort?: string
+  budgetUsd?: number
+  pluginDirs?: string[]
+}
+function which(name: string) {
   for (const [cmd, args] of [
     ["mise", ["which", name]],
     ["which", [name]],
-  ]) {
+  ] as const) {
     const r = spawnSync(cmd, args, { encoding: "utf8" })
     const p = r.status === 0 ? r.stdout.trim().split("\n")[0] : ""
     if (p && !p.includes("/shims/")) return p
@@ -44,8 +55,19 @@ function which(name) {
   throw new Error(`${name} not found on PATH`)
 }
 
-function runProcess(bin, args, { cwd, env, stdoutFile, stderrFile, timeoutMs, stdin }) {
-  return new Promise(resolve => {
+function runProcess(
+  bin: string,
+  args: string[],
+  {
+    cwd,
+    env,
+    stdoutFile,
+    stderrFile,
+    timeoutMs,
+    stdin,
+  }: { cwd: string; env: NodeJS.ProcessEnv; stdoutFile: string; stderrFile: string; timeoutMs: number; stdin?: string },
+) {
+  return new Promise<{ exitCode: number | null; timedOut: boolean; wallMs: number }>(resolve => {
     const started = Date.now()
     const out = fs.openSync(stdoutFile, "w")
     const err = fs.openSync(stderrFile, "w")
@@ -55,17 +77,17 @@ function runProcess(bin, args, { cwd, env, stdoutFile, stderrFile, timeoutMs, st
       detached: true,
       stdio: [stdin === undefined ? "ignore" : "pipe", out, err],
     })
-    if (stdin !== undefined) child.stdin.end(stdin)
+    if (stdin !== undefined) child.stdin?.end(stdin)
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
       try {
-        process.kill(-child.pid, "SIGKILL")
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL")
       } catch {
         // Already gone.
       }
     }, timeoutMs)
-    const done = code => {
+    const done = (code: number | null) => {
       clearTimeout(timer)
       fs.closeSync(out)
       fs.closeSync(err)
@@ -84,7 +106,15 @@ const baseEnv = () => ({
   TERM: "dumb",
 })
 
-export function claudeCommand({ run, prompt, model, effort, budgetUsd, settingsFile, pluginDirs = [] }) {
+export function claudeCommand({
+  run,
+  prompt,
+  model,
+  effort,
+  budgetUsd,
+  settingsFile,
+  pluginDirs = [],
+}: AgentOptions & { settingsFile: string }) {
   const args = [
     "-p",
     prompt,
@@ -108,7 +138,7 @@ export function claudeCommand({ run, prompt, model, effort, budgetUsd, settingsF
   if (effort) args.push("--effort", effort)
   if (budgetUsd) args.push("--max-budget-usd", String(budgetUsd))
   for (const dir of pluginDirs) args.push("--plugin-dir", dir)
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...baseEnv(),
     HOME: os.homedir(),
     SHELL: "/bin/zsh",
@@ -124,12 +154,12 @@ export function claudeCommand({ run, prompt, model, effort, budgetUsd, settingsF
 }
 
 /** Settings passed with --settings: only a hook that records every instruction file Claude loads. */
-export function writeClaudeSettings(file, instructionsLog) {
+export function writeClaudeSettings(file: string, instructionsLog: string) {
   const command = `cat >> '${instructionsLog}'; echo >> '${instructionsLog}'`
   fs.writeFileSync(file, JSON.stringify({ hooks: { InstructionsLoaded: [{ hooks: [{ type: "command", command }] }] } }))
 }
 
-export function codexCommand({ run, prompt, model, effort }) {
+export function codexCommand({ run, prompt, model, effort }: AgentOptions) {
   const codexHome = path.join(run.home, ".codex")
   const realHome = process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex")
   const auth = path.join(codexHome, "auth.json")
@@ -147,7 +177,7 @@ export function codexCommand({ run, prompt, model, effort }) {
     run.project,
     prompt,
   ]
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...baseEnv(),
     HOME: run.home,
     CODEX_HOME: codexHome,
@@ -158,7 +188,11 @@ export function codexCommand({ run, prompt, model, effort }) {
   return { bin: which("codex"), args, env }
 }
 
-export async function runAgent(agent, opts, { outDir, timeoutMs }) {
+export async function runAgent(
+  agent: string,
+  opts: AgentOptions,
+  { outDir, timeoutMs }: { outDir: string; timeoutMs: number },
+) {
   let command
   if (agent === "claude") {
     const settingsFile = path.join(outDir, "settings.json")
@@ -179,7 +213,21 @@ export async function runAgent(agent, opts, { outDir, timeoutMs }) {
 }
 
 /** One-shot structured call to a model of the other family. Runs with the user's normal login, in an empty directory. */
-export async function askJudge({ family, model, prompt, schema, workDir, timeoutMs = 900_000 }) {
+export async function askJudge({
+  family,
+  model,
+  prompt,
+  schema,
+  workDir,
+  timeoutMs = 900_000,
+}: {
+  family: string
+  model?: string
+  prompt: string
+  schema: object
+  workDir: string
+  timeoutMs?: number
+}) {
   fs.mkdirSync(workDir, { recursive: true })
   const stdoutFile = path.join(workDir, "stdout.txt")
   const stderrFile = path.join(workDir, "stderr.txt")
@@ -211,7 +259,7 @@ export async function askJudge({ family, model, prompt, schema, workDir, timeout
       stdin: prompt,
     })
     if (!fs.existsSync(answerFile)) throw new Error(`judge produced no answer (exit ${r.exitCode}); see ${stderrFile}`)
-    return JSON.parse(fs.readFileSync(answerFile, "utf8"))
+    return checked(JSON.parse(fs.readFileSync(answerFile, "utf8")), judgeAnswer, answerFile)
   }
   const args = [
     "-p",
@@ -235,7 +283,8 @@ export async function askJudge({ family, model, prompt, schema, workDir, timeout
     timeoutMs,
     stdin: prompt,
   })
-  const parsed = JSON.parse(fs.readFileSync(stdoutFile, "utf8"))
-  if (!parsed.structured_output) throw new Error(`judge produced no structured output (exit ${r.exitCode})`)
-  return parsed.structured_output
+  const parsed: unknown = JSON.parse(fs.readFileSync(stdoutFile, "utf8"))
+  if (!isRecord(parsed) || !parsed.structured_output)
+    throw new Error(`judge produced no structured output (exit ${r.exitCode})`)
+  return checked(parsed.structured_output, judgeAnswer, stdoutFile)
 }

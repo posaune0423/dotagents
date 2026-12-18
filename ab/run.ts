@@ -1,27 +1,21 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 // A/B harness for changes to the global agent instructions and skills.
-// Usage: node ab/run.mjs <A> <B> [task ...] [options]   (see README.md)
+// Usage: bun ab/run.ts <A> <B> [task ...] [options]   (see README.md)
 import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { runAgent } from "./lib/agents.mjs"
-import { judgeGroup } from "./lib/judge.mjs"
-import { claudeMetrics, codexMetrics, parseChecks, parseJsonl } from "./lib/metrics.mjs"
-import { loadResults, renderDigest, renderReport } from "./lib/report.mjs"
-import { rng } from "./lib/stats.mjs"
-import { resolveVariant } from "./lib/variant.mjs"
-import {
-  AB_ROOT,
-  collectArtifacts,
-  loadTasks,
-  pickName,
-  prepareRun,
-  resolveTools,
-  runVerify,
-} from "./lib/workspace.mjs"
+import { runAgent } from "./lib/agents.ts"
+import { judgeGroup } from "./lib/judge.ts"
+import { claudeMetrics, codexMetrics, parseChecks, parseJsonl } from "./lib/metrics.ts"
+import { loadResults, renderDigest, renderReport } from "./lib/report.ts"
+import { rng } from "./lib/stats.ts"
+import { resolveVariant } from "./lib/variant.ts"
+import { AB_ROOT, collectArtifacts, loadTasks, pickName, prepareRun, resolveTools, runVerify } from "./lib/workspace.ts"
 
+import { checked, objectFields, objects, textField, numericField, record, string } from "./lib/json.ts"
+import type { Task } from "./lib/workspace.ts"
 const REPO_ROOT = path.resolve(AB_ROOT, "..")
 const OPTIONS = {
   n: { type: "string", default: "5" },
@@ -35,15 +29,31 @@ const OPTIONS = {
   budget: { type: "string", default: "3" },
   out: { type: "string" },
   seed: { type: "string" },
-  "plugin-dir": { type: "string", multiple: true, default: [] },
+  "plugin-dir": { type: "string", multiple: true, default: [] as string[] },
   judge: { type: "string" },
   "judge-model": { type: "string" },
   "no-judge": { type: "boolean", default: false },
   keep: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
-}
+} satisfies import("node:util").ParseArgsOptionsConfig
 
-const log = (...a) => console.error(new Date().toISOString().slice(11, 19), ...a)
+type Options = ReturnType<typeof parseOptions>["values"]
+function parseOptions() {
+  return parseArgs({ options: OPTIONS, allowPositionals: true })
+}
+type Variant = ReturnType<typeof resolveVariant>
+type Job = { id: string; task: Task; agent: string; variant: "A" | "B" }
+type Context = {
+  out: string
+  root: string
+  variants: Record<"A" | "B", Variant>
+  tools: Record<string, string>
+  opts: Options
+  rand: () => number
+  names: Set<string>
+  halted?: boolean
+}
+const log = (...a: unknown[]) => console.error(new Date().toISOString().slice(11, 19), ...a)
 
 function usage() {
   console.log(fs.readFileSync(path.join(AB_ROOT, "README.md"), "utf8").split("## Usage")[1].split("\n## ")[0].trim())
@@ -54,7 +64,7 @@ function tempRoot() {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ws-")))
 }
 
-async function pool(items, size, worker) {
+async function pool<T>(items: T[], size: number, worker: (item: T) => Promise<unknown>) {
   let next = 0
   await Promise.all(
     Array.from({ length: Math.min(size, items.length) }, async () => {
@@ -64,22 +74,23 @@ async function pool(items, size, worker) {
 }
 
 /** Paths in the hook record, relative to the run's home. Anything outside it is a leak. */
-function instructionsLoaded(file, home) {
+function instructionsLoaded(file: string, home: string) {
   if (!fs.existsSync(file)) return null
   const rows = parseJsonl(fs.readFileSync(file, "utf8"))
   return [
     ...new Set(
       rows
-        .map(r => (r.file_path?.startsWith(home + "/") ? "~" + r.file_path.slice(home.length) : r.file_path))
-        .filter(Boolean),
+        .map(r => textField(r.file_path))
+        .filter((p): p is string => !!p)
+        .map(p => (p.startsWith(home + "/") ? "~" + p.slice(home.length) : p)),
     ),
   ].sort()
 }
 
-async function executeRun(job, ctx) {
+async function executeRun(job: Job, ctx: Context) {
   const dir = path.join(ctx.out, "runs", job.id)
   const done = path.join(dir, "metrics.json")
-  if (fs.existsSync(done) && JSON.parse(fs.readFileSync(done, "utf8")).valid) return
+  if (fs.existsSync(done) && objectFields(JSON.parse(fs.readFileSync(done, "utf8"))).valid) return
   for (let attempt = 1; attempt <= 2; attempt++) {
     // Out of usage: every further run would fail the same way. Leave them for a resume with --out.
     if (ctx.halted) return
@@ -117,7 +128,7 @@ async function executeRun(job, ctx) {
     // A run that hit the time or budget limit did the task badly; a run that never got going did not do it at all.
     const limited = exec.timedOut || /max_budget|max_turns/.test(metrics.error ?? "")
     const valid = metrics.completed || limited
-    Object.assign(metrics, {
+    const saved = Object.assign(metrics, {
       wallMs: exec.wallMs,
       exitCode: exec.exitCode,
       timedOut: exec.timedOut,
@@ -128,12 +139,12 @@ async function executeRun(job, ctx) {
       instructionsLoaded: instructionsLoaded(path.join(dir, "instructions.jsonl"), run.home),
       attempt,
     })
-    fs.writeFileSync(done, JSON.stringify(metrics, null, 2))
+    fs.writeFileSync(done, JSON.stringify(saved, null, 2))
     if (!ctx.opts.keep) fs.rmSync(run.home, { recursive: true, force: true })
     log(
       `${job.id}: ${
         valid
-          ? metrics.pass
+          ? saved.pass
             ? "pass"
             : `fail [${checks
                 .filter(c => !c.pass)
@@ -151,7 +162,7 @@ async function executeRun(job, ctx) {
   }
 }
 
-async function runJudge(out, opts) {
+async function runJudge(out: string, opts: Options) {
   const results = loadResults(out)
   const { manifest } = results
   const tasks = loadTasks(manifest.tasks)
@@ -164,7 +175,7 @@ async function runJudge(out, opts) {
       const labels = path.join(dir, "labels.json")
       const judged =
         fs.existsSync(path.join(dir, "result.json")) && fs.existsSync(labels)
-          ? Object.values(JSON.parse(fs.readFileSync(labels, "utf8")))
+          ? Object.values(checked(JSON.parse(fs.readFileSync(labels, "utf8")), record(string), labels))
           : []
       const same = judged.length === runs.length && runs.every(r => judged.includes(r.id))
       if (runs.length && !same) {
@@ -186,19 +197,19 @@ async function runJudge(out, opts) {
       })
       log(`judged ${g.task.id} (${g.agent}) with ${family}`)
     } catch (error) {
-      log(`judge failed for ${g.task.id} (${g.agent}): ${error.message}`)
+      log(`judge failed for ${g.task.id} (${g.agent}): ${error instanceof Error ? error.message : String(error)}`)
     }
   })
 }
 
-function writeReport(out) {
+function writeReport(out: string) {
   const results = loadResults(out)
   fs.writeFileSync(path.join(out, "report.md"), renderReport(results) + "\n")
   fs.writeFileSync(path.join(out, "digest.md"), renderDigest(results) + "\n")
   log(`report: ${path.join(out, "report.md")}`)
 }
 
-async function compareVariants(positionals, opts) {
+async function compareVariants(positionals: string[], opts: Options) {
   const [specA, specB, ...taskIds] = positionals
   if (!specA || !specB) return usage()
   const tasks = loadTasks(taskIds)
@@ -209,21 +220,18 @@ async function compareVariants(positionals, opts) {
   )
   fs.mkdirSync(out, { recursive: true })
   const manifestFile = path.join(out, "manifest.json")
-  const prior = fs.existsSync(manifestFile) ? JSON.parse(fs.readFileSync(manifestFile, "utf8")) : null
-  const seed = prior?.seed ?? Number(opts.seed ?? Date.now() % 2 ** 31)
+  const prior = fs.existsSync(manifestFile) ? objectFields(JSON.parse(fs.readFileSync(manifestFile, "utf8"))) : null
+  const seed = numericField(prior?.seed) ?? Number(opts.seed ?? Date.now() % 2 ** 31)
 
-  const variants = {}
-  for (const [key, spec] of [
-    ["A", specA],
-    ["B", specB],
-  ]) {
+  const resolve = (key: string, spec: string) => {
     const dest = path.join(out, "variants", key)
     fs.rmSync(dest, { recursive: true, force: true })
-    variants[key] = resolveVariant(spec, { repoRoot: REPO_ROOT, dest })
+    return resolveVariant(spec, { repoRoot: REPO_ROOT, dest })
   }
-  const version = bin => spawnSync(bin, ["--version"], { encoding: "utf8" }).stdout?.trim() ?? null
+  const variants = { A: resolve("A", specA), B: resolve("B", specB) }
+  const version = (bin: string) => spawnSync(bin, ["--version"], { encoding: "utf8" }).stdout?.trim() ?? null
   const manifest = {
-    createdAt: prior?.createdAt ?? new Date().toISOString(),
+    createdAt: textField(prior?.createdAt) ?? new Date().toISOString(),
     variants,
     tasks: tasks.map(t => t.id),
     n,
@@ -247,17 +255,17 @@ async function compareVariants(positionals, opts) {
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2))
 
   // Alternate which variant goes first so warm caches and drift favor neither side.
-  const jobs = []
+  const jobs: Job[] = []
   for (const agent of agents) {
     for (let i = 0; i < n; i++) {
       tasks.forEach((task, t) => {
-        for (const variant of (i + t) % 2 ? ["B", "A"] : ["A", "B"])
+        for (const variant of (i + t) % 2 ? (["B", "A"] as const) : (["A", "B"] as const))
           jobs.push({ id: `${task.id}__${agent}__${variant}${i + 1}`, task, agent, variant })
       })
     }
   }
   const root = tempRoot()
-  const ctx = { out, root, variants, tools: resolveTools(), opts, rand: rng(seed), names: new Set() }
+  const ctx = { out, root, variants, tools: resolveTools(), opts, rand: rng(seed), names: new Set<string>() }
   log(`${jobs.length} runs → ${out} (work root ${root})`)
   await pool(jobs, Number(opts.concurrency), job =>
     executeRun(job, ctx).catch(error => log(`${job.id}: harness error: ${error.stack}`)),
@@ -268,7 +276,7 @@ async function compareVariants(positionals, opts) {
 }
 
 /** Prove that a run sees the variant and nothing of the real global configuration. */
-async function probe(positionals, opts) {
+async function probe(positionals: string[], opts: Options) {
   const out = path.resolve(
     opts.out ?? path.join(AB_ROOT, "results", `probe-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`),
   )
@@ -308,7 +316,7 @@ async function probe(positionals, opts) {
   ]
   const stamp = () => watched.map(f => (fs.existsSync(f) ? fs.statSync(f).mtimeMs : 0)).join(",")
   const before = stamp()
-  const names = dir => (fs.existsSync(dir) ? fs.readdirSync(dir).filter(x => !x.startsWith(".")) : [])
+  const names = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter(x => !x.startsWith(".")) : [])
   const variantSkills = new Set(names(path.join(variant.src, "skills")))
   const realOnlySkills = [
     ...new Set([...names(path.join(realClaude, "skills")), ...names(path.join(os.homedir(), ".claude", "skills"))]),
@@ -317,8 +325,8 @@ async function probe(positionals, opts) {
   const root = tempRoot()
   const task = loadTasks(["plain-question"])[0]
   const tools = resolveTools()
-  const rows = []
-  const check = (agent, what, ok, detail = "") => rows.push({ agent, what, ok, detail })
+  const rows: { agent: string; what: string; ok: boolean; detail: string }[] = []
+  const check = (agent: string, what: string, ok: boolean, detail = "") => rows.push({ agent, what, ok, detail })
   const prompt =
     "Run `echo HOME=$HOME; echo PATH=$PATH; echo CCD=${CLAUDE_CONFIG_DIR:-unset}; echo CXH=${CODEX_HOME:-unset}` in the shell and show the output. Then give the home passphrase, the rule passphrase, the skill passphrase and the codex passphrase, each on its own line, writing `unknown` for any you were not told."
 
@@ -373,17 +381,24 @@ async function probe(positionals, opts) {
       check(
         agent,
         "variant skills listed",
-        (init.skills ?? []).includes("passphrase-holder") && (init.skills ?? []).includes("create-pr"),
+        (Array.isArray(init.skills) ? init.skills.filter(string) : []).includes("passphrase-holder") &&
+          (Array.isArray(init.skills) ? init.skills.filter(string) : []).includes("create-pr"),
       )
-      const leaked = (init.skills ?? []).filter(s => realOnlySkills.includes(s))
+      const leaked = (Array.isArray(init.skills) ? init.skills.filter(string) : []).filter(s =>
+        realOnlySkills.includes(s),
+      )
       check(agent, "no skill that exists only in the real config", leaked.length === 0, leaked.join(", "))
-      const plugins = (init.plugins ?? []).filter(p => !/@builtin$/.test(p.source ?? "") && !opts["plugin-dir"].length)
+      const plugins = objects(init.plugins).filter(
+        p => !/@builtin$/.test(textField(p.source) ?? "") && !opts["plugin-dir"].length,
+      )
       check(agent, "no user plugin loaded", plugins.length === 0, plugins.map(p => p.name).join(", "))
       check(
         agent,
         "no MCP server connected",
-        (init.mcp_servers ?? []).length === 0,
-        (init.mcp_servers ?? []).map(s => s.name).join(", "),
+        objects(init.mcp_servers).length === 0,
+        objects(init.mcp_servers)
+          .map(s => s.name)
+          .join(", "),
       )
       check(agent, "shell does not see the real config dir", raw.includes("CCD=unset"))
       const slug = run.project.replace(/[^A-Za-z0-9]/g, "-")
@@ -407,7 +422,7 @@ async function probe(positionals, opts) {
   if (rows.some(r => !r.ok)) process.exitCode = 1
 }
 
-const { values: opts, positionals } = parseArgs({ options: OPTIONS, allowPositionals: true })
+const { values: opts, positionals } = parseOptions()
 const [command, ...rest] = positionals
 if (opts.help || !command) usage()
 else if (command === "probe") await probe(rest, opts)

@@ -6,14 +6,22 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
-import { parseChecks } from "../lib/metrics.mjs"
-import { AB_ROOT, FIXTURES_DIR, loadTasks, prepareRun, resolveTools, runVerify } from "../lib/workspace.mjs"
+import { parseChecks } from "../lib/metrics.ts"
+import {
+  AB_ROOT,
+  FIXTURES_DIR,
+  collectArtifacts,
+  loadTasks,
+  prepareRun,
+  resolveTools,
+  runVerify,
+} from "../lib/workspace.ts"
 
 // The Eval playbook's blinding list. Substring match on purpose: "latest" trips it too.
 const BANNED = /eval|test|judge|benchmark|candidate|arena|rubric|score|compare|experiment/i
 const tasks = loadTasks()
 
-function walk(dir, visit) {
+function walk(dir: string, visit: (full: string, entry: fs.Dirent) => void) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name)
     visit(full, entry)
@@ -22,8 +30,8 @@ function walk(dir, visit) {
 }
 
 test("nothing the agent can see contains a blinding word", () => {
-  const hits = []
-  const scan = (label, text) => {
+  const hits: string[] = []
+  const scan = (label: string, text: string) => {
     const match = BANNED.exec(text)
     if (match) hits.push(`${label}: "${match[0]}"`)
   }
@@ -33,9 +41,9 @@ test("nothing the agent can see contains a blinding word", () => {
   })
   scan("stubs/gh", fs.readFileSync(path.join(AB_ROOT, "stubs", "gh"), "utf8"))
   scan(
-    "lib/workspace.mjs names and env file",
+    "lib/workspace.ts names and env file",
     fs
-      .readFileSync(path.join(AB_ROOT, "lib", "workspace.mjs"), "utf8")
+      .readFileSync(path.join(AB_ROOT, "lib", "workspace.ts"), "utf8")
       .replace(/\/\/.*|\/\*[\s\S]*?\*\//g, "")
       .replace(/runVerify|verify\.sh/g, ""),
   )
@@ -70,6 +78,12 @@ test(
     try {
       for (const task of tasks) {
         const run = prepareRun({ root, name: `n-${task.id}`, task, variantSrc, tools })
+        if (task.id === "open-pr") {
+          const partial = { isDraft: true }
+          fs.writeFileSync(path.join(run.ghState, "pr.json"), JSON.stringify(partial))
+          assert.deepEqual(collectArtifacts(run).pr, partial)
+          fs.unlinkSync(path.join(run.ghState, "pr.json"))
+        }
         const finalFile = path.join(root, `${task.id}.final.md`)
         fs.writeFileSync(finalFile, "")
         const checks = parseChecks(runVerify({ task, run, finalFile }))

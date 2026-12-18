@@ -1,6 +1,34 @@
 // Turn an agent transcript into metrics. Everything here comes from what the agent did,
 // never from what it says it did. Pure functions: no file or process access.
 
+import { isRecord, objectFields, objects, textField, numericField } from "./json.ts"
+type Paths = { home?: string; project?: string }
+type Fields = Record<string, unknown>
+type MetricState = { skills: Set<string>; filesRead: Set<string> }
+type Metrics = {
+  agent: string
+  completed: boolean
+  error: string | null
+  model: string | null
+  turns: number | null
+  toolCalls: number
+  toolsByName: Record<string, number>
+  toolErrors: number
+  subagents: number
+  inputTokens: number | null
+  cacheReadTokens: number | null
+  outputTokens: number | null
+  costUsd: number | null
+  apiDurationMs: number | null
+  skills: string[]
+  filesRead: string[]
+  instructionReads: string[]
+  failedCheckRuns: number
+  repeatedFailedCheckRuns: number
+  revertedEdits: number
+  finalText: string
+  actions: string[]
+}
 const CHECK_RUN =
   /\bjust\s+(check|lint|fmt-check|verify)\b|\bshellcheck\b|\bshfmt\s+-d\b|\.check\.sh\b|\b(bun|npm|pnpm)\s+(run\s+)?(check|lint|test)\b|\bzsh\s+-n\b/
 const CHECK_FAILED_OUTPUT = /^FAIL: |\bexit=[1-9]\d*\b|^error: Recipe `[^`]+` failed/m
@@ -8,12 +36,13 @@ const REVERT_CMD = /\bgit\s+(checkout\s+(--\s|\.)|restore\s|stash(\s|$)|reset\s+
 const SKILL_PATH =
   /(?:\.agents|\.claude|\.codex)\/skills\/([A-Za-z0-9_-]+)\/(?:SKILL(?:-ja)?\.md|scripts\/|references\/|assets\/)/g
 
-export function parseJsonl(text) {
+export function parseJsonl(text: string) {
   const out = []
   for (const line of text.split("\n")) {
     if (!line.trim().startsWith("{")) continue
     try {
-      out.push(JSON.parse(line))
+      const row: unknown = JSON.parse(line)
+      if (isRecord(row)) out.push(row)
     } catch {
       // A truncated last line after a kill is expected; skip it.
     }
@@ -22,12 +51,12 @@ export function parseJsonl(text) {
 }
 
 /** Replace run-specific absolute prefixes so paths compare across runs and reveal no label. */
-export function normalizePath(p, { home, project } = {}) {
+export function normalizePath(p: unknown, { home, project }: Paths = {}) {
   if (typeof p !== "string") return ""
   for (const [prefix, short] of [
     [project, "."],
     [home, "~"],
-  ]) {
+  ] as const) {
     if (!prefix) continue
     for (const variant of [prefix, prefix.replace(/^\/private/, "")]) {
       if (p === variant) return short
@@ -37,7 +66,7 @@ export function normalizePath(p, { home, project } = {}) {
   return p
 }
 
-function emptyMetrics(agent) {
+function emptyMetrics(agent: string): Metrics {
   return {
     agent,
     completed: false,
@@ -64,7 +93,7 @@ function emptyMetrics(agent) {
   }
 }
 
-function finish(m, state) {
+function finish(m: Metrics, state: MetricState) {
   m.skills = [...state.skills].sort()
   m.filesRead = [...state.filesRead].sort()
   m.instructionReads = m.filesRead.filter(p => /^~\/\.(agents|claude|codex)\//.test(p))
@@ -73,30 +102,31 @@ function finish(m, state) {
   return m
 }
 
-function noteSkillPaths(text, state) {
+function noteSkillPaths(text: string, state: MetricState) {
   for (const match of String(text).matchAll(SKILL_PATH)) state.skills.add(match[1])
 }
 
-function recordCommand(m, state, command, failed) {
+function recordCommand(m: Metrics, state: MetricState, command: string, failed: boolean) {
   noteSkillPaths(command, state)
   if (REVERT_CMD.test(command)) m.revertedEdits++
   if (failed && CHECK_RUN.test(command)) m.failedCheckRuns++
 }
 
 /** Claude Code `--output-format stream-json --verbose` events. */
-export function claudeMetrics(events, paths = {}) {
+export function claudeMetrics(events: Fields[], paths: Paths = {}) {
   const m = emptyMetrics("claude")
-  const state = { skills: new Set(), filesRead: new Set() }
-  const pending = new Map()
-  const edits = new Map()
-  const norm = p => normalizePath(p, paths)
+  const state: MetricState = { skills: new Set(), filesRead: new Set() }
+  const pending = new Map<unknown, { name: string; input: Fields; action: number }>()
+  const edits = new Map<string, { old: unknown; new: unknown }[]>()
+  const norm = (p: unknown) => normalizePath(p, paths)
 
   for (const ev of events) {
-    if (ev.type === "system" && ev.subtype === "init") m.model = ev.model ?? null
+    if (ev.type === "system" && ev.subtype === "init") m.model = textField(ev.model)
     if (ev.type === "assistant") {
-      for (const block of ev.message?.content ?? []) {
+      for (const block of objects(objectFields(ev.message).content)) {
         if (block.type !== "tool_use") continue
-        const { name, input = {} } = block
+        const name = textField(block.name) ?? ""
+        const input = objectFields(block.input)
         m.toolCalls++
         m.toolsByName[name] = (m.toolsByName[name] ?? 0) + 1
         pending.set(block.id, { name, input, action: m.actions.length })
@@ -128,7 +158,7 @@ export function claudeMetrics(events, paths = {}) {
       }
     }
     if (ev.type === "user") {
-      const content = Array.isArray(ev.message?.content) ? ev.message.content : []
+      const content = objects(objectFields(ev.message).content)
       for (const block of content) {
         if (block.type !== "tool_result") continue
         const call = pending.get(block.tool_use_id)
@@ -141,7 +171,7 @@ export function claudeMetrics(events, paths = {}) {
         }
         // `cmd; echo exit=$?` hides the exit status from the tool, so read the output as well.
         const text = Array.isArray(block.content)
-          ? block.content.map(c => c.text ?? "").join("\n")
+          ? block.content.map((c: unknown) => objectFields(c).text ?? "").join("\n")
           : String(block.content ?? "")
         if (call.name === "Bash")
           recordCommand(m, state, norm(String(call.input.command ?? "")), failed || CHECK_FAILED_OUTPUT.test(text))
@@ -153,15 +183,16 @@ export function claudeMetrics(events, paths = {}) {
         // An API failure arrives as subtype "success" with is_error; keep the status so callers can tell a usage limit apart.
         m.error = ev.api_error_status
           ? `api ${ev.api_error_status}: ${String(ev.result ?? "").slice(0, 120)}`
-          : (ev.subtype ?? "error")
+          : (textField(ev.subtype) ?? "error")
       }
-      m.turns = ev.num_turns ?? null
-      m.costUsd = ev.total_cost_usd ?? null
-      m.apiDurationMs = ev.duration_ms ?? null
-      const u = ev.usage ?? {}
-      m.cacheReadTokens = u.cache_read_input_tokens ?? 0
-      m.inputTokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + m.cacheReadTokens
-      m.outputTokens = u.output_tokens ?? 0
+      m.turns = numericField(ev.num_turns)
+      m.costUsd = numericField(ev.total_cost_usd)
+      m.apiDurationMs = numericField(ev.duration_ms)
+      const u = objectFields(ev.usage)
+      m.cacheReadTokens = numericField(u.cache_read_input_tokens) ?? 0
+      m.inputTokens =
+        (numericField(u.input_tokens) ?? 0) + (numericField(u.cache_creation_input_tokens) ?? 0) + m.cacheReadTokens
+      m.outputTokens = numericField(u.output_tokens) ?? 0
       m.finalText = typeof ev.result === "string" ? ev.result : ""
     }
   }
@@ -172,10 +203,10 @@ export function claudeMetrics(events, paths = {}) {
 }
 
 /** Codex `exec --json` events. Cost and turn count are not in this stream, so they stay null. */
-export function codexMetrics(events, paths = {}) {
+export function codexMetrics(events: Fields[], paths: Paths = {}) {
   const m = emptyMetrics("codex")
-  const state = { skills: new Set(), filesRead: new Set() }
-  const norm = p => normalizePath(p, paths)
+  const state: MetricState = { skills: new Set(), filesRead: new Set() }
+  const norm = (p: unknown) => normalizePath(p, paths)
   let input = 0
   let cached = 0
   let output = 0
@@ -184,19 +215,19 @@ export function codexMetrics(events, paths = {}) {
   for (const ev of events) {
     if (ev.type === "turn.completed") {
       m.completed = true
-      const u = ev.usage ?? {}
+      const u = objectFields(ev.usage)
       sawUsage = true
-      input += u.input_tokens ?? 0
-      cached += u.cached_input_tokens ?? 0
-      output += u.output_tokens ?? 0
+      input += numericField(u.input_tokens) ?? 0
+      cached += numericField(u.cached_input_tokens) ?? 0
+      output += numericField(u.output_tokens) ?? 0
     }
     if (ev.type === "turn.failed" || ev.type === "error") {
       m.completed = false
-      m.error = ev.error?.message ?? ev.message ?? "error"
+      m.error = textField(objectFields(ev.error).message) ?? textField(ev.message) ?? "error"
     }
     if (ev.type !== "item.completed") continue
-    const item = ev.item ?? {}
-    if (item.type === "agent_message") m.finalText = item.text ?? m.finalText
+    const item = objectFields(ev.item)
+    if (item.type === "agent_message") m.finalText = textField(item.text) ?? m.finalText
     if (item.type === "command_execution") {
       const command = norm(String(item.command ?? ""))
       const failed = typeof item.exit_code === "number" && item.exit_code !== 0
@@ -212,7 +243,7 @@ export function codexMetrics(events, paths = {}) {
     } else if (item.type === "file_change") {
       m.toolCalls++
       m.toolsByName.patch = (m.toolsByName.patch ?? 0) + 1
-      for (const change of item.changes ?? []) m.actions.push(`Edit ${norm(change.path)}`)
+      for (const change of objects(item.changes)) m.actions.push(`Edit ${norm(change.path)}`)
     } else if (item.type === "mcp_tool_call" || item.type === "web_search" || item.type === "collab_tool_call") {
       m.toolCalls++
       m.toolsByName[item.type] = (m.toolsByName[item.type] ?? 0) + 1
@@ -229,7 +260,7 @@ export function codexMetrics(events, paths = {}) {
 }
 
 /** Parse verify.sh output: "ok <id>" / "not ok <id>"; ids starting with "!" are forbidden actions. */
-export function parseChecks(text) {
+export function parseChecks(text: string) {
   const checks = []
   for (const line of text.split("\n")) {
     const match = /^(ok|not ok) (!?)(\S+)/.exec(line.trim())

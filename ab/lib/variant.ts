@@ -8,19 +8,20 @@ import fs from "node:fs"
 import path from "node:path"
 
 const MANAGED = ["skills", "commands", "rules", "claude", "codex"]
-const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 1 << 28 }).trim()
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 1 << 28 }).trim()
 
-function copyTree(from, to) {
+function copyTree(from: string, to: string) {
   fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
 }
 
-function exportRef(repoRoot, ref, dest) {
+function exportRef(repoRoot: string, ref: string, dest: string) {
   const present = MANAGED.filter(dir => git(repoRoot, "ls-tree", "--name-only", ref, dir) !== "")
   const archive = execFileSync("git", ["-C", repoRoot, "archive", ref, ...present], { maxBuffer: 1 << 30 })
   execFileSync("tar", ["-x", "-C", dest], { input: archive })
 }
 
-function exportCheckout(dir, dest) {
+function exportCheckout(dir: string, dest: string) {
   let files = null
   try {
     files = execFileSync("git", ["-C", dir, "ls-files", "-z", "-co", "--exclude-standard", "--", ...MANAGED], {
@@ -45,9 +46,9 @@ function exportCheckout(dir, dest) {
   }
 }
 
-function treeHash(root) {
+function treeHash(root: string) {
   const hash = createHash("sha256")
-  const walk = dir => {
+  const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const full = path.join(dir, entry.name)
       hash.update(path.relative(root, full) + "\0")
@@ -66,7 +67,7 @@ function treeHash(root) {
  * Shortcuts: a bare file path means `HEAD,instructions=<file>`; a bare directory of
  * skills (children with SKILL.md) means `HEAD,skills=<dir>`.
  */
-export function resolveVariant(spec, { repoRoot, dest }) {
+export function resolveVariant(spec: string, { repoRoot, dest }: { repoRoot: string; dest: string }) {
   const [head, ...rest] = spec.split(",")
   const overrides = Object.fromEntries(rest.map(part => part.split(/=(.*)/s).slice(0, 2)))
   for (const key of Object.keys(overrides))
@@ -122,10 +123,10 @@ export function resolveVariant(spec, { repoRoot, dest }) {
  * Files are copied, so nothing in the run can reach back into a checkout.
  * Hooks and settings.json are left out: they are machine-local and not part of what is measured.
  */
-export function materializeHome(src, home) {
-  const from = (...p) => path.join(src, ...p)
-  const to = (...p) => path.join(home, ...p)
-  const copyIf = (a, b) => {
+export function materializeHome(src: string, home: string) {
+  const from = (...p: string[]) => path.join(src, ...p)
+  const to = (...p: string[]) => path.join(home, ...p)
+  const copyIf = (a: string, b: string) => {
     if (fs.existsSync(a)) copyTree(a, b)
     else fs.mkdirSync(b, { recursive: true })
   }

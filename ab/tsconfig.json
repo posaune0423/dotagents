@@ -1,0 +1,5 @@
+{
+  "extends": "../bots/tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": ["**/*.ts"]
+}

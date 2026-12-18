@@ -1,22 +1,22 @@
 // Small-sample statistics for comparing two sets of runs. Pure functions.
 
-export const mean = xs => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+export const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
 
-export function sd(xs) {
+export function sd(xs: number[]) {
   if (xs.length < 2) return null
-  const m = mean(xs)
+  const m = mean(xs) ?? 0
   return Math.sqrt(xs.reduce((a, x) => a + (x - m) ** 2, 0) / (xs.length - 1))
 }
 
-export function median(xs) {
+export function median(xs: number[]) {
   if (!xs.length) return null
   const s = [...xs].sort((a, b) => a - b)
   const mid = s.length >> 1
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2
 }
 
-export function summarize(xs) {
-  const v = xs.filter(x => typeof x === "number" && Number.isFinite(x))
+export function summarize(xs: unknown[]) {
+  const v = xs.filter((x): x is number => typeof x === "number" && Number.isFinite(x))
   return {
     n: v.length,
     mean: mean(v),
@@ -28,12 +28,12 @@ export function summarize(xs) {
 }
 
 /** True when the two ranges do not overlap: every run of one side is beyond every run of the other. */
-export function separated(a, b) {
+export function separated(a: number[], b: number[]) {
   if (!a.length || !b.length) return false
   return Math.min(...a) > Math.max(...b) || Math.min(...b) > Math.max(...a)
 }
 
-function* combinations(n, k, start = 0, picked = []) {
+function* combinations(n: number, k: number, start = 0, picked: number[] = []): Generator<number[]> {
   if (picked.length === k) {
     yield picked
     return
@@ -42,10 +42,10 @@ function* combinations(n, k, start = 0, picked = []) {
 }
 
 /** Exact two-sided Wilcoxon rank-sum p-value by enumeration (mid-ranks for ties). */
-export function rankSumP(a, b) {
+export function rankSumP(a: number[], b: number[]) {
   if (!a.length || !b.length) return null
   const all = [...a.map(v => ({ v, g: 0 })), ...b.map(v => ({ v, g: 1 }))].sort((x, y) => x.v - y.v)
-  const ranks = new Array(all.length)
+  const ranks = new Array<number>(all.length)
   for (let i = 0; i < all.length; ) {
     let j = i
     while (j < all.length && all[j].v === all[i].v) j++
@@ -65,17 +65,17 @@ export function rankSumP(a, b) {
   return extreme / total
 }
 
-const logFactorial = n => {
+const logFactorial = (n: number) => {
   let s = 0
   for (let i = 2; i <= n; i++) s += Math.log(i)
   return s
 }
 
 /** Two-sided Fisher exact test for pass counts k1/n1 vs k2/n2. */
-export function fisherP(k1, n1, k2, n2) {
+export function fisherP(k1: number, n1: number, k2: number, n2: number) {
   const K = k1 + k2
   const N = n1 + n2
-  const p = x =>
+  const p = (x: number) =>
     Math.exp(
       logFactorial(n1) +
         logFactorial(n2) +
@@ -94,7 +94,7 @@ export function fisherP(k1, n1, k2, n2) {
 }
 
 /** Compare one metric between two sets of runs. `exceeds` is the headline: ranges do not overlap. */
-export function compare(a, b) {
+export function compare(a: number[], b: number[]) {
   const A = summarize(a)
   const B = summarize(b)
   const va = a.filter(Number.isFinite)
@@ -110,7 +110,7 @@ export function compare(a, b) {
 }
 
 /** Deterministic PRNG so label shuffles can be reproduced from the seed in the manifest. */
-export function rng(seed) {
+export function rng(seed: number) {
   let s = seed >>> 0 || 1
   return () => {
     s ^= s << 13
@@ -122,7 +122,7 @@ export function rng(seed) {
   }
 }
 
-export function shuffle(xs, rand) {
+export function shuffle<T>(xs: T[], rand: () => number) {
   const out = [...xs]
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1))

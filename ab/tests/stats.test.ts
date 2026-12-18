@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { compare, fisherP, rankSumP, separated, summarize } from "../lib/stats.mjs"
+import { compare, fisherP, rankSumP, separated, summarize } from "../lib/stats.ts"
 
 test("summarize ignores non-numbers and reports spread", () => {
   const s = summarize([1, 2, 3, null, undefined])
@@ -17,8 +17,8 @@ test("separated only when the ranges do not overlap", () => {
 })
 
 test("rank-sum p for fully separated 3 vs 3 is 2/20", () => {
-  assert.ok(Math.abs(rankSumP([1, 2, 3], [4, 5, 6]) - 0.1) < 1e-9)
-  assert.ok(Math.abs(rankSumP([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]) - 2 / 252) < 1e-9)
+  assert.ok(Math.abs(Number(rankSumP([1, 2, 3], [4, 5, 6])) - 0.1) < 1e-9)
+  assert.ok(Math.abs(Number(rankSumP([1, 2, 3, 4, 5], [6, 7, 8, 9, 10])) - 2 / 252) < 1e-9)
   assert.equal(rankSumP([1, 1, 1], [1, 1, 1]), 1)
 })
 

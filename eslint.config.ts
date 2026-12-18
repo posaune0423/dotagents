@@ -64,17 +64,8 @@ export default defineConfig([
     },
   },
   {
-    // The A/B harness is a Node CLI.
-    files: ["ab/**/*.mjs"],
-    languageOptions: {
-      globals: {
-        URL: "readonly",
-        clearTimeout: "readonly",
-        console: "readonly",
-        process: "readonly",
-        setTimeout: "readonly",
-      },
-    },
+    files: ["ab/**/*.ts"],
+    extends: [tseslint.configs.recommended],
   },
   prettier,
 ])
