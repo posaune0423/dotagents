@@ -16,6 +16,8 @@ export default defineConfig([
       "node_modules/**",
       ".github/**",
       "**/*.min.*",
+      // The registered alias links to the TypeScript source linted below.
+      "claude/hooks/block-protected-terms.mjs",
       "**/*.lock",
       "bun.lockb",
       "skills/.system/**",
@@ -35,6 +37,7 @@ export default defineConfig([
     files: ["bots/**/*.ts", "skills/bot-self-improve/**/*.ts"],
     extends: [tseslint.configs.recommended],
   },
+  { files: ["claude/hooks/block-protected-terms.ts"], extends: [tseslint.configs.recommended] },
   {
     // Skill scripts are Node CLIs. `document` and `Event` are here because Playwright
     // `page.evaluate(() => ...)` callbacks are serialised and run in the browser.
