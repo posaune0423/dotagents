@@ -6,6 +6,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT}"
 
+bun run tsc -p skills/browser-account-check/tsconfig.json
+
 shell_tests=()
 node_tests=()
 bun_tests=()

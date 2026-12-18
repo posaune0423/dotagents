@@ -62,7 +62,6 @@ test-agent-account:
 
 # Run tracked skill and bot-only distribution tests
 test-skills:
-    bun run tsc -p skills/browser-account-check/tsconfig.json
     ./scripts/run-skill-tests.sh
 
 # Wiring between evidence-work, the Codex routing hook, and the research subagents
