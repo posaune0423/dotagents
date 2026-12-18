@@ -1,12 +1,19 @@
 // Render results as Markdown. Reads only what the runner wrote to the results directory.
 import fs from "node:fs"
 import path from "node:path"
-import { compare, fisherP, median, summarize } from "./stats.mjs"
+import { compare, fisherP, median, summarize } from "./stats.ts"
 
+import { checked, type Guard, type Guarded } from "./json.ts"
+import { manifestData, metricData, artifactData, judgeData, type Score } from "./data.ts"
+function readData<T>(file: string, guard: Guard<T>) {
+  return checked(JSON.parse(fs.readFileSync(file, "utf8")), guard, file)
+}
+export type Results = ReturnType<typeof loadResults>
+export type SavedRun = Results["runs"][number]
 const UNVERIFIED = "未検証"
 
-export function loadResults(outDir) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(outDir, "manifest.json"), "utf8"))
+export function loadResults(outDir: string) {
+  const manifest = readData(path.join(outDir, "manifest.json"), manifestData)
   const runs = []
   const runsDir = path.join(outDir, "runs")
   for (const id of fs.existsSync(runsDir) ? fs.readdirSync(runsDir).sort() : []) {
@@ -20,29 +27,27 @@ export function loadResults(outDir) {
       agent,
       variant: slot[0],
       index: Number(slot.slice(1)),
-      metrics: JSON.parse(fs.readFileSync(file, "utf8")),
-      artifacts: fs.existsSync(artifactsFile)
-        ? JSON.parse(fs.readFileSync(artifactsFile, "utf8"))
-        : { diff: "", log: "", pr: null },
+      metrics: readData(file, metricData),
+      artifacts: fs.existsSync(artifactsFile) ? readData(artifactsFile, artifactData) : { diff: "", log: "", pr: null },
     })
   }
-  const judge = {}
+  const judge: Record<string, Guarded<typeof judgeData>> = {}
   const judgeDir = path.join(outDir, "judge")
   for (const group of fs.existsSync(judgeDir) ? fs.readdirSync(judgeDir).sort() : []) {
     const file = path.join(judgeDir, group, "result.json")
-    if (fs.existsSync(file)) judge[group] = JSON.parse(fs.readFileSync(file, "utf8"))
+    if (fs.existsSync(file)) judge[group] = readData(file, judgeData)
   }
   const notesFile = path.join(outDir, "notes.md")
   return { manifest, runs, judge, notes: fs.existsSync(notesFile) ? fs.readFileSync(notesFile, "utf8").trim() : null }
 }
 
-const fmt = (x, digits = 1) =>
+const fmt = (x: number | null | undefined, digits = 1) =>
   x === null || x === undefined || Number.isNaN(x)
     ? "–"
     : Math.abs(x) >= 1000
       ? Math.round(x).toLocaleString("en-US")
       : x.toFixed(digits)
-const spread = (s, digits) =>
+const spread = (s: ReturnType<typeof summarize>, digits: number) =>
   s.n === 0
     ? UNVERIFIED
     : s.n === 1
@@ -61,40 +66,43 @@ const METRICS = [
   { key: "revertedEdits", label: "reverted edits", digits: 1, better: "lower" },
   { key: "toolErrors", label: "tool errors", digits: 1, better: "lower" },
   { key: "skillCount", label: "skills used", digits: 1, better: null },
-]
+] as const
 
-function value(run, key, scores) {
+function value(run: SavedRun, key: (typeof METRICS)[number]["key"], scores: Record<string, Score>) {
   if (key === "judge") return scores[run.id]?.total ?? null
   if (key === "wallS") return run.metrics.wallMs / 1000
   if (key === "skillCount") return run.metrics.skills.length
   return run.metrics[key]
 }
 
-const table = (head, rows) =>
+const table = (head: string[], rows: string[][]) =>
   [
     `| ${head.join(" | ")} |`,
     `| ${head.map(() => "---").join(" | ")} |`,
     ...rows.map(r => `| ${r.join(" | ")} |`),
   ].join("\n")
 
-export function analyze({ manifest, runs, judge }) {
-  const scores = Object.assign({}, ...Object.values(judge).map(j => j.scores))
+export function analyze({ manifest, runs, judge }: Results) {
+  const scores: Record<string, Score> = Object.fromEntries(Object.values(judge).flatMap(j => Object.entries(j.scores)))
   const valid = runs.filter(r => r.metrics.valid)
   const groups = []
   for (const agent of manifest.agents) {
     for (const task of manifest.tasks) {
-      const of = v => valid.filter(r => r.agent === agent && r.task === task && r.variant === v)
+      const of = (v: string) => valid.filter(r => r.agent === agent && r.task === task && r.variant === v)
       const A = of("A")
       const B = of("B")
       if (!A.length && !B.length) continue
       const metrics = Object.fromEntries(
-        METRICS.map(m => [
-          m.key,
-          compare(
-            A.map(r => value(r, m.key, scores)).filter(x => x !== null && x !== undefined),
-            B.map(r => value(r, m.key, scores)).filter(x => x !== null && x !== undefined),
-          ),
-        ]),
+        METRICS.map(
+          m =>
+            [
+              m.key,
+              compare(
+                A.map(r => value(r, m.key, scores)).filter(x => x !== null && x !== undefined),
+                B.map(r => value(r, m.key, scores)).filter(x => x !== null && x !== undefined),
+              ),
+            ] as const,
+        ),
       )
       const passA = A.filter(r => r.metrics.pass).length
       const passB = B.filter(r => r.metrics.pass).length
@@ -117,12 +125,12 @@ export function analyze({ manifest, runs, judge }) {
   return { scores, valid, groups }
 }
 
-export function renderReport(results) {
+export function renderReport(results: Results) {
   const { manifest, runs, judge, notes } = results
   const { scores, valid, groups } = analyze(results)
   const same = manifest.variants.A.hash === manifest.variants.B.hash
-  const out = []
-  const push = (...lines) => out.push(...lines)
+  const out: string[] = []
+  const push = (...lines: string[]) => out.push(...lines)
   const invalid = runs.filter(r => !r.metrics.valid)
   const totalCost = runs.reduce((s, r) => s + (r.metrics.costUsd ?? 0), 0)
   const costKnown = runs.every(r => r.metrics.costUsd !== null)
@@ -164,10 +172,10 @@ export function renderReport(results) {
     return {
       m,
       pairs,
-      A: pairs.length ? pairs.reduce((s, c) => s + c.A.mean, 0) / pairs.length : null,
-      B: pairs.length ? pairs.reduce((s, c) => s + c.B.mean, 0) / pairs.length : null,
-      up: pairs.filter(c => c.exceeds && c.delta > 0).length,
-      down: pairs.filter(c => c.exceeds && c.delta < 0).length,
+      A: pairs.length ? pairs.reduce((s, c) => s + (c.A.mean ?? 0), 0) / pairs.length : null,
+      B: pairs.length ? pairs.reduce((s, c) => s + (c.B.mean ?? 0), 0) / pairs.length : null,
+      up: pairs.filter(c => c.exceeds && (c.delta ?? 0) > 0).length,
+      down: pairs.filter(c => c.exceeds && (c.delta ?? 0) < 0).length,
     }
   })
   push(
@@ -181,7 +189,7 @@ export function renderReport(results) {
         o.m.label,
         o.pairs.length ? fmt(o.A, o.m.digits) : UNVERIFIED,
         o.pairs.length ? fmt(o.B, o.m.digits) : UNVERIFIED,
-        o.pairs.length ? fmt(o.B - o.A, o.m.digits) : "–",
+        o.A !== null && o.B !== null ? fmt(o.B - o.A, o.m.digits) : "–",
         o.pairs.length ? `${o.up} / ${o.down} of ${o.pairs.length}` : "–",
       ]),
     ),
@@ -248,9 +256,11 @@ export function renderReport(results) {
         const cv = cs
           .flatMap(c => [c.A, c.B])
           .filter(s => s.mean)
-          .map(s => s.sd / s.mean)
-        const rel = cs.filter(c => (c.A.mean + c.B.mean) / 2).map(c => Math.abs(c.delta) / ((c.A.mean + c.B.mean) / 2))
-        const pct = x => (x === null ? "–" : `${(100 * x).toFixed(0)}%`)
+          .map(s => Number(s.sd) / Number(s.mean))
+        const rel = cs
+          .filter(c => (Number(c.A.mean) + Number(c.B.mean)) / 2)
+          .map(c => Math.abs(Number(c.delta)) / ((Number(c.A.mean) + Number(c.B.mean)) / 2))
+        const pct = (x: number | null) => (x === null ? "–" : `${(100 * x).toFixed(0)}%`)
         return [
           m.label,
           cs.length ? pct(median(cv)) : UNVERIFIED,
@@ -291,7 +301,7 @@ export function renderReport(results) {
   for (const g of groups) {
     const ids = [...new Set([...g.A, ...g.B].flatMap(r => r.metrics.checks.map(c => (c.forbidden ? "!" : "") + c.id)))]
     for (const id of ids) {
-      const count = rs =>
+      const count = (rs: SavedRun[]) =>
         rs.filter(r => r.metrics.checks.find(c => (c.forbidden ? "!" : "") + c.id === id)?.pass).length
       if (count(g.A) < g.A.length || count(g.B) < g.B.length)
         checkRows.push([g.task, g.agent, `\`${id}\``, `${count(g.A)}/${g.A.length}`, `${count(g.B)}/${g.B.length}`])
@@ -329,7 +339,7 @@ export function renderReport(results) {
       : "No skill was used in any run.",
     "",
   )
-  const loaded = v =>
+  const loaded = (v: string) =>
     [...new Set(valid.filter(r => r.variant === v).flatMap(r => r.metrics.instructionsLoaded ?? []))].sort()
   const loadedA = loaded("A")
   const loadedB = loaded("B")
@@ -413,9 +423,9 @@ export function renderReport(results) {
 }
 
 /** Blinded reading sheet for the operator: every output under its judge label, no variant shown. */
-export function renderDigest(results) {
+export function renderDigest(results: Results) {
   const { runs, judge, manifest } = results
-  const scores = Object.assign({}, ...Object.values(judge).map(j => j.scores))
+  const scores: Record<string, Score> = Object.fromEntries(Object.values(judge).flatMap(j => Object.entries(j.scores)))
   const out = [
     "# Outputs to read (blinded)",
     "",

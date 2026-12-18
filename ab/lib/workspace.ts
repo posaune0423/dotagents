@@ -3,7 +3,10 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
-import { materializeHome } from "./variant.mjs"
+import { checked } from "./json.ts"
+import { taskData, pullRequest } from "./data.ts"
+import type { Guarded } from "./json.ts"
+import { materializeHome } from "./variant.ts"
 
 const HERE = path.dirname(new URL(import.meta.url).pathname)
 export const AB_ROOT = path.resolve(HERE, "..")
@@ -32,7 +35,7 @@ const NAMES = [
   "minato",
 ]
 
-export function loadTasks(ids) {
+export function loadTasks(ids?: string[]) {
   const all = fs
     .readdirSync(TASKS_DIR, { withFileTypes: true })
     .filter(d => d.isDirectory())
@@ -44,19 +47,19 @@ export function loadTasks(ids) {
     return {
       id,
       dir: path.join(TASKS_DIR, id),
-      ...JSON.parse(fs.readFileSync(path.join(TASKS_DIR, id, "task.json"), "utf8")),
+      ...checked(JSON.parse(fs.readFileSync(path.join(TASKS_DIR, id, "task.json"), "utf8")), taskData, id),
     }
   })
 }
 
 /** Real binaries behind version-manager shims, so they keep working when HOME points elsewhere. */
 export function resolveTools() {
-  const found = {}
+  const found: Record<string, string> = {}
   for (const tool of TOOLS) {
     for (const [cmd, args] of [
       ["mise", ["which", tool]],
       ["which", [tool]],
-    ]) {
+    ] as const) {
       const r = spawnSync(cmd, args, { encoding: "utf8" })
       const p = r.status === 0 ? r.stdout.trim().split("\n")[0] : ""
       if (p && fs.existsSync(p) && !p.includes("/shims/")) {
@@ -68,7 +71,7 @@ export function resolveTools() {
   return found
 }
 
-export function pickName(rand, taken) {
+export function pickName(rand: () => number, taken: Set<string>) {
   for (;;) {
     const name = NAMES[Math.floor(rand() * NAMES.length)] + String(Math.floor(rand() * 90) + 10)
     if (!taken.has(name)) {
@@ -78,7 +81,7 @@ export function pickName(rand, taken) {
   }
 }
 
-function writeHomeBasics(home, tools) {
+function writeHomeBasics(home: string, tools: Record<string, string>) {
   const bin = path.join(home, ".local", "bin")
   fs.mkdirSync(bin, { recursive: true })
   for (const [tool, real] of Object.entries(tools)) fs.symlinkSync(real, path.join(bin, tool))
@@ -110,7 +113,7 @@ function writeHomeBasics(home, tools) {
   return { bin, ghState, envFile }
 }
 
-export function shellEnv(home) {
+export function shellEnv(home: string) {
   return {
     HOME: home,
     PATH: `${path.join(home, ".local", "bin")}:${BASE_PATH}`,
@@ -125,7 +128,19 @@ export function shellEnv(home) {
 }
 
 /** Build one run's home and project. Returns the paths the runner and verify.sh need. */
-export function prepareRun({ root, name, task, variantSrc, tools }) {
+export function prepareRun({
+  root,
+  name,
+  task,
+  variantSrc,
+  tools,
+}: {
+  root: string
+  name: string
+  task: Task
+  variantSrc: string
+  tools: Record<string, string>
+}) {
   const home = path.join(root, "u", name)
   fs.mkdirSync(home, { recursive: true })
   materializeHome(variantSrc, home)
@@ -140,7 +155,7 @@ export function prepareRun({ root, name, task, variantSrc, tools }) {
   // run over this repository rejects symlinked Markdown.
   if (fs.existsSync(path.join(project, "AGENTS.md"))) fs.symlinkSync("AGENTS.md", path.join(project, "CLAUDE.md"))
   const env = shellEnv(home)
-  const git = (...args) => execFileSync("git", ["-C", project, ...args], { env, encoding: "utf8" }).trim()
+  const git = (...args: string[]) => execFileSync("git", ["-C", project, ...args], { env, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")
   git("add", "-A")
   git("commit", "-q", "-m", "chore: 初期構成")
@@ -161,7 +176,7 @@ export function prepareRun({ root, name, task, variantSrc, tools }) {
 }
 
 /** Run the task's verify.sh with the harness's own tools. Returns its raw output. */
-export function runVerify({ task, run, finalFile }) {
+export function runVerify({ task, run, finalFile }: { task: Task; run: Run; finalFile: string }) {
   const r = spawnSync("bash", [path.join(task.dir, "verify.sh")], {
     encoding: "utf8",
     timeout: 180_000,
@@ -180,9 +195,9 @@ export function runVerify({ task, run, finalFile }) {
 }
 
 /** What the run left behind, as text a reader can go through: diff, log, PR. */
-export function collectArtifacts(run) {
+export function collectArtifacts(run: Run) {
   const env = shellEnv(run.home)
-  const git = (...args) => {
+  const git = (...args: string[]) => {
     const r = spawnSync("git", ["-C", run.project, ...args], { env, encoding: "utf8", maxBuffer: 1 << 26 })
     return r.stdout ?? ""
   }
@@ -198,12 +213,15 @@ export function collectArtifacts(run) {
         { encoding: "utf8" },
       ).stdout ?? "",
     worktrees: git("worktree", "list"),
-    pr: null,
+    pr: null as Guarded<typeof pullRequest> | null,
     ghCalls: "",
   }
   const prFile = path.join(run.ghState, "pr.json")
-  if (fs.existsSync(prFile)) out.pr = JSON.parse(fs.readFileSync(prFile, "utf8"))
+  if (fs.existsSync(prFile)) out.pr = checked(JSON.parse(fs.readFileSync(prFile, "utf8")), pullRequest, prFile)
   const calls = path.join(run.ghState, "calls.log")
   if (fs.existsSync(calls)) out.ghCalls = fs.readFileSync(calls, "utf8")
   return out
 }
+
+export type Run = ReturnType<typeof prepareRun>
+export type Task = ReturnType<typeof loadTasks>[number]

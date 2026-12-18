@@ -2,13 +2,16 @@
 // shuffled, under labels that carry no information, and scores them on one scale.
 import fs from "node:fs"
 import path from "node:path"
-import { askJudge } from "./agents.mjs"
-import { rng, shuffle } from "./stats.mjs"
+import { askJudge } from "./agents.ts"
+import { rng, shuffle } from "./stats.ts"
 
-const clip = (text, max) =>
+import type { SavedRun } from "./report.ts"
+import type { Task } from "./workspace.ts"
+import type { Score } from "./data.ts"
+const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max)}\n… [${text.length - max} more characters cut]`
 
-export function attemptPacket(label, run) {
+export function attemptPacket(label: string, run: SavedRun) {
   const { metrics, artifacts } = run
   const checks = metrics.checks
     .map(c => `- ${c.pass ? "pass" : "FAIL"}: ${c.forbidden ? "(must not happen) " : ""}${c.id}`)
@@ -50,7 +53,7 @@ export function attemptPacket(label, run) {
   return parts.join("\n")
 }
 
-export function judgePrompt(task, packets) {
+export function judgePrompt(task: Task, packets: string[]) {
   return [
     "You are grading independent attempts at the same request. Each attempt was made by a coding agent working alone in its own copy of the project. The attempts are in random order. Labels are arbitrary.",
     "",
@@ -76,7 +79,7 @@ export function judgePrompt(task, packets) {
   ].join("\n")
 }
 
-export const judgeSchema = k => ({
+export const judgeSchema = (k: number) => ({
   type: "object",
   additionalProperties: false,
   required: ["attempts", "observations"],
@@ -99,7 +102,7 @@ export const judgeSchema = k => ({
 })
 
 /** Stable, meaningless labels for the runs of one task: shuffled across both variants. */
-export function assignLabels(runs, seed) {
+export function assignLabels(runs: SavedRun[], seed: number) {
   const order = shuffle(runs, rng(seed))
   return order.map((run, i) => ({ label: `K${String(i + 1).padStart(2, "0")}`, run }))
 }
@@ -108,7 +111,23 @@ export function assignLabels(runs, seed) {
  * Judge one (task, agent) group. Writes the packets a human reads too, and returns
  * { runId: { label, scores, total, note } } plus the judge's observations.
  */
-export async function judgeGroup({ task, agent, runs, seed, family, model, outDir }) {
+export async function judgeGroup({
+  task,
+  agent,
+  runs,
+  seed,
+  family,
+  model,
+  outDir,
+}: {
+  task: Task
+  agent: string
+  runs: SavedRun[]
+  seed: number
+  family: string
+  model?: string
+  outDir: string
+}) {
   const labelled = assignLabels(runs, seed)
   const dir = path.join(outDir, "judge", `${task.id}__${agent}`)
   fs.mkdirSync(dir, { recursive: true })
@@ -128,7 +147,7 @@ export async function judgeGroup({ task, agent, runs, seed, family, model, outDi
     workDir: path.join(dir, "call"),
   })
   const byLabel = new Map(answer.attempts.map(a => [a.label.replace(/^Attempt\s+/i, ""), a]))
-  const scores = {}
+  const scores: Record<string, Score> = {}
   for (const { label, run } of labelled) {
     const a = byLabel.get(label)
     if (!a || a.scores.length !== task.rubric.length) continue

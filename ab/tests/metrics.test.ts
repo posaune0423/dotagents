@@ -1,10 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { claudeMetrics, codexMetrics, normalizePath, parseChecks, parseJsonl } from "../lib/metrics.mjs"
+import { claudeMetrics, codexMetrics, normalizePath, parseChecks, parseJsonl } from "../lib/metrics.ts"
 
 const paths = { home: "/private/var/t/ws/u/kiri", project: "/private/var/t/ws/u/kiri/ghq/github.com/o/p" }
-const use = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } })
-const result = (id, isError = false) => ({
+const use = (id: string, name: string, input: Record<string, unknown>) => ({
+  type: "assistant",
+  message: { content: [{ type: "tool_use", id, name, input }] },
+})
+const result = (id: string, isError = false) => ({
   type: "user",
   message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError }] },
 })
@@ -105,7 +108,7 @@ test("claude: a usage limit is reported with its API status", () => {
     paths,
   )
   assert.equal(m.completed, false)
-  assert.match(m.error, /^api 429: You've hit/)
+  assert.match(m.error ?? "", /^api 429: You've hit/)
 })
 
 test("codex: commands, exit codes and usage; cost stays unmeasured", () => {

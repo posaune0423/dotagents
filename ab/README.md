@@ -6,9 +6,9 @@
 
 ```sh
 just ab <A> <B> [task ...] [options]        # 比較して report.md を出す
-node ab/run.mjs probe [variant]             # 実環境の設定が漏れていないかの確認
-node ab/run.mjs judge <results-dir>         # judge だけやり直す
-node ab/run.mjs report <results-dir>        # notes.md を書いたあとの再出力
+bun ab/run.ts probe [variant]             # 実環境の設定が漏れていないかの確認
+bun ab/run.ts judge <results-dir>         # judge だけやり直す
+bun ab/run.ts report <results-dir>        # notes.md を書いたあとの再出力
 ```
 
 `<A>` `<B>` は次のどれか。

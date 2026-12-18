@@ -82,11 +82,12 @@ test-frontmatter:
 
 # Unit tests for the A/B harness (fixtures, metrics, blinding; no model calls)
 test-ab:
-    node --test ab/tests/*.test.mjs
+    bun run tsc -p ab/tsconfig.json
+    bun test --timeout 120000 ab/tests/*.test.ts
 
 # A/B two versions of the global instructions or skills on the task set (see ab/README.md)
 ab a b *args:
-    node ab/run.mjs "{{a}}" "{{b}}" {{args}}
+    bun ab/run.ts "{{a}}" "{{b}}" {{args}}
 
 # Remove ~/.codex/commands and symlink ~/.codex/prompts -> ~/.agents/commands
 link-codex-prompts:
