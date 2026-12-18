@@ -2,7 +2,7 @@
 // Check the YAML frontmatter of every skill and Claude agent this repository owns.
 // The description decides whether a skill or agent is ever picked, so a value the
 // parser reads differently from what was written silently disables it.
-// Usage: bun scripts/check-frontmatter.mjs [repo-root]
+// Usage: bun scripts/check-frontmatter.ts [repo-root]
 import { YAML } from "bun"
 import { execFileSync } from "node:child_process"
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
@@ -14,10 +14,10 @@ const MIN_DESCRIPTION = 80
 // description is complete but shorter than the minimum, so only its length is exempt.
 const SHORT_DESCRIPTION_ALLOWED = new Set(["skills/playwright-cli/SKILL.md"])
 
-const squash = text => text.replace(/\s+/g, " ").trim()
+const squash = (text: string) => text.replace(/\s+/g, " ").trim()
 
 // The raw text of a plain (unquoted, non-block) scalar, or null for any other style.
-function plainScalarSource(frontmatter, key) {
+function plainScalarSource(frontmatter: string, key: string) {
   const lines = frontmatter.split(/\r?\n/)
   const start = lines.findIndex(line => line.startsWith(`${key}:`))
   if (start < 0) return null
@@ -30,17 +30,27 @@ function plainScalarSource(frontmatter, key) {
   return /^["'|>]/.test(text) ? null : text
 }
 
-export function frontmatterErrors(text, { expectedName = null, minDescription = MIN_DESCRIPTION } = {}) {
+function isMapping(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+export function frontmatterErrors(
+  text: string,
+  {
+    expectedName = null,
+    minDescription = MIN_DESCRIPTION,
+  }: { expectedName?: string | null; minDescription?: number } = {},
+) {
   const block = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)
   if (!block) return ["no YAML frontmatter block at the top of the file"]
 
-  let data
+  let data: unknown
   try {
     data = YAML.parse(block[1])
   } catch (error) {
-    return [`frontmatter is not valid YAML: ${error.message}`]
+    return [`frontmatter is not valid YAML: ${error instanceof Error ? error.message : String(error)}`]
   }
-  if (data === null || typeof data !== "object" || Array.isArray(data)) return ["frontmatter is not a YAML mapping"]
+  if (!isMapping(data)) return ["frontmatter is not a YAML mapping"]
 
   const errors = []
   if (typeof data.name !== "string" || data.name === "") {
@@ -68,7 +78,7 @@ export function frontmatterErrors(text, { expectedName = null, minDescription = 
 
 // Tracked skills and agents, plus machine-local project skills (skills/<name> linked into
 // skills/projects/). Skills that other tools install into skills/ are not ours to fix.
-function targets(root) {
+function targets(root: string) {
   const tracked = execFileSync(
     "git",
     ["-C", root, "ls-files", "skills/*/SKILL.md", "bots/skills/*/SKILL.md", "claude/agents/*.md"],
@@ -91,7 +101,7 @@ function targets(root) {
   return [...files].sort()
 }
 
-export function checkRepo(root) {
+export function checkRepo(root: string) {
   return targets(root).flatMap(file => {
     const isSkill = file.endsWith("/SKILL.md")
     const options = {

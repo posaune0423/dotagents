@@ -1,0 +1,9 @@
+{
+  "extends": "../bots/tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true },
+  "include": [
+    "check-frontmatter.ts",
+    "tests/frontmatter.test.ts",
+    "../skills/diagram-contrast/tests/check-contrast.spec.ts"
+  ]
+}

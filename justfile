@@ -78,7 +78,8 @@ test-readme-hooks:
 
 # Skill and Claude agent frontmatter parses, and each description survives parsing intact
 test-frontmatter:
-    bun test scripts/tests/frontmatter.test.mjs
+    bun run tsc -p scripts/tsconfig.json
+    bun test scripts/tests/frontmatter.test.ts
 
 # Unit tests for the A/B harness (fixtures, metrics, blinding; no model calls)
 test-ab:

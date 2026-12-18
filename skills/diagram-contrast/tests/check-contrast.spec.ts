@@ -1,29 +1,35 @@
+import assert from "node:assert/strict"
 import { expect, test } from "bun:test"
 import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { deflateRawSync } from "node:zlib"
-import { checkDrawio, checkFile, checkMermaid, contrast, parseColor } from "../scripts/check-contrast.ts"
+import { type Check, checkDrawio, checkFile, checkMermaid, contrast, parseColor } from "../scripts/check-contrast.ts"
 
 const here = import.meta.dirname
-const fixture = name => path.join(here, "fixtures", name)
+const fixture = (name: string) => path.join(here, "fixtures", name)
 const script = path.join(here, "../scripts/check-contrast.ts")
 const repoRoot = path.resolve(here, "../../..")
-const failing = checks => checks.filter(c => !c.pass)
+const failing = (checks: Check[]) => checks.filter(c => !c.pass)
+function color(css: string) {
+  const result = parseColor(css)
+  assert.ok(result)
+  return result
+}
 const HEADER =
   '%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ddf4ff", "primaryTextColor": "#111111", "lineColor": "#6e7781", "textColor": "#111111", "edgeLabelBackground": "#ffffff", "tertiaryColor": "#ffffff"}}}%%'
 
 test("contrast follows WCAG 2 relative luminance", () => {
-  expect(contrast(parseColor("#ffffff"), parseColor("#000000"))).toBeCloseTo(21, 5)
-  expect(contrast(parseColor("#767676"), parseColor("white"))).toBeCloseTo(4.54, 2)
+  expect(contrast(color("#ffffff"), color("#000000"))).toBeCloseTo(21, 5)
+  expect(contrast(color("#767676"), color("white"))).toBeCloseTo(4.54, 2)
   expect(parseColor("#abc")).toEqual({ r: 0xaa, g: 0xbb, b: 0xcc, a: 1 })
   expect(parseColor("rgba(232, 232, 232, 0.8)")).toEqual({ r: 232, g: 232, b: 232, a: 0.8 })
 })
 
 test("no text color passes 4.5:1 on both the light and the dark page", () => {
   for (let v = 0; v < 256; v++) {
-    const grey = parseColor(`rgb(${v}, ${v}, ${v})`)
-    const worst = Math.min(contrast(grey, parseColor("#ffffff")), contrast(grey, parseColor("#0d1117")))
+    const grey = color(`rgb(${v}, ${v}, ${v})`)
+    const worst = Math.min(contrast(grey, color("#ffffff")), contrast(grey, color("#0d1117")))
     expect(worst).toBeLessThan(4.5)
   }
 })
@@ -51,8 +57,9 @@ test("a dark default theme is not a pinned theme", () => {
 })
 
 test("ER relationship labels are checked against tertiaryColor at 50% over each page", () => {
-  const er = ink => `${HEADER.replace(/#111111/g, ink)}\nerDiagram\n  a ||--o{ b : "has"`
-  const dark = checks => checks.find(c => c.element.startsWith("relationship label") && c.element.endsWith("#0d1117)"))
+  const er = (ink: string) => `${HEADER.replace(/#111111/g, ink)}\nerDiagram\n  a ||--o{ b : "has"`
+  const dark = (checks: Check[]) =>
+    checks.find(c => c.element.startsWith("relationship label") && c.element.endsWith("#0d1117)"))
   expect(dark(checkMermaid(er("#111111"), "x"))).toMatchObject({ bg: "#86888b", pass: true })
   expect(dark(checkMermaid(er("#1f2328"), "x"))).toMatchObject({ bg: "#86888b", pass: false })
 })
@@ -85,20 +92,22 @@ test("draw.io: unset font, unset fill, unset edge stroke, and text on the bare p
 
 test("draw.io: compressed pages are inflated and checked", () => {
   const xml = readFileSync(fixture("fail.drawio"), "utf8")
-  const model = /<mxGraphModel[\s\S]*<\/mxGraphModel>/.exec(xml)[0]
+  const model = /<mxGraphModel[\s\S]*<\/mxGraphModel>/.exec(xml)?.[0]
+  assert.ok(model)
   const packed = deflateRawSync(encodeURIComponent(model)).toString("base64")
   const compressed = `<mxfile><diagram id="a" name="a">${packed}</diagram></mxfile>`
   expect(failing(checkDrawio(compressed, "c")).length).toBe(6)
 })
 
 test("the CLI exits 0 on passing files and 1 with FAIL lines otherwise", () => {
-  const run = (...args) => spawnSync("bun", [script, ...args], { encoding: "utf8" })
+  const run = (...args: string[]) => spawnSync("bun", [script, ...args], { encoding: "utf8" })
   const ok = run(fixture("pass.md"), fixture("pass.drawio"))
   expect(ok.status).toBe(0)
   const bad = run(fixture("fail.mmd"))
   expect(bad.status).toBe(1)
   expect(bad.stdout).toContain("FAIL")
-  const json = JSON.parse(run("--json", fixture("pass.drawio")).stdout)
+  const json: unknown = JSON.parse(run("--json", fixture("pass.drawio")).stdout)
+  assert.ok(json && typeof json === "object" && "text" in json)
   expect(json.text).toBe("4/4")
   expect(run().status).toBe(2)
 })
