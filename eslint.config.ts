@@ -57,16 +57,7 @@ export default defineConfig([
       },
     },
   },
-  {
-    // Repository scripts are Bun CLIs.
-    files: ["scripts/**/*.mjs"],
-    languageOptions: {
-      globals: {
-        console: "readonly",
-        process: "readonly",
-      },
-    },
-  },
+  { files: ["scripts/**/*.ts", "skills/diagram-contrast/tests/*.ts"], extends: [tseslint.configs.recommended] },
   {
     files: ["ab/**/*.ts"],
     extends: [tseslint.configs.recommended],

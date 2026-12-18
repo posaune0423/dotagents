@@ -1,14 +1,16 @@
+import assert from "node:assert/strict"
 import { expect, test } from "bun:test"
 import { YAML } from "bun"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { checkRepo, frontmatterErrors } from "../check-frontmatter.mjs"
+import { checkRepo, frontmatterErrors } from "../check-frontmatter.ts"
 
 const ROOT = path.resolve(import.meta.dirname, "../..")
 const DESCRIPTION =
   "Posts a QA request to the team channel. Use when asked to request QA for an issue or a pull request."
-const doc = frontmatter => `---\n${frontmatter}\n---\n\n# Body\n`
-const errors = (frontmatter, expectedName = "demo") => frontmatterErrors(doc(frontmatter), { expectedName })
+const doc = (frontmatter: string) => `---\n${frontmatter}\n---\n\n# Body\n`
+const errors = (frontmatter: string, expectedName: string | null = "demo") =>
+  frontmatterErrors(doc(frontmatter), { expectedName })
 
 test("a complete frontmatter passes", () => {
   expect(errors(`name: demo\ndescription: ${DESCRIPTION}`)).toEqual([])
@@ -75,10 +77,19 @@ test.each([
 ])("%s stays available for manual invocation only", name => {
   const dir = path.join(ROOT, "skills", name)
   const markdown = readFileSync(path.join(dir, "SKILL.md"), "utf8")
-  const frontmatter = YAML.parse(markdown.split(/^---\r?$/m)[1])
+  const frontmatter: unknown = YAML.parse(markdown.split(/^---\r?$/m)[1])
+  assert.ok(frontmatter && typeof frontmatter === "object" && "disable-model-invocation" in frontmatter)
   expect(frontmatter["disable-model-invocation"]).toBe(true)
-  expect(frontmatter["user-invocable"] ?? true).toBe(true)
+  expect(("user-invocable" in frontmatter ? frontmatter["user-invocable"] : undefined) ?? true).toBe(true)
 
-  const codex = YAML.parse(readFileSync(path.join(dir, "agents/openai.yaml"), "utf8"))
-  expect(codex.policy?.allow_implicit_invocation).toBe(false)
+  const codex: unknown = YAML.parse(readFileSync(path.join(dir, "agents/openai.yaml"), "utf8"))
+  assert.ok(
+    codex &&
+      typeof codex === "object" &&
+      "policy" in codex &&
+      codex.policy &&
+      typeof codex.policy === "object" &&
+      "allow_implicit_invocation" in codex.policy,
+  )
+  expect(codex.policy.allow_implicit_invocation).toBe(false)
 })

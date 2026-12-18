@@ -2,4 +2,4 @@
 # The checker is a Bun/TypeScript CLI, so its unit tests run under bun test.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
-bun test ./check-contrast.spec.mjs
+bun test ./check-contrast.spec.ts
