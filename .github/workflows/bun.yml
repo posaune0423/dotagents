@@ -22,7 +22,7 @@ jobs:
         uses: shunkakinoki/actions/.github/actions/setup-bun@156beb8dbd9b84135a994da9ea77398d91e33df6
       - name: Prepare
         run: nix develop -c bun run prepare
-      - name: Check
+      - name: Check (including strict TypeScript)
         run: nix develop -c just check
       - name: Format
         run: nix develop -c bun run format

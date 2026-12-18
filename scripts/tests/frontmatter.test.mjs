@@ -59,6 +59,7 @@ test("every skill and Claude agent in this repository has a usable frontmatter",
 })
 
 test.each([
+  "bot-self-improve",
   "dotenvx",
   "extract-taste",
   "genmedia-image-artist",

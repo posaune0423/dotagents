@@ -60,7 +60,7 @@ test-hooks:
 test-agent-account:
     bash scripts/tests/agent-account.test.sh
 
-# Run tracked skill and bot-only distribution tests
+# Run tracked skill tests, including strict TypeScript checks, and bot-only distribution tests
 test-skills:
     ./scripts/run-skill-tests.sh
 
