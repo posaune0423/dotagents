@@ -17,6 +17,12 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["git", "restore", "."],
+    decision = "forbidden",
+    justification = "Restoring tracked files under the current directory can discard local changes.",
+)
+
+prefix_rule(
     pattern = ["git", "restore", ["--", "--worktree", "-W", "-SW", "-WS"]],
     decision = "forbidden",
     justification = "Restoring the working tree can discard local changes.",
