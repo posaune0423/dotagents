@@ -1,0 +1,41 @@
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "forbidden",
+    justification = "A hard reset can discard local changes.",
+)
+
+prefix_rule(
+    pattern = ["git", "clean"],
+    decision = "forbidden",
+    justification = "Git clean can delete untracked files.",
+)
+
+prefix_rule(
+    pattern = ["git", "checkout", "--"],
+    decision = "forbidden",
+    justification = "Checking out paths can discard working-tree changes.",
+)
+
+prefix_rule(
+    pattern = ["git", "restore", [".", "--", "--worktree", "-W", "-SW", "-WS"]],
+    decision = "forbidden",
+    justification = "Restoring the working tree can discard local changes.",
+)
+
+prefix_rule(
+    pattern = ["git", "restore", ["--staged", "-S"], ["--worktree", "-W"]],
+    decision = "forbidden",
+    justification = "Restoring both the index and working tree can discard local changes.",
+)
+
+prefix_rule(
+    pattern = ["git", "stash", "drop"],
+    decision = "forbidden",
+    justification = "Dropping a stash can discard saved changes.",
+)
+
+prefix_rule(
+    pattern = ["git", "push", ["--force", "-f"]],
+    decision = "forbidden",
+    justification = "A force push can overwrite remote history.",
+)
