@@ -138,6 +138,8 @@ just link-global
 
 共有ルールとスキルのリンクは `~/.agents/{rules,skills}` に作られます。Claude Code でユーザー共通に使う場合は、`~/.claude/rules` と `~/.claude/skills` からそれぞれ `~/.agents/rules` と `~/.agents/skills` を参照する既存のリンクを使います。
 
+Codex の `git-safety.rules` は、`~/.codex/rules` から `~/.agents/rules` を参照するリンクで読み込まれます。このリンクは `just link-global` の管理対象外です。`~/.codex/rules` を実ディレクトリとして運用している場合は、その中に `rules/git-safety.rules` をコピーして Codex を再起動します。
+
 プロジェクト単位で使う場合は、`rules/rust.md`、`rules/typescript.md`、`rules/three.md` を `<project>/.claude/rules/` に、`skills/commit-style/SKILL.md` を `<project>/.claude/skills/commit-style/` に実ファイルとしてコピーします。`just link-project` が取り込むルールはプロジェクト外へのリンクです。Claude Code は外部リンクからは `paths:` のないルールだけを承認後に読み込みます。[Claude Code のルール共有仕様](https://code.claude.com/docs/en/memory#share-rules-across-projects-with-symlinks)
 
 - **Codex 固有**（`~/.codex/commands` を削除し、`~/.codex/prompts` を `~/.agents/commands` に symlink）:
