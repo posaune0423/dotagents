@@ -490,26 +490,7 @@ async function dragAndDrop(page: Page, source: Locator, target: Locator) {
 - Libraries that use `DataTransfer` may require synthesized events via `page.evaluate()`
 - Assert the final state (element order/position), not the animation
 
-## Locators
-
-Priority order (higher is preferred):
-
-```ts
-page.getByRole("button", { name: "Submit" }) // 1. Role-based
-page.getByLabel("Email") // 2. Label
-page.getByText("Welcome") // 2. Text
-page.getByTestId("nav-menu") // 3. Test ID
-page.locator("button.btn-primary") // 4. CSS (avoid)
-```
-
-Chains and filters:
-
-```ts
-const product = page.getByRole("listitem").filter({ hasText: "Product 2" })
-await product.getByRole("button", { name: "Add to cart" }).click()
-```
-
-### Handling Modals / Dialogs
+## Handling Modals / Dialogs
 
 Scope to a modal with `getByRole('dialog')` and query inside it. Check closure with `toBeHidden()`:
 
@@ -534,21 +515,6 @@ await expect(
 
 `role="alertdialog"` is for warning dialogs (e.g., delete confirmation) via `getByRole('alertdialog')`.
 
-## Assertions
-
-Web-first assertions auto-retry:
-
-```ts
-await expect(page.getByText("Success")).toBeVisible()
-await expect(page.getByRole("listitem")).toHaveCount(3)
-await expect(page.getByTestId("status")).toHaveText("Done")
-await expect(page).toHaveURL(/dashboard/)
-await expect(page).toHaveTitle(/Home/)
-
-// Soft assertion (test continues even on failure)
-await expect.soft(page.getByTestId("count")).toHaveText("5")
-```
-
 ## Reusing Authentication
 
 ```ts
@@ -564,53 +530,3 @@ setup("authenticate", async ({ page }) => {
 ```
 
 Tests that don't need auth: `test.use({ storageState: { cookies: [], origins: [] } })`
-
-## File Operations
-
-```ts
-// Upload
-await page.getByLabel("Upload").setInputFiles("myfile.pdf")
-
-// From a buffer (no file needed)
-await page.getByLabel("Upload").setInputFiles({
-  name: "file.txt",
-  mimeType: "text/plain",
-  buffer: Buffer.from("content"),
-})
-
-// Download
-const downloadPromise = page.waitForEvent("download")
-await page.getByText("Download").click()
-const download = await downloadPromise
-await download.saveAs("/tmp/file.pdf")
-```
-
-## Page Object Model
-
-Keep it simple. Put assertions on the test side:
-
-```ts
-class LoginPage {
-  constructor(private page: Page) {}
-  readonly email = this.page.getByLabel("Email")
-  readonly password = this.page.getByLabel("Password")
-  readonly submit = this.page.getByRole("button", { name: "Sign in" })
-
-  async login(email: string, pass: string) {
-    await this.email.fill(email)
-    await this.password.fill(pass)
-    await this.submit.click()
-  }
-}
-```
-
-## Debugging
-
-```bash
-npx playwright test --debug          # Launch Inspector
-npx playwright test --ui             # UI mode (time-travel)
-npx playwright test --trace on       # Generate trace
-npx playwright show-report           # Show report
-```
-
-In code: `await page.pause()` opens the Inspector mid-test.

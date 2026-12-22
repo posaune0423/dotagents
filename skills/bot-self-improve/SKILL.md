@@ -46,4 +46,4 @@ Work from your own Orca bot home. The owner opts in by installing the local `.bo
 
 2. Follow the scheduled review steps to review existing evidence.
 
-Reflect uses the just-closed case. Ruminate counts distinct closed items over the last 30 UTC dates. Meditate checks for a repeated proposal and for overlap with existing checks or skills. Send deterministic link verification to the existing script. Leave the choice of artifact and acceptance evidence to the delivery skill.
+When you also run the pstack skills: `reflect` uses the just-closed case, `brainmaxxing-ruminate` counts distinct closed items over the last 30 UTC dates, and `brainmaxxing-meditate` checks for a repeated proposal and for overlap with existing checks or skills. Send deterministic link verification to the existing script. Leave the choice of artifact and acceptance evidence to the delivery skill.

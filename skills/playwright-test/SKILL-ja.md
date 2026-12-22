@@ -490,26 +490,7 @@ async function dragAndDrop(page: Page, source: Locator, target: Locator) {
 - `DataTransfer` を使うライブラリは `page.evaluate()` で合成イベントが必要な場合あり
 - アニメーションではなく最終状態（要素の順序・位置）をアサートする
 
-## ロケーター
-
-優先順位（上ほど推奨）:
-
-```ts
-page.getByRole("button", { name: "Submit" }) // 1. ロールベース
-page.getByLabel("Email") // 2. ラベル
-page.getByText("Welcome") // 2. テキスト
-page.getByTestId("nav-menu") // 3. テスト ID
-page.locator("button.btn-primary") // 4. CSS (避ける)
-```
-
-チェーンとフィルター:
-
-```ts
-const product = page.getByRole("listitem").filter({ hasText: "Product 2" })
-await product.getByRole("button", { name: "Add to cart" }).click()
-```
-
-### モーダル / Dialog の扱い
+## モーダル / Dialog の扱い
 
 モーダルは `getByRole('dialog')` でスコープして内部要素を引く。閉じ確認は `toBeHidden()`:
 
@@ -534,21 +515,6 @@ await expect(
 
 `role="alertdialog"` は警告系ダイアログ（削除確認など）で `getByRole('alertdialog')` を使う。
 
-## アサーション
-
-web-first assertion は自動リトライする:
-
-```ts
-await expect(page.getByText("Success")).toBeVisible()
-await expect(page.getByRole("listitem")).toHaveCount(3)
-await expect(page.getByTestId("status")).toHaveText("Done")
-await expect(page).toHaveURL(/dashboard/)
-await expect(page).toHaveTitle(/Home/)
-
-// ソフトアサーション（失敗してもテスト続行）
-await expect.soft(page.getByTestId("count")).toHaveText("5")
-```
-
 ## 認証の再利用
 
 ```ts
@@ -564,53 +530,3 @@ setup("authenticate", async ({ page }) => {
 ```
 
 認証不要なテスト: `test.use({ storageState: { cookies: [], origins: [] } })`
-
-## ファイル操作
-
-```ts
-// アップロード
-await page.getByLabel("Upload").setInputFiles("myfile.pdf")
-
-// バッファから（ファイル不要）
-await page.getByLabel("Upload").setInputFiles({
-  name: "file.txt",
-  mimeType: "text/plain",
-  buffer: Buffer.from("content"),
-})
-
-// ダウンロード
-const downloadPromise = page.waitForEvent("download")
-await page.getByText("Download").click()
-const download = await downloadPromise
-await download.saveAs("/tmp/file.pdf")
-```
-
-## Page Object Model
-
-シンプルに保つ。アサーションはテストファイル側:
-
-```ts
-class LoginPage {
-  constructor(private page: Page) {}
-  readonly email = this.page.getByLabel("Email")
-  readonly password = this.page.getByLabel("Password")
-  readonly submit = this.page.getByRole("button", { name: "Sign in" })
-
-  async login(email: string, pass: string) {
-    await this.email.fill(email)
-    await this.password.fill(pass)
-    await this.submit.click()
-  }
-}
-```
-
-## デバッグ
-
-```bash
-npx playwright test --debug          # Inspector 起動
-npx playwright test --ui             # UI モード (time-travel)
-npx playwright test --trace on       # トレース生成
-npx playwright show-report           # レポート表示
-```
-
-コード内: `await page.pause()` でテスト途中に Inspector を開く。

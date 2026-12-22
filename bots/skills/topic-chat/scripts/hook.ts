@@ -128,7 +128,9 @@ if (import.meta.main) {
     }
     await main(host as Host, home)
   } catch {
-    console.error("topic-chat hook could not read its input or configuration. Check the installation in SKILL.md.")
+    console.error(
+      "topic-chat hook could not read its input or configuration. Check the installation in references/setup.md.",
+    )
     process.exitCode = 1
   }
 }

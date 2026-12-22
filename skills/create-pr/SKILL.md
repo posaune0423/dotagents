@@ -46,7 +46,7 @@ The reader has ten minutes and no context. Every sentence must save them time or
   - **Risk:** what breaks for whom, then `**Level:** Low|Medium|High` and how to back it out.
   - **Notes:** the concerns this repo's reviewers always check (from its AGENTS.md, CLAUDE.md, or CONTRIBUTING), known gaps, and follow-ups; `None` if there are none.
   - **Checklist:** replace the placeholder with the repo's own check commands (for example `bun run check` or `make test`).
-- Under roughly 300 words beyond the template. No marketing tone, no diff narration.
+- Keep only what the reviewer needs to judge the change. No marketing tone, no diff narration.
 
 Scripts check the template's headings and order; you check the contents against the actual diff.
 
