@@ -366,13 +366,13 @@ def iter_paragraphs_with_lines(
 # ---------------------------------------------------------------------------
 # 文分割
 # ---------------------------------------------------------------------------
-SENTENCE_SPLIT_RE = re.compile(r"[。！？\n]")
+SENTENCE_SPLIT_RE = re.compile(r"[。！？!?\n]")
 
 
 def split_sentences_with_lines(
     lines: list[tuple[int, str]], raw_lines_by_no: dict[int, str] | None = None
 ) -> list[tuple[int, str, str]]:
-    """行番号付きで文を分割する（。！？で分割、行内に複数文があれば同じ行番号を割り当てる）。
+    """行番号付きで文を分割する(。！？!?で分割、行内に複数文があれば同じ行番号を割り当てる)。
 
     マスク済みテキスト（見出し・表マスクやインラインコードスパンの空白置換済み）と
     原文（raw_lines_by_no）を同じオフセットで同時に切り出し、

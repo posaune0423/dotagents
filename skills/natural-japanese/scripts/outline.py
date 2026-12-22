@@ -36,6 +36,7 @@ from pathlib import Path
 
 from textcore import (
     NOUN_ENDING_POS,
+    SENTENCE_SPLIT_RE,
     TEMPLATE_HEADING_WORDS,
     _BLOCKQUOTE_RE,
     _CODE_FENCE_RE,
@@ -121,7 +122,7 @@ def build_outline(raw_text: str) -> list[dict]:
         ):
             pass  # 表はスキップ
         else:
-            m = re.search(r"[。！？]", first_line)
+            m = SENTENCE_SPLIT_RE.search(first_line)
             lead = first_line[: m.end()] if m else first_line
             lead = lead.strip()
             if lead:
