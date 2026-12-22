@@ -125,16 +125,108 @@ test("Codex anchored hunks retain the opening Markdown fence", () => {
   expect(replay("apply_patch", { command }, "codex")).toBeUndefined()
 })
 
-test("quoted heredoc bodies are corrected without modifying the shell command or literal examples", () => {
-  for (const header of ["git commit --file -", "gh pr create --base main --title '日本語 API（３）' --body-file -"]) {
+test("quoted heredoc bodies and PR titles are corrected without modifying the shell command or literal examples", () => {
+  for (const header of ["git commit --file -", "gh pr create --base main --title '表記の API（３）' --body-file -"]) {
     const command = `${header} <<'BODY'\n本文の説明 API（３ 件）。\n\n> 原文 API：４\n\n\x60$HOME\x60\nBODY`
     for (const host of ["claude", "codex"]) {
       expect(replay("Bash", { command }, host)?.updatedInput.command).toBe(
-        command.replace("本文の説明 API（３ 件）。", "本文の説明API(3件)。"),
+        command
+          .replace("表記の API（３）", "表記のAPI(3)")
+          .replace("本文の説明 API（３ 件）。", "本文の説明API(3件)。"),
       )
     }
-    expect(replay("Bash", { command: command.replace("<<'BODY'", "<<BODY") })).toBeUndefined()
-    expect(replay("Bash", { command: command + "\necho done" })).toBeUndefined()
+    const dynamic = command.replace("<<'BODY'", "<<BODY").replace(/ --title '[^']*'/, "")
+    expect(replay("Bash", { command: dynamic })).toBeUndefined()
+  }
+})
+
+test("Bash corrects message text wherever the publishing command appears", () => {
+  const wrong = "表記の API（３ 件）"
+  const right = "表記のAPI(3件)"
+  const templates = [
+    `git add -A && git commit -q -m "$(cat <<'EOF'\nTEXT\n\nCo-Authored-By: A <a@example.test>\nEOF\n)" 2>&1 | tail -1; git push`,
+    `just check > /dev/null 2>&1; git commit -q -F - <<'EOF' 2>&1 | grep -v x\nTEXT\nEOF\ngit log -1`,
+    `GIT_AUTHOR_NAME=A LEFTHOOK=0 git -c user.name=A commit -qam 'TEXT' -m 'TEXT'`,
+    `if true; then (gh pr edit 42 --title 'TEXT' --add-label x --body 'TEXT'); fi`,
+    `S=$(mktemp -d)\ncat > "$S/body.md" <<'EOF'\nTEXT\nEOF\ngh pr create --title 'fix: x' --body-file $S/body.md`,
+  ]
+  for (const template of templates) {
+    const command = template.replaceAll("TEXT", wrong)
+    const fixed = replay("Bash", { command })?.updatedInput.command
+    expect(fixed).toBe(template.replaceAll("TEXT", right))
+    expect(replay("Bash", { command: fixed })).toBeUndefined()
+  }
+  for (const command of [
+    `git commit -m "${wrong} $(date)"`,
+    `git commit --amend --no-edit && echo '${wrong}'`,
+    `gh pr comment 42 --body '${wrong}'`,
+    `cat > notes.txt <<'EOF'\ngit commit -m '${wrong}'\nEOF`,
+  ]) {
+    expect(replay("Bash", { command })).toBeUndefined()
+  }
+})
+
+test("Bash passes a corrected copy of an external body file only when no earlier command can change it", () => {
+  const source = "本文 API（３ 件）\n\n'引用'と`$HOME`。\n"
+  const scratch = mkdtempSync(join(tmpdir(), "dotagents-ja-scratch-"))
+  const body = join(scratch, "body file.md")
+  writeFileSync(body, source)
+  const inline = "--body '本文API(3件)\n\n'\\''引用'\\''と`$HOME`。\n'"
+  const edit = `gh pr edit 42 --body-file '${body}'`
+  try {
+    for (const host of ["claude", "codex"]) {
+      for (const [command, expected] of [
+        [edit, `gh pr edit 42 ${inline}`],
+        [`gh pr edit 42 --body-file='${body}'`, `gh pr edit 42 ${inline}`],
+        [`git push 2>&1 | tail -1; ${edit}`, `git push 2>&1 | tail -1; gh pr edit 42 ${inline}`],
+        [`S='${scratch}'; gh pr edit 42 -F "$S/body file.md"`, `S='${scratch}'; gh pr edit 42 ${inline}`],
+        [`cd '${scratch}' && gh pr edit 42 -F 'body file.md'`, `cd '${scratch}' && gh pr edit 42 ${inline}`],
+      ]) {
+        const fixed = replay("Bash", { command }, host)?.updatedInput.command
+        expect(fixed).toBe(expected)
+        expect(replay("Bash", { command: fixed }, host)).toBeUndefined()
+      }
+    }
+    for (const earlier of [
+      `cat /dev/null > '${body}'`,
+      `sed -i s/a/b/ '${body}'`,
+      `python3 build.py`,
+      `{ git log; } > "$OUT"`,
+      `git log > "$OUT"`,
+    ]) {
+      expect(replay("Bash", { command: `${earlier}; ${edit}` })).toBeUndefined()
+    }
+    for (const command of [
+      'gh pr edit 42 --body-file "$BODY_FILE"',
+      `S=/tmp; for S in '${scratch}'; do gh pr edit 42 -F "$S/body file.md"; done`,
+      `(cd '${scratch}'; true); gh pr edit 42 -F 'body file.md'`,
+      `git commit -m x -F '${body}'`,
+    ]) {
+      expect(replay("Bash", { command })).toBeUndefined()
+    }
+    expect(readFileSync(body, "utf8")).toBe(source)
+  } finally {
+    rmSync(scratch, { recursive: true })
+  }
+})
+
+test("Bash respects the opt-out of every repository the command enters", () => {
+  const other = mkdtempSync(join(tmpdir(), "dotagents-ja-other-"))
+  mkdirSync(join(other, ".git"))
+  const commands = [
+    `cd '${other}' && git commit -m '表記の API'`,
+    `git -C '${other}' commit -m '表記の API'`,
+    `git add -A; cd '${other}'; git commit -m '表記の API'`,
+  ]
+  try {
+    for (const command of commands) {
+      expect(replay("Bash", { command })?.updatedInput.command).toBe(command.replace("表記の API", "表記のAPI"))
+    }
+    writeFileSync(join(other, ".no-ja-typography"), "")
+    for (const command of commands) expect(replay("Bash", { command })).toBeUndefined()
+    expect(replay("Bash", { command: `cd "$UNKNOWN" && git commit -m '表記の API'` })).toBeUndefined()
+  } finally {
+    rmSync(other, { recursive: true })
   }
 })
 
@@ -150,12 +242,16 @@ test("Bash keeps the original input if formatting would introduce a protected te
   }
 })
 
-test("Bash delivers the corrected commit message and PR body on stdin", () => {
+test("Bash delivers the corrected commit message and PR body to git and gh", () => {
   const repo = join(cwd, "shell-replay")
   mkdirSync(repo)
   const bin = join(repo, "bin")
   mkdirSync(bin)
-  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$*" = "pr create --body-file -" ] || exit 1\ncat\n', { mode: 0o700 })
+  writeFileSync(
+    join(bin, "gh"),
+    '#!/bin/sh\ncase "$1 $2" in\n"pr create") [ "$3" = --body-file ] && [ "$4" = - ] && cat;;\n"pr edit") [ "$3" = 42 ] && [ "$4" = --body-file ] && cat "$5";;\n*) exit 1;;\nesac\n',
+    { mode: 0o700 },
+  )
   const env = {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
@@ -174,14 +270,27 @@ test("Bash delivers the corrected commit message and PR body on stdin", () => {
   run(["git", "init", "--quiet", "--template="])
   const body = "本文の説明 API（３ 件）。\n"
   const expected = "本文の説明API(3件)。\n"
-  for (const header of ["git commit --allow-empty -F -", "gh pr create --body-file -"]) {
-    const command = `${header} <<'BODY'\n${body}BODY`
-    const fixed = replay("Bash", { command }, "claude", { cwd: repo })?.updatedInput.command
-    expect(typeof fixed).toBe("string")
-    const stdout = run(["bash", "-c", fixed])
-    expect(
-      header.startsWith("git") ? run(["git", "show", "-s", "--format=%B", "HEAD"]).trimEnd() : stdout.trimEnd(),
-    ).toBe(expected.trimEnd())
+  writeFileSync(join(repo, "example.md"), existing)
+  const commands = [
+    `git add example.md && git commit -m "$(cat <<'BODY'\n${body}BODY\n)"`,
+    `gh pr create --body-file - <<'BODY'\n${body}BODY`,
+  ]
+  for (const host of ["claude", "codex"]) {
+    const commit = replay("Bash", { command: commands[0].replace("commit -m", "commit --allow-empty -m") }, host, {
+      cwd: repo,
+    })?.updatedInput.command
+    expect(typeof commit).toBe("string")
+    run(["bash", "-c", commit])
+    expect(run(["git", "show", "-s", "--format=%B", "HEAD"]).trimEnd()).toBe(expected.trimEnd())
+    const create = replay("Bash", { command: commands[1] }, host, { cwd: repo })?.updatedInput.command
+    expect(typeof create).toBe("string")
+    expect(run(["bash", "-c", create])).toBe(expected)
+    const bodyPath = join(cwd, "pending.md")
+    const editCommand = `set -e\nBODY_PATH='${bodyPath}'\ncat > "$BODY_PATH" <<'BODY'\n${body}BODY\ngh pr edit 42 --body-file "$BODY_PATH"`
+    const edit = replay("Bash", { command: editCommand }, host, { cwd: repo })?.updatedInput.command
+    expect(typeof edit).toBe("string")
+    expect(run(["bash", "-c", edit])).toBe(expected)
+    expect(readFileSync(join(repo, "example.md"), "utf8")).toBe(existing)
   }
 })
 

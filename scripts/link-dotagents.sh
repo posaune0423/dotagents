@@ -315,6 +315,17 @@ verify_links() {
 	check_link "${HOME}/.gemini/GEMINI.md" "/gemini/GEMINI.md" || rc=1
 	check_repo_bridge "${EXPECTED_ROOT}/claude/CLAUDE.md" "../codex/AGENTS.md" || rc=1
 	check_repo_bridge "${EXPECTED_ROOT}/gemini/GEMINI.md" "../codex/AGENTS.md" || rc=1
+	local typography_hook="${EXPECTED_ROOT}/claude/hooks/fix-ja-typography.ts"
+	if [[ -f "${typography_hook}" ]]; then
+		if ! bun "${typography_hook}" codex </dev/null >/dev/null 2>&1; then
+			echo "INVALID: Japanese typography hook cannot load from ${EXPECTED_ROOT}. Check Bun and run bun install --frozen-lockfile --ignore-scripts in that checkout." >&2
+			rc=1
+		fi
+		if ! command -v shfmt >/dev/null; then
+			echo "INVALID: Japanese typography Bash hook requires shfmt on PATH." >&2
+			rc=1
+		fi
+	fi
 
 	shopt -s nullglob
 	for f in "${EXPECTED_ROOT}/bots/skills"/*/SKILL.md; do

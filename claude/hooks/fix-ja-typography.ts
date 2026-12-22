@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fixTypography } from "../../scripts/ja-typography"
+import { fixBashTypography } from "../../scripts/ja-typography-bash"
 
 const maxSize = 256 * 1024
 const markdownPath = /\.(?:md|markdown)$/i
@@ -162,26 +163,11 @@ function codexPatch(cwd: string, command: string) {
   if (changed) return lines.join("\n")
 }
 
-const gitCommit = /^git commit (?:--allow-empty )?(?:-F |--file )-$/
-const prCreate =
-  /^gh pr create(?: (?:--base|--head) [\w./-]+| --title (?:'[^']*'|"[^"\\$`]*")| --draft)* --body-file -$/
-
 function bashBody(cwd: string, command: string, input: Record<string, unknown>) {
-  const literal = /^(.*) << ?'([A-Za-z_][A-Za-z0-9_]*)'\n([\s\S]*\n)\2\n?$/.exec(command)
-  if (!literal) return
-  const [header, delimiter, body] = literal.slice(1)
-  const commit = gitCommit.test(header)
-  if ((!commit && !prCreate.test(header)) || body.split("\n").includes(delimiter)) return
-  const fixed = fixTypography(body)
-  if (fixed === body || fixed.split("\n").includes(delimiter)) return
-  if (
-    commit &&
-    fixed.split("\n").some((line, index) => line.startsWith("#") && !body.split("\n")[index].startsWith("#"))
-  ) {
-    return
-  }
-  const bodyStart = command.indexOf("\n") + 1
-  const changed = command.slice(0, bodyStart) + fixed + command.slice(bodyStart + body.length)
+  const usable = (dir: string) =>
+    !!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && !optedOut(realpathSync(dir))
+  const changed = fixBashTypography(command, realpathSync(cwd), usable)
+  if (!changed) return
 
   // Other PreToolUse hooks see the original input. Keep it if the existing guard rejects the rewrite.
   const guard = Bun.spawnSync([process.execPath, join(import.meta.dirname, "block-protected-terms.ts")], {
