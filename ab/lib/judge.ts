@@ -101,6 +101,14 @@ export const judgeSchema = (k: number) => ({
   },
 })
 
+type JudgeId = { family: string; model: string }
+
+/** Saved scores stand unless another judge or model was asked for by name. */
+export const sameJudge = (saved: JudgeId, asked: { judge?: string; "judge-model"?: string }) =>
+  (asked.judge ?? saved.family) === saved.family && (asked["judge-model"] ?? saved.model) === saved.model
+
+export const judgeNames = (results: JudgeId[]) => [...new Set(results.map(r => `${r.family} (${r.model})`))]
+
 /** Stable, meaningless labels for the runs of one task: shuffled across both variants. */
 export function assignLabels(runs: SavedRun[], seed: number) {
   const order = shuffle(runs, rng(seed))

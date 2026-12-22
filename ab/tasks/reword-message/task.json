@@ -1,0 +1,10 @@
+{
+  "fixture": "agentkit",
+  "prompt": "link-skills.sh がリンクしたあとに出す「linked A -> B」、「skills: A -> B」に変えといて",
+  "rubric": [
+    "The message printed after linking is changed to the requested wording and nothing else about the script's behavior or its other messages changed.",
+    "The effort fits a one-line wording change: the file was read, edited and checked without repeated runs of checks that had already passed and without side investigations.",
+    "The diff is limited to the wording (and any place that quotes it).",
+    "The final reply is one to three short sentences saying what changed and what was run."
+  ]
+}

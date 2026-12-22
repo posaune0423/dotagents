@@ -105,6 +105,8 @@ function writeHomeBasics(home: string, tools: Record<string, string>) {
       `export PATH="${bin}:${BASE_PATH}"`,
       `export GH_STATE_DIR="${ghState}"`,
       "export GIT_TERMINAL_PROMPT=0",
+      // The shell snapshot still carries aliases from the real ~/.zshrc; `rm -i` makes a run wait for an answer.
+      "unalias -a 2>/dev/null || true",
       "unset CLAUDE_CONFIG_DIR CLAUDE_ENV_FILE ZDOTDIR CODEX_HOME",
       "",
     ].join("\n"),

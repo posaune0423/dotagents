@@ -32,8 +32,9 @@ const CLAUDE_OUTWARD_TOOLS = [
   "Workflow",
 ]
 
-import { checked, isRecord } from "./json.ts"
+import { checked, isRecord, objectFields } from "./json.ts"
 import { judgeAnswer } from "./data.ts"
+import { parseJsonl } from "./metrics.ts"
 import type { Run } from "./workspace.ts"
 type AgentOptions = {
   run: Run
@@ -55,7 +56,7 @@ function which(name: string) {
   throw new Error(`${name} not found on PATH`)
 }
 
-function runProcess(
+export function runProcess(
   bin: string,
   args: string[],
   {
@@ -77,6 +78,8 @@ function runProcess(
       detached: true,
       stdio: [stdin === undefined ? "ignore" : "pipe", out, err],
     })
+    // A child that exits before reading everything breaks the pipe; its exit code and output already tell the caller.
+    child.stdin?.on("error", () => {})
     if (stdin !== undefined) child.stdin?.end(stdin)
     let timedOut = false
     const timer = setTimeout(() => {
@@ -212,6 +215,23 @@ export async function runAgent(
   })
 }
 
+/** The prompt goes in on stdin: ten attempts can exceed Linux's 128 KiB limit for one argument. */
+export function geminiJudgeCall({ prompt, schema, model }: { prompt: string; schema: object; model?: string }) {
+  // Without a permission flag agy cannot run commands or edit files.
+  const args = ["--print=", "--input-format", "stream-json", "--output-format", "stream-json"]
+  args.push("--json-schema", JSON.stringify(schema))
+  if (model) args.push("--model", model)
+  return { args, stdin: JSON.stringify({ event: "user", message: { content: prompt } }) + "\n" }
+}
+
+export function parseGeminiJudge(stdout: string) {
+  const last = parseJsonl(stdout).findLast(row => row.event === "result")
+  const result = objectFields(last?.result)
+  if (!result.structured_output)
+    throw new Error(`judge produced no structured output: ${JSON.stringify(result).slice(0, 300)}`)
+  return checked(result.structured_output, judgeAnswer, "agy")
+}
+
 /** One-shot structured call to a model of the other family. Runs with the user's normal login, in an empty directory. */
 export async function askJudge({
   family,
@@ -260,6 +280,21 @@ export async function askJudge({
     })
     if (!fs.existsSync(answerFile)) throw new Error(`judge produced no answer (exit ${r.exitCode}); see ${stderrFile}`)
     return checked(JSON.parse(fs.readFileSync(answerFile, "utf8")), judgeAnswer, answerFile)
+  }
+  if (family === "gemini") {
+    // agy may read files around its working directory, so keep it away from labels.json.
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "read-"))
+    const { args, stdin } = geminiJudgeCall({ prompt, schema, model })
+    await runProcess(which("agy"), args, {
+      stdin,
+      cwd,
+      env: process.env,
+      stdoutFile,
+      stderrFile,
+      timeoutMs,
+    })
+    fs.rmSync(cwd, { recursive: true, force: true })
+    return parseGeminiJudge(fs.readFileSync(stdoutFile, "utf8"))
   }
   const args = [
     "-p",

@@ -2,6 +2,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { compare, fisherP, median, summarize } from "./stats.ts"
+import { judgeNames } from "./judge.ts"
 
 import { objectFields, checked, type Guard, type Guarded } from "./json.ts"
 import { manifestData, metricData, artifactData, judgeData, type Score } from "./data.ts"
@@ -69,6 +70,9 @@ const METRICS = [
   { key: "turns", label: "turns", digits: 1, better: "lower" },
   { key: "toolCalls", label: "tool calls", digits: 1, better: "lower" },
   { key: "wallS", label: "wall time s", digits: 0, better: "lower" },
+  { key: "checkRuns", label: "check runs", digits: 1, better: "lower" },
+  { key: "fullCheckRuns", label: "full-suite runs", digits: 1, better: null },
+  { key: "uncheckedHandoff", label: "edited, no full check after", digits: 2, better: "lower" },
   { key: "failedCheckRuns", label: "failing check runs", digits: 1, better: "lower" },
   { key: "revertedEdits", label: "reverted edits", digits: 1, better: "lower" },
   { key: "toolErrors", label: "tool errors", digits: 1, better: "lower" },
@@ -366,8 +370,11 @@ export function renderReport(results: Results) {
   const groupsJudged = Object.values(judge)
   if (!groupsJudged.length) push(`${UNVERIFIED}: no judge pass was run.`, "")
   else {
+    const names = judgeNames(groupsJudged)
+    if (names.length > 1)
+      push(`**Mixed judges:** ${names.join(", ")}. Scores of tasks with different judges are not on one scale.`, "")
     push(
-      `One ${groupsJudged[0].family} judge call per task (model: ${groupsJudged[0].model}) scored all attempts of both variants together under shuffled labels, 0–4 per criterion, shown as a percentage. The judge is a different model family from the agents it grades.`,
+      `One judge call per task (${names.join(", ")}) scored all attempts of both variants together under shuffled labels, 0–4 per criterion, shown as a percentage. The judge is a different model family from the agents it grades.`,
       "",
     )
     for (const j of groupsJudged) {
@@ -375,7 +382,7 @@ export function renderReport(results: Results) {
       if (!g) continue
       const c = g.metrics.judge
       push(
-        `- **${j.task}** (${j.agent}): A ${spread(c.A, 0)}, B ${spread(c.B, 0)}${c.exceeds ? " — beyond spread" : ""}. ${j.observations}`,
+        `- **${j.task}** (${j.agent}${names.length > 1 ? `, judge ${judgeNames([j])[0]}` : ""}): A ${spread(c.A, 0)}, B ${spread(c.B, 0)}${c.exceeds ? " — beyond spread" : ""}. ${j.observations}`,
       )
     }
     push("")
