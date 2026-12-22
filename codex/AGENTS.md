@@ -9,7 +9,7 @@
 
 ## Japanese Typography
 
-- In Japanese prose, use half-width symbols (`()`, `&`, `*`, `%`, `:`, etc.) and digits (`0-9`); never use full-width equivalents (`（）`, `＆`, `＊`, `％`, `：`, `０-９`). Leave code, paths, command examples, and verbatim quotes as they are.
+- In Japanese prose, use half-width symbols (`()`, `&`, `*`, `%`, `:`, etc.) and digits (`0-9`); never use full-width equivalents (`（）`, `＆`, `＊`, `％`, `：`, `０-９`). Leave code, paths, command examples, verbatim quotes, and sentence-ending `！`/`？` prescribed by `asuma-work-voice` as they are.
 - Do not put spaces between Japanese text and embedded English words or numbers (write `Codexの上限` and `3件`, not `Codex の上限` or `3 件`).
 
 ## Skills and subagents
