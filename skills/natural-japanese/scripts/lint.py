@@ -23,7 +23,7 @@
 実装メモ:
     - sudachipy の Tokenizer 生成（辞書ロード）は重いので、プロセス内で
       一度だけ生成し使い回す（lazy シングルトン、textcore.get_tokenizer）。
-    - 文分割は「。」「！」「？」「\\n」を区切りとする簡易実装（textcore.split_sentences_with_lines）。
+    - 文分割は「。」「！」「？」「!」「?」「\\n」を区切りとする簡易実装(textcore.split_sentences_with_lines)。
       厳密な文境界解析ではないが、決定的検出のプロトタイプとしてはこれで十分。
     - sudachi トークナイザ初期化・Markdown構造マスク・文分割・ファイル読み込みなどの
       共有基盤は textcore.py にある（scripts/outline.py, scripts/terms.py と共用）。
