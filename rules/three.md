@@ -12,7 +12,7 @@ R3F（React Three Fiber）実装時の描画・パフォーマンス指針。
 - Canvasは既定で省電力化: `<Canvas frameloop="demand" dpr={[1,1.5]}>`
 - 常時アニメが必要な時のみ `frameloop="always"` を使う
 - 重い内容は `<Suspense fallback={null}>` で包む（読み込み中にキャンバス全体をブロックしないため）
-- Dev時のみ `<Perf />`, `<AdaptiveDpr />`, `<AdaptiveEvents />` を使い、Prodではオフ
+- `<Perf />`はDev時のみ使い、Prodではオフ
 
 ## 2. invalidate とコントロール
 

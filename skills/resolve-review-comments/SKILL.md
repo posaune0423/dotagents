@@ -8,7 +8,7 @@ description: Collects PR review comments and unresolved threads, applies minimal
 ## Goals
 
 - **Gather** PR **review comments/threads** and fix what you can with minimal changes
-- **Resolve** review threads that have been addressed so there are no unresolved threads left
+- **Resolve** review threads that have been addressed so that only threads deferred to the user stay open
 - Confirm **CI is green** after your changes
 
 ## Prerequisites
@@ -83,7 +83,9 @@ gh api graphql -f query='mutation($thread:ID!){
 
 If there are several, repeat the above (or loop in the shell).
 
-### 6) Confirm there are zero unresolved threads
+### 6) Confirm that only deferred threads remain
+
+The count must equal the number of threads you deferred to the user in step 3.
 
 ```bash
 gh api graphql -f query='

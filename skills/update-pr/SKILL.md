@@ -8,9 +8,7 @@ description: >-
 
 # Update Pull Request
 
-The current branch is $`git branch --show-current`.
-
-**Existing PR:** $`gh pr view --json number,title,url --jq '"#\(.number): \(.title) - \(.url)"' 2>/dev/null || echo "None"`
+Start with `git status --short`, `git branch --show-current`, and `gh pr view --json number,title,url`.
 
 Set `CREATE_PR_SKILL_DIR` to the absolute directory of the sibling `create-pr` skill (adjacent to the loaded copy of this `SKILL.md`), keeping the working directory in the target repository. Do not assume the repository has `.agents/skills/`.
 
@@ -40,7 +38,7 @@ gh pr diff <PR_NUMBER>
 3. Load the [commit-style](../commit-style/SKILL.md) skill, commit fixes using Conventional Commits, and push:
 
 ```bash
-git add -u
+git add -- <file1> <file2>  # only the files this fix changed
 git commit -m "fix(<scope>): <brief description>"
 git push
 ```
@@ -92,7 +90,7 @@ Note: Keep commands CI-safe and avoid interactive `gh` prompts. Ensure `GH_TOKEN
 
 ## Phase 4: Merge and cleanup (if the user wants to merge)
 
-Once CI passes and the PR is approved (or the user asks to merge), confirm with the user, then:
+Merge only after CI is green, the PR is approved, and the user confirms:
 
 ```bash
 gh pr merge --merge --delete-branch
