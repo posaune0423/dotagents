@@ -7,23 +7,9 @@ description: Handle specialist explanations, source-backed research, target-spec
 
 Use this skill when a plausible general answer would be insufficient because the task depends on current sources, a named entity or repository, causal evidence, or the user's actual constraints. Keep the main conversation and final judgment with the main agent.
 
-## First decide whether this applies
+## Frame the request
 
-Do not load this skill for casual everyday questions, lightweight brainstorming, or implementation work already covered by the development, debugging, and testing workflows. A concise direct answer remains appropriate when its accuracy does not depend on specialist, current, target-specific, or user-specific evidence.
-
-When it does apply, normalize the request before answering:
-
-```text
-mode: direct | research | causal-diagnosis | decision-advice
-goal:
-deliverable:
-scope:
-freshness:
-stakes:
-available_evidence:
-assumptions:
-missing_decision_changing_context:
-```
+Choose one mode (direct, research, causal diagnosis, or decision advice). Work out the goal, the scope, how current the evidence must be, the stakes, and any missing context that would change the decision.
 
 Retrieve discoverable context from the permitted source of truth before asking. Ask one concise question only when its answer would materially change the conclusion, scope, or authorized action. State low-risk assumptions rather than blocking on them.
 

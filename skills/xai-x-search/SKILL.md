@@ -12,12 +12,6 @@ metadata:
 
 General-purpose research skill that uses xAI Responses API + `x_search` directly. It is not limited to article writing tasks; it quickly collects “key points + evidence URLs” for any topic.
 
-## When To Use
-
-- You need to quickly check the latest discussions or primary information on X.
-- You want to run cross-domain research on new features, competitors, spec changes, or trends.
-- You need to save research logs (`json/txt/md`) for follow-up work.
-
 ## Input
 
 - The topic to investigate (one sentence is enough).

@@ -185,7 +185,7 @@ just unlink-bot-skills --bot '<bot id>'
 
 `--bot` を省略すると宣言内の全 bot が対象です。`verify-bot-skills` は宣言内のリンクや hook 設定の差分を読み取り専用で検出します。bot や skill を宣言から削除する場合は、既存の宣言で解除してから編集し、残す skill を再適用します。
 
-bot 家の `skills/<name>` からメインチェックアウトの `bots/skills/<name>` にリンクします。全体配布の `skills/` と他のプロジェクトにはリンクしません。hook を持つスキルは同じディレクトリの `scripts/install.ts` から `planHooks` を提供します。topic-chat の各ホストでの信頼設定は [topic-chat の手順](bots/skills/topic-chat/SKILL.md#導入と解除)を参照してください。
+bot 家の `skills/<name>` からメインチェックアウトの `bots/skills/<name>` にリンクします。全体配布の `skills/` と他のプロジェクトにはリンクしません。hook を持つスキルは同じディレクトリの `scripts/install.ts` から `planHooks` を提供します。topic-chat の各ホストでの信頼設定は [topic-chat の手順](bots/skills/topic-chat/references/setup.md)を参照してください。
 
 ### Claude Code on the web
 
