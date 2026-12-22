@@ -7,6 +7,11 @@
 - Local test, lint, format, type check, and build runs, file reads, and `git status`, `git diff`, and `git log` need no per-step confirmation.
 - After changing anything visual, such as a UI, slides, a diagram, or an image, respond so a human can check the difference at a glance. Show before and after images (screenshots or exported images) side by side, and list what changed where, from what to what. When a before image is not available, show the after image with a path or URL to check it, and say so.
 
+## Japanese Typography
+
+- In Japanese prose, use half-width symbols (`()`, `&`, `*`, `%`, `:`, etc.) and digits (`0-9`); never use full-width equivalents (`（）`, `＆`, `＊`, `％`, `：`, `０-９`). Leave code, paths, command examples, and verbatim quotes as they are.
+- Do not put spaces between Japanese text and embedded English words or numbers (write `Codexの上限` and `3件`, not `Codex の上限` or `3 件`).
+
 ## Skills and subagents
 
 - **pstack-orca**: Where installed, use `poteto-mode` to choose the playbook or skill for development, design, and complex investigation (not for every task). Read `skills/<name>/SKILL.md` in the plugin when you cannot invoke a skill directly. Use pstack-orca when it overlaps with your own skills, while repository- or user-specific skills (such as PR creation) still win.

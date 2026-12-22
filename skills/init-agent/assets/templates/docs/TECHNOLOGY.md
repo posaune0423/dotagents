@@ -9,12 +9,12 @@
 
 ## 開発環境とcommand
 
-| 目的           | Command |
-| -------------- | ------- |
-| 依存の install |         |
-| 開発server     |         |
-| Test           |         |
-| Lint / format  |         |
+| 目的          | Command |
+| ------------- | ------- |
+| 依存のinstall |         |
+| 開発server    |         |
+| Test          |         |
+| Lint / format |         |
 
 ## 外部service
 
