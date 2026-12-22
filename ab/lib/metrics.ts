@@ -34,7 +34,7 @@ type Metrics = {
 }
 // A check counts only where a shell would run it: at the start of a command, not in an argument, a quote or a heredoc.
 // A loop body counts once, because the transcript does not say how often it ran.
-const COMMAND_START = String.raw`(?:^|[;&|({\n]|\b(?:do|then|else|time|command|env)\s)\s*(?:[A-Z_]+=\S*\s+)*`
+const COMMAND_START = String.raw`(?:^|[;&|({\n]|\b(?:if|elif|while|until|do|then|else|time|command|env)\s|!\s)\s*(?:[A-Z_]+=\S*\s+)*`
 const CHECK_RUN = new RegExp(
   COMMAND_START +
     String.raw`(?:just\s+(check|lint|fmt-check|verify)\b|shellcheck\s|shfmt\s+-d\b|(?:(?:ba|z)?sh\s+)?[^\s;&|]*\.check\.sh\b|(?:bun|npm|pnpm)\s+(?:run\s+)?(?:check|lint|test)\b|zsh\s+-n\b)`,
@@ -129,7 +129,10 @@ const newState = (): MetricState => ({
   fullCheckSinceEdit: false,
 })
 
-/** Blank out heredoc bodies and quoted text, keeping every offset. */
+/**
+ * Blank out heredoc bodies and quoted text, keeping every offset. What a shell would still run stays:
+ * the script of `sh -c '...'` and a `$(...)` inside double quotes.
+ */
 export function executedText(command: string) {
   const blank = (text: string) => text.replace(/[^\n]/g, " ").replace(/\n/g, " ")
   return command
@@ -137,7 +140,15 @@ export function executedText(command: string) {
       /(<<-?\s*(['"]?)(\w+)\2[^\n]*)(\n[\s\S]*?\n\s*\3(?=\n|$))/g,
       (_, head: string, _q, _tag, body: string) => head + blank(body).slice(0, -1) + "\n",
     )
-    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, blank)
+    .replace(
+      /(\b(?:ba|z)?sh\s+-\w*c\s+)('[^']*'|"(?:\\.|[^"\\])*")|'[^']*'|"(?:\\.|[^"\\])*"/g,
+      (all: string, shell?: string, script?: string) =>
+        shell && script
+          ? `${shell}(${script.slice(1, -1)})`
+          : all.startsWith('"')
+            ? all.replace(/(\$\([^()]*\))|[^\n$]|\$|\n/g, (ch, kept?: string) => kept ?? blank(ch))
+            : blank(all),
+    )
 }
 
 function noteEdit(state: MetricState) {

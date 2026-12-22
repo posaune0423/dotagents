@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { runAgent } from "./lib/agents.ts"
-import { judgeGroup } from "./lib/judge.ts"
+import { judgeGroup, sameJudge } from "./lib/judge.ts"
 import { claudeMetrics, codexMetrics, parseChecks, parseJsonl } from "./lib/metrics.ts"
 import { loadResults, renderDigest, renderReport } from "./lib/report.ts"
 import { rng } from "./lib/stats.ts"
@@ -170,14 +170,16 @@ async function runJudge(out: string, opts: Options) {
   for (const agent of manifest.agents) {
     for (const task of tasks) {
       const runs = results.runs.filter(r => r.agent === agent && r.task === task.id && r.metrics.valid)
-      // A group is judged once over all its runs; when a resume added runs, judge it again.
+      // A group is judged once over all its runs; when a resume added runs or another judge is asked for, judge it again.
       const dir = path.join(out, "judge", `${task.id}__${agent}`)
       const labels = path.join(dir, "labels.json")
       const judged =
         fs.existsSync(path.join(dir, "result.json")) && fs.existsSync(labels)
           ? Object.values(checked(JSON.parse(fs.readFileSync(labels, "utf8")), record(string), labels))
           : []
-      const same = judged.length === runs.length && runs.every(r => judged.includes(r.id))
+      const saved = results.judge[`${task.id}__${agent}`]
+      const same =
+        saved && sameJudge(saved, opts) && judged.length === runs.length && runs.every(r => judged.includes(r.id))
       if (runs.length && !same) {
         fs.rmSync(dir, { recursive: true, force: true })
         groups.push({ agent, task, runs })

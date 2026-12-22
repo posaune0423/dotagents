@@ -56,7 +56,7 @@ function which(name: string) {
   throw new Error(`${name} not found on PATH`)
 }
 
-function runProcess(
+export function runProcess(
   bin: string,
   args: string[],
   {
@@ -78,6 +78,8 @@ function runProcess(
       detached: true,
       stdio: [stdin === undefined ? "ignore" : "pipe", out, err],
     })
+    // A child that exits before reading everything breaks the pipe; its exit code and output already tell the caller.
+    child.stdin?.on("error", () => {})
     if (stdin !== undefined) child.stdin?.end(stdin)
     let timedOut = false
     const timer = setTimeout(() => {

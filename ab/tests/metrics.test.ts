@@ -121,6 +121,11 @@ test("claude: check counts follow executed checks, not text that mentions them",
   assert.deepEqual(run("bash scripts/checks/a.check.sh && shellcheck a.sh && just check"), [3, 1, 0])
   assert.deepEqual(run("for i in 1 2; do just check; done"), [1, 1, 0])
   assert.deepEqual(run("HOME=/tmp/h ./scripts/checks/a.check.sh | tail -1"), [1, 0, 1])
+  // Conditions, shell strings and command substitutions run what they hold.
+  assert.deepEqual(run("if ! just check; then :; fi"), [1, 1, 0])
+  assert.deepEqual(run("while just lint; do :; done"), [1, 0, 1])
+  assert.deepEqual(run("bash -lc 'cd x && just check'"), [1, 1, 0])
+  assert.deepEqual(run('out="$(just check)"; echo "ran just check: $out"'), [1, 1, 0])
   // Reading, quoting or writing the words runs nothing.
   assert.deepEqual(run("grep -n 'just check' AGENTS.md; cat scripts/checks/a.check.sh"), [0, 0, 1])
   assert.deepEqual(run("cat > note.md <<'E'\nRun\njust check\nE"), [0, 0, 1])
