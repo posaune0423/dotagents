@@ -149,7 +149,7 @@ reporter: process.env.CI
 
 ### Shard × Browser Matrix(複数ブラウザ並列)
 
-複数ブラウザ × 複数shardで組み合わせて実行する場合、`matrix` 軸を2つ持つ:
+複数ブラウザ × 複数shardで組み合わせて実行する場合、`matrix`軸を2つ持つ:
 
 ```yaml
 jobs:
@@ -176,7 +176,7 @@ jobs:
           retention-days: 1
 ```
 
-mergeジョブで全blobを1つのHTMLに統合。ブラウザ × shardでartifact名が `blob-chromium-0` / `blob-firefox-1` ... のように変わるので、patternは `blob-*` にする:
+mergeジョブで全blobを1つのHTMLに統合。ブラウザ × shardでartifact名が`blob-chromium-0` / `blob-firefox-1` ... のように変わるので、patternは`blob-*`にする:
 
 ```yaml
 merge-reports:
@@ -201,7 +201,7 @@ merge-reports:
         retention-days: 14
 ```
 
-job数は `browsers × shards` 倍になるので組み合わせ数に注意(3 × 4 = 12ジョブ)。`fail-fast: false` で1ジョブ失敗時に他を止めない。`workers: 1` は **shard内** の並列度(shard自体が既に並列なのでCIでは1で良い、ローカル開発は `undefined` でauto)。
+job数は`browsers × shards`倍になるので組み合わせ数に注意(3 × 4 = 12ジョブ)。`fail-fast: false`で1ジョブ失敗時に他を止めない。`workers: 1`は**shard内** の並列度(shard自体が既に並列なのでCIでは1で良い、ローカル開発は`undefined`でauto)。
 
 ### Retry戦略
 
@@ -236,7 +236,7 @@ test.describe("payment flow", () => {
 | `'retain-on-failure'` | 失敗時に保持   | 失敗を1発で確実に捕まえたい場合。retryなしの環境で有用  |
 | `'off'`               | 取得なし       | 大規模suiteでartifact容量を節約                         |
 
-選択基準: **retryを1回以上設定するなら `on-first-retry`**(初回失敗 → リトライ時にトレース、サイズ ½)。**retryなしor 1回失敗を即座に見たいなら `retain-on-failure`**。要件「failure のみ」と言われたら通常 `retain-on-failure` を指す。
+選択基準: **retryを1回以上設定するなら`on-first-retry`**(初回失敗 → リトライ時にトレース、サイズ ½)。**retryなしor 1回失敗を即座に見たいなら`retain-on-failure`**。要件「failure のみ」と言われたら通常`retain-on-failure`を指す。
 
 ### Browser別の条件付きテスト
 
@@ -271,7 +271,7 @@ test.describe("payment flow", () => {
 })
 ```
 
-`browserName` は `chromium` / `firefox` / `webkit` の3値。tagを使ったCLI絞り込み (`--grep @chromium-only`) と組み合わせるとCI設定の柔軟性が上がる。
+`browserName`は`chromium` / `firefox` / `webkit`の3値。tagを使ったCLI絞り込み (`--grep @chromium-only`) と組み合わせるとCI設定の柔軟性が上がる。
 
 ### Flaky検出運用
 
@@ -283,7 +283,7 @@ reporter: process.env.CI
   : [['html']],
 ```
 
-`results.json` には各テストの `status` / `retries` / `duration` が入る。後段で抽出:
+`results.json`には各テストの`status` / `retries` / `duration`が入る。後段で抽出:
 
 ```bash
 # retry > 0 で最終 pass = flaky 候補
@@ -291,11 +291,11 @@ jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status ==
   test-results/results.json
 ```
 
-GitHub Actionsでartifact保存し、別ジョブで集計 → 過去N回分の傾向をtrackする運用が定番。厳格なCIではPlaywright configに `failOnFlakyTests: !!process.env.CI` を設定するか、CLIで `--fail-on-flaky-tests` を渡す。
+GitHub Actionsでartifact保存し、別ジョブで集計 → 過去N回分の傾向をtrackする運用が定番。厳格なCIではPlaywright configに`failOnFlakyTests: !!process.env.CI`を設定するか、CLIで`--fail-on-flaky-tests`を渡す。
 
 ## 鉄則: 固定waitを使わない
 
-Playwrightは要素がアクション可能になるまで自動で待機する。`waitForTimeout()` は禁止。
+Playwrightは要素がアクション可能になるまで自動で待機する。`waitForTimeout()`は禁止。
 
 ```ts
 // BAD
@@ -316,7 +316,7 @@ expect(await page.getByText("Success").isVisible()).toBe(true)
 
 | 形式                                                                      | 挙動                                    |
 | ------------------------------------------------------------------------- | --------------------------------------- |
-| `expect(locator).toBeVisible()` / `toHaveText(...)` 等                    | **auto-retryあり**(既定5s)。これを使う  |
+| `expect(locator).toBeVisible()` / `toHaveText(...)`等                     | **auto-retryあり**(既定5s)。これを使う  |
 | `await locator.isVisible()` / `innerText()` / `count()` / `textContent()` | **1発読み取り、retryなし**。flakyの温床 |
 
 flakyなら高確率でone-shot APIをweb-first assertionに置換できる:
@@ -339,7 +339,7 @@ await page.waitForResponse("**/api/data") // API レスポンス待ち
 
 ## ネットワークトリガー
 
-**アクションの前に** Promiseをセットアップする:
+**アクションの前に**Promiseをセットアップする:
 
 ```ts
 const responsePromise = page.waitForResponse("**/api/users")
@@ -353,16 +353,16 @@ const responsePromise = page.waitForResponse(
 )
 ```
 
-**`waitForResponse` が永久待機する罠**: 対象APIがそもそも呼ばれない(SPAで全データを初期bundleに持つ、cache hitでskipする 等)ケースではtimeoutまで止まる。**fallback順位**:
+**`waitForResponse`が永久待機する罠**: 対象APIがそもそも呼ばれない(SPAで全データを初期bundleに持つ、cache hitでskipする 等)ケースではtimeoutまで止まる。**fallback順位**:
 
-1. まず `waitForResponse` が必須かを判定(API呼出しが副作用の確定タイミングなら必要)
-2. APIが呼ばれないなら **web-first assertion単独** で十分(`await expect(page.getByTestId('result')).toBeVisible()`)
-3. timeoutを短く制限したい場合は `{ timeout: 5_000 }` を渡す
-4. 任意レスポンスをカウントしたい場合は `page.on('response', ...)` でlistener化(waitForではなくevent集計)
+1. まず`waitForResponse`が必須かを判定(API呼出しが副作用の確定タイミングなら必要)
+2. APIが呼ばれないなら**web-first assertion単独** で十分(`await expect(page.getByTestId('result')).toBeVisible()`)
+3. timeoutを短く制限したい場合は`{ timeout: 5_000 }`を渡す
+4. 任意レスポンスをカウントしたい場合は`page.on('response', ...)`でlistener化(waitForではなくevent集計)
 
 ### APIモック
 
-`page.route()` は `page.goto()` の**前に**登録する:
+`page.route()`は`page.goto()`の**前に**登録する:
 
 ```ts
 await page.route("**/api/items", route =>
@@ -437,7 +437,7 @@ expect(body.id).toBeDefined()
 
 ### Contextレベルのルーティング
 
-全ページに共通のモックを適用する場合は `context.route()` を使う:
+全ページに共通のモックを適用する場合は`context.route()`を使う:
 
 ```ts
 test("context-level mock", async ({ context, page }) => {
@@ -464,7 +464,7 @@ await page.locator("#source").dragTo(page.locator("#target"))
 
 ### DnDライブラリ (react-dnd, dnd-kit, SortableJS)
 
-ポインターイベントベースのライブラリは `dragTo` が動かないことが多い:
+ポインターイベントベースのライブラリは`dragTo`が動かないことが多い:
 
 ```ts
 async function dragAndDrop(page: Page, source: Locator, target: Locator) {
@@ -478,13 +478,13 @@ async function dragAndDrop(page: Page, source: Locator, target: Locator) {
 }
 ```
 
-- `{ steps: 10 }` で中間の `pointermove`/`dragover` イベントを生成
-- `DataTransfer` を使うライブラリは `page.evaluate()` で合成イベントが必要な場合あり
+- `{ steps: 10 }`で中間の`pointermove`/`dragover`イベントを生成
+- `DataTransfer`を使うライブラリは`page.evaluate()`で合成イベントが必要な場合あり
 - アニメーションではなく最終状態(要素の順序・位置)をアサートする
 
 ## モーダル / Dialogの扱い
 
-モーダルは `getByRole('dialog')` でスコープして内部要素を引く。閉じ確認は `toBeHidden()`:
+モーダルは`getByRole('dialog')`でスコープして内部要素を引く。閉じ確認は`toBeHidden()`:
 
 ```ts
 // 開く
@@ -505,7 +505,7 @@ await expect(
 ).toBeVisible()
 ```
 
-`role="alertdialog"` は警告系ダイアログ(削除確認など)で `getByRole('alertdialog')` を使う。
+`role="alertdialog"`は警告系ダイアログ(削除確認など)で`getByRole('alertdialog')`を使う。
 
 ## 認証の再利用
 

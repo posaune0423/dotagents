@@ -16,7 +16,7 @@ const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u
 const japanese = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}々ー]"
 const japaneseCharacter = new RegExp(japanese, "u")
 const space = new RegExp(
-  `(?<=${japanese})[ \u3000]+(?=[A-Za-z0-9０-９])|(?<=[A-Za-z0-9０-９])[ \u3000]+(?=${japanese})`,
+  `(?<=${japanese})[ \u3000]+(?=[A-Za-z0-9Ａ-Ｚａ-ｚ０-９])|(?<=[A-Za-z0-9Ａ-Ｚａ-ｚ０-９])[ \u3000]+(?=${japanese})`,
   "gu",
 )
 const wide = /[！-／０-９：-＠［-｀｛-～]/g
@@ -33,16 +33,38 @@ const command =
 type Range = { start: number; end: number }
 type Replacement = Range & { value: string }
 
+/** The character next to a neighboring inline node, or "" when its spacing must stay. */
+function inlineEdge(node: Nodes | undefined, side: "first" | "last"): string {
+  if (!node) return ""
+  switch (node.type) {
+    case "text":
+    case "inlineCode": {
+      const chars = [...node.value]
+      const edge = (side === "first" ? chars[0] : chars.at(-1)) ?? ""
+      // Code such as `--flag` or `run()` is embedded English even when its edge is a symbol.
+      return node.type === "inlineCode" && edge && !japaneseCharacter.test(edge) ? "A" : edge
+    }
+    case "strong":
+    case "emphasis":
+    case "delete":
+    case "link":
+    case "linkReference":
+      return inlineEdge(side === "first" ? node.children[0] : node.children.at(-1), side)
+    default:
+      return ""
+  }
+}
+
 function textRanges(tree: ReturnType<typeof parse>, source: string) {
-  const text: Range[] = []
+  const text: (Range & { left: string; right: string })[] = []
   const exclusions: Range[] = []
   const bom = Number(source.startsWith("\uFEFF"))
-  function visit(node: Nodes) {
+  function visit(node: Nodes, left = "", right = "") {
     const point = node.position
     if (point?.start.offset === undefined || point.end.offset === undefined) return
     const start = point.start.offset + bom
     const end = point.end.offset + bom
-    if (node.type === "text") text.push({ start, end })
+    if (node.type === "text") text.push({ start, end, left, right })
     if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
       const raw = source.slice(start, end)
       for (const match of raw.matchAll(quoted)) {
@@ -62,7 +84,16 @@ function textRanges(tree: ReturnType<typeof parse>, source: string) {
       node.type === "strong" ||
       node.type === "delete"
     ) {
-      for (const child of node.children) visit(child)
+      const children: Nodes[] = node.children
+      for (const [index, child] of children.entries()) {
+        const before = children[index - 1]
+        const after = children[index + 1]
+        visit(
+          child,
+          before?.position?.end.offset === child.position?.start.offset ? inlineEdge(before, "last") : "",
+          after?.position?.start.offset === child.position?.end.offset ? inlineEdge(after, "first") : "",
+        )
+      }
     }
   }
   visit(tree)
@@ -110,7 +141,7 @@ export function fixTypography(source: string, editable: readonly Range[] = [{ st
   if (!text.some(({ start, end }) => kana.test(source.slice(start, end)))) return source
 
   const replacements: Replacement[] = []
-  for (const { start, end } of text) {
+  for (const { start, end, left, right } of text) {
     for (const line of source.slice(start, end).matchAll(/[^\r\n]+/g)) {
       const lineStart = start + line.index
       const lineEnd = lineStart + line[0].length
@@ -132,12 +163,14 @@ export function fixTypography(source: string, editable: readonly Range[] = [{ st
       let cursor = lineStart
       for (const excluded of protectedRanges) {
         if (cursor < excluded.start) {
-          const plain = source.slice(cursor, excluded.start)
+          const prefix = cursor === start ? left : ""
+          const suffix = excluded.start === end ? right : ""
+          const plain = prefix + source.slice(cursor, excluded.start) + suffix
           for (const range of editable) {
             const from = Math.max(cursor, range.start)
             const to = Math.min(excluded.start, range.end)
             if (from < to) {
-              const value = normalize(plain, from - cursor, to - cursor)
+              const value = normalize(plain, from - cursor + prefix.length, to - cursor + prefix.length)
               if (value !== source.slice(from, to)) replacements.push({ start: from, end: to, value })
             }
           }

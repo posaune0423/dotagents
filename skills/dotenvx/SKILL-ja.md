@@ -60,7 +60,7 @@ dotenvx run -- node index.js
 - `dotenvx encrypt` 実行で公開鍵/秘密鍵ペアを生成
 - `DOTENV_PUBLIC_KEY`: .envファイル内に保存(暗号化用)
 - `DOTENV_PRIVATE_KEY`: ローカル環境またはCIに設定(復号化用)
-- 環境別: `DOTENV_PRIVATE_KEY_PRODUCTION` で自動判定
+- 環境別: `DOTENV_PRIVATE_KEY_PRODUCTION`で自動判定
 
 ## オプション
 
@@ -91,7 +91,7 @@ dotenvx run -f .env.development -f .env.local -- npm run dev
 
 ## Keyローテーション
 
-private keyが漏洩疑いになったとき、または定期的なrotation時の手順。`dotenvx rotate` で新しいkeypairを生成し、対象ファイルを再暗号化する。
+private keyが漏洩疑いになったとき、または定期的なrotation時の手順。`dotenvx rotate`で新しいkeypairを生成し、対象ファイルを再暗号化する。
 
 CI secretを先に新keyに更新してから、新暗号文をmergeする。逆だと旧keyで新暗号文を復号しようとしてprodが落ちる。
 
@@ -123,13 +123,13 @@ unset OLD_PRIV; set -o history
 
 - git履歴に残る旧暗号文は過去の旧keyで復号可能なまま。keyローテだけでは不十分
 - 暗号化されていた値自体(DB password、API key等)も並行して再発行する(旧keyでの復号リスクを断つため)
-- 履歴からの完全除去が必要なら `git filter-repo` を使うが、force push影響が大きいので慎重に
+- 履歴からの完全除去が必要なら`git filter-repo`を使うが、force push影響が大きいので慎重に
 
-**ダウンタイム回避**: 一時的に `DOTENV_PRIVATE_KEY_PRODUCTION` と `DOTENV_PRIVATE_KEY_PRODUCTION_NEW` を並行保持し、デプロイ成功後に旧を削除するblue-green運用も可。
+**ダウンタイム回避**: 一時的に`DOTENV_PRIVATE_KEY_PRODUCTION`と`DOTENV_PRIVATE_KEY_PRODUCTION_NEW`を並行保持し、デプロイ成功後に旧を削除するblue-green運用も可。
 
 ## GitHub Actions
 
-curlでインストール。完全な例は `assets/gh_action_example.yml` を参照。
+curlでインストール。完全な例は`assets/gh_action_example.yml`を参照。
 
 ```yaml
 steps:

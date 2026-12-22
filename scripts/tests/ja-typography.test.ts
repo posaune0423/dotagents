@@ -54,3 +54,26 @@ test("preserves English and skips conversions that would create Markdown syntax"
   )
   expect(fixTypography("例は \\（３\\）と＼*をそのまま表示する。\n")).toBe("例は \\（3\\）と＼*をそのまま表示する。\n")
 })
+
+test("fixes spaces outside inline Markdown without changing its contents or delimiters", () => {
+  const source = [
+    "これは `Codex` の設定です。",
+    "**Codex** の上限と *3* 件。",
+    "これは [Codex](https://a.b) の設定。",
+    "一覧は `ＡＰＩ：３` を使う。",
+    "これは _Codex_ の設定です。",
+    "これは `--flag` と `run()` を使う。",
+    "これは **`Codex`** の設定で、**(重要)** の印と `ファイル` の例。",
+    "引用「これは `Codex` の設定」も使う。",
+  ].join("\n\n")
+  const fixed = source
+    .replace("これは `Codex` の設定です。", "これは`Codex`の設定です。")
+    .replace("**Codex** の上限と *3* 件。", "**Codex**の上限と*3*件。")
+    .replace("これは [Codex](https://a.b) の設定。", "これは[Codex](https://a.b)の設定。")
+    .replace("一覧は `ＡＰＩ：３` を使う。", "一覧は`ＡＰＩ：３`を使う。")
+    .replace("これは `--flag` と `run()` を使う。", "これは`--flag`と`run()`を使う。")
+  expect(fixTypography(source)).toBe(fixed)
+  expect(fixTypography(fixed)).toBe(fixed)
+  const partial = "これは `Codex` の設定です。"
+  expect(fixTypography(partial, [{ start: 11, end: partial.length }])).toBe("これは `Codex`の設定です。")
+})

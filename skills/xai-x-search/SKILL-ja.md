@@ -10,7 +10,7 @@ metadata:
 
 ## Overview
 
-xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記事用途に限定せず、任意のテーマで「要点 + 根拠URL」を短時間で収集する。
+xAI Responses API + `x_search`を直接使う汎用リサーチスキル。記事用途に限定せず、任意のテーマで「要点 + 根拠URL」を短時間で収集する。
 
 ## Input
 
@@ -38,11 +38,11 @@ xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記�
 - `--dry-run`(API呼び出しなしでpayload確認)
 
 3. 結果確認
-   保存された `.md/.txt/.json` と標準出力を確認し、必要ならクエリを調整して再実行する。
+   保存された`.md/.txt/.json`と標準出力を確認し、必要ならクエリを調整して再実行する。
 
 ## Output
 
-`data/xai-x-search/` に以下を保存する。
+`data/xai-x-search/`に以下を保存する。
 
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.md`
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.txt`

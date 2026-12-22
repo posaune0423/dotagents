@@ -9,17 +9,17 @@ description: Collects PR review comments and unresolved threads, applies minimal
 
 - PRの **レビューコメント/スレッドを回収**し、対応できるものを最小修正で直す
 - 対応済みの**Review threadをResolve**し、未解決はユーザーに確認する保留分だけにする
-- 変更後に **CIがgreen** であることを確認する
+- 変更後に**CIがgreen**であることを確認する
 
 ## 前提
 
 - `gh` CLIが利用できる
 - 対象のPRが分かっている(現在のbranchのPRなら下の手順1で番号を取れる)
-- このリポジトリのデフォルトブランチが `main` とは限らない(`gh repo view` で確認する)
+- このリポジトリのデフォルトブランチが`main`とは限らない(`gh repo view`で確認する)
 
 ## 手順
 
-shellの変数は別々のtool呼び出しの間では引き継がれない。後のblockを新しい呼び出しで実行するときは、手順1で決めた `OWNER`・`NAME`・`PR` をblockの先頭で設定し直す。ユーザーが指定したPR番号は、現在のbranchのPRを読み直して上書きしない。
+shellの変数は別々のtool呼び出しの間では引き継がれない。後のblockを新しい呼び出しで実行するときは、手順1で決めた`OWNER`・`NAME`・`PR`をblockの先頭で設定し直す。ユーザーが指定したPR番号は、現在のbranchのPRを読み直して上書きしない。
 
 ### 1) PRのコメントとレビュー本文を回収する
 
@@ -34,7 +34,7 @@ gh pr view "$PR" --comments
 
 ### 2) 未解決のReview threadを列挙する(GraphQL)
 
-手順1で決めた `OWNER`・`NAME`・`PR` をそのまま使う。
+手順1で決めた`OWNER`・`NAME`・`PR`をそのまま使う。
 
 ```bash
 gh api graphql -f query='
@@ -62,7 +62,7 @@ query($owner:String!,$name:String!,$number:Int!){
 - **即対応する**: 明確なバグ、typo、設定の矛盾、テスト追加で仕様固定できるもの
 - **保留する**: 設計判断が必要、要件が不明、影響範囲が大きい(ユーザーに確認が必要)
 
-対応したら、そのリポジトリ自身の検証(`justfile`、`package.json` のscripts、CIのworkflowにあるもの)を、CIと同じフラグや環境変数で回す。
+対応したら、そのリポジトリ自身の検証(`justfile`、`package.json`のscripts、CIのworkflowにあるもの)を、CIと同じフラグや環境変数で回す。
 
 ### 4) 対応内容をPRにコメントする(任意だが推奨)
 
@@ -72,7 +72,7 @@ gh pr comment "$PR" --body '対応しました: <要点を箇条書き> / 関連
 
 ### 5) 対応済みthreadをResolveする
 
-Resolveはthread単位で行う。未解決一覧の `id` をそのまま使う。
+Resolveはthread単位で行う。未解決一覧の`id`をそのまま使う。
 
 ```bash
 THREAD_ID='PRRT_xxx'
@@ -108,6 +108,6 @@ gh pr checks "$PR" --watch --interval 25
 
 ## 注意点
 
-- `gh pr view --comments` はPRのissue commentsを表示する。**review threadsのresolveはGraphQL** で行う。
-- `reviewThreads(first:100)` で足りない場合はpagination対応が必要(通常は100で足りる前提)。
-- 失敗ログが必要な場合は `gh run view <run-id> --log-failed` を使い、根本原因を最小修正で潰す。
+- `gh pr view --comments`はPRのissue commentsを表示する。**review threadsのresolveはGraphQL**で行う。
+- `reviewThreads(first:100)`で足りない場合はpagination対応が必要(通常は100で足りる前提)。
+- 失敗ログが必要な場合は`gh run view <run-id> --log-failed`を使い、根本原因を最小修正で潰す。
