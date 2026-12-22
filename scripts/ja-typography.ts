@@ -15,8 +15,12 @@ const parse = (source: string) =>
 const kana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u
 const japanese = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}々ー]"
 const japaneseCharacter = new RegExp(japanese, "u")
-const space = new RegExp(`(?<=${japanese})[ \u3000]+(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])[ \u3000]+(?=${japanese})`, "gu")
+const space = new RegExp(
+  `(?<=${japanese})[ \u3000]+(?=[A-Za-z0-9０-９])|(?<=[A-Za-z0-9０-９])[ \u3000]+(?=${japanese})`,
+  "gu",
+)
 const wide = /[！-／０-９：-＠［-｀｛-～]/g
+const punctuation = /[!-/:-@[-`{-~！-／：-＠［-｀｛-～]/
 const wordCharacter = /[A-Za-z0-9Ａ-Ｚａ-ｚ０-９]/
 const quoted =
   /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|＂[^＂\r\n]*＂|"[^"\r\n]*"|(?<!\w)'[^'\r\n]*'(?!\w)|<(code|pre|kbd|samp)\b[^>]*>[\s\S]*?<\/\1>/giu
@@ -65,17 +69,22 @@ function textRanges(tree: ReturnType<typeof parse>, source: string) {
   return { text, exclusions }
 }
 
-function normalize(text: string) {
-  return text
+function normalize(text: string, start: number, end: number) {
+  const fixed = text
     .replace(wide, (char: string, index: number) => {
-      if (
-        (char === "！" || char === "？") &&
-        !(wordCharacter.test(text[index - 1] ?? "") && wordCharacter.test(text[index + 1] ?? ""))
-      )
-        return char
+      if (index < start || index >= end) return char
+      const previous = text[index - 1] ?? ""
+      const next = text[index + 1] ?? ""
+      if ((previous === "\\" && punctuation.test(char)) || (char === "＼" && punctuation.test(next))) return char
+      if ((char === "！" || char === "？") && !(wordCharacter.test(previous) && wordCharacter.test(next))) return char
       return String.fromCharCode(char.charCodeAt(0) - 0xfee0)
     })
-    .replace(space, "")
+    .replace(space, (match: string, index: number) => {
+      const from = Math.max(0, start - index)
+      const to = Math.min(match.length, end - index)
+      return from < to ? match.slice(0, from) + match.slice(to) : match
+    })
+  return fixed.slice(start, end + fixed.length - text.length)
 }
 
 function outline(tree: ReturnType<typeof parse>) {
@@ -120,19 +129,20 @@ export function fixTypography(source: string, editable: readonly Range[] = [{ st
           })),
         { start: lineEnd, end: lineEnd },
       ].sort((a, b) => a.start - b.start)
-      for (const range of editable) {
-        let cursor = Math.max(lineStart, range.start)
-        for (const excluded of protectedRanges) {
-          const limit = Math.min(excluded.start, range.end)
-          if (cursor < limit) {
-            const plain = source.slice(cursor, limit)
-            const value = normalize(plain)
-            if (value !== plain) {
-              replacements.push({ start: cursor, end: limit, value })
+      let cursor = lineStart
+      for (const excluded of protectedRanges) {
+        if (cursor < excluded.start) {
+          const plain = source.slice(cursor, excluded.start)
+          for (const range of editable) {
+            const from = Math.max(cursor, range.start)
+            const to = Math.min(excluded.start, range.end)
+            if (from < to) {
+              const value = normalize(plain, from - cursor, to - cursor)
+              if (value !== source.slice(from, to)) replacements.push({ start: from, end: to, value })
             }
           }
-          cursor = Math.max(cursor, excluded.end)
         }
+        cursor = Math.max(cursor, excluded.end)
       }
     }
   }
@@ -142,13 +152,30 @@ export function fixTypography(source: string, editable: readonly Range[] = [{ st
   const result = applyReplacements(source, replacements)
   if (outline(parse(result)) === originalOutline) return result
 
-  // Keep safe fixes elsewhere if one line would introduce a Markdown delimiter.
-  const safe: Replacement[] = []
-  for (const replacement of replacements) {
-    safe.push(replacement)
-    if (outline(parse(applyReplacements(source, safe))) !== originalOutline) safe.pop()
+  // Split only groups that change the syntax, with a bounded amount of reparsing.
+  let safe: Replacement[] = []
+  let remaining = Math.min(24, Math.max(1, Math.floor(1_000_000 / source.length)))
+  let exhausted = false
+  function addSafe(from: number, to: number) {
+    if (from === to) return
+    if (remaining === 0) {
+      exhausted = true
+      return
+    }
+    remaining--
+    const candidate = safe.concat(replacements.slice(from, to))
+    if (outline(parse(applyReplacements(source, candidate))) === originalOutline) {
+      safe = candidate
+    } else if (to - from > 1) {
+      const middle = Math.floor((from + to) / 2)
+      addSafe(from, middle)
+      addSafe(middle, to)
+    }
   }
-  return applyReplacements(source, safe)
+  const middle = Math.floor(replacements.length / 2)
+  addSafe(0, middle)
+  if (middle > 0) addSafe(middle, replacements.length)
+  return exhausted ? source : applyReplacements(source, safe)
 }
 
 if (import.meta.main) {

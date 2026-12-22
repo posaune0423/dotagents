@@ -52,4 +52,5 @@ test("preserves English and skips conversions that would create Markdown syntax"
   expect(fixTypography("例では &#１２； と ＆amp; を、３ 件そのまま表示する。\n")).toBe(
     "例では &#１２； と ＆amp; を、3件そのまま表示する。\n",
   )
+  expect(fixTypography("例は \\（３\\）と＼*をそのまま表示する。\n")).toBe("例は \\（3\\）と＼*をそのまま表示する。\n")
 })

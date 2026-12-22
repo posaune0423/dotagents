@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { fixTypography } from "../../scripts/ja-typography"
 
 const maxSize = 256 * 1024
@@ -16,14 +16,26 @@ function optedOut(dir: string) {
   }
 }
 
+function workspaceRoot(cwd: string) {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir
+    if (dir === dirname(dir)) return cwd
+  }
+}
+
 function document(cwd: string, path: string) {
-  const file = resolve(cwd, path)
-  if (!markdownPath.test(file)) return
+  const target = resolve(cwd, path)
+  if (!markdownPath.test(target)) return
+  let parent = dirname(target)
+  while (!existsSync(parent)) parent = dirname(parent)
+  const physicalParent = realpathSync(parent)
+  const scopedPath = relative(workspaceRoot(realpathSync(cwd)), physicalParent)
+  if (scopedPath === ".." || scopedPath.startsWith(`..${sep}`) || isAbsolute(scopedPath) || optedOut(physicalParent)) {
+    return
+  }
+  const file = resolve(physicalParent, relative(parent, target))
   const stat = lstatSync(file, { throwIfNoEntry: false })
   if (stat && (!stat.isFile() || stat.size > maxSize)) return
-  let parent = dirname(file)
-  while (!existsSync(parent)) parent = dirname(parent)
-  if (optedOut(realpathSync(parent))) return
   if (!stat) return { text: "", exists: false }
   const bytes = readFileSync(file)
   const text = bytes.toString("utf8")
@@ -60,7 +72,9 @@ function claudeEdit(cwd: string, tool: "Edit" | "Write", input: Record<string, u
   const suffix = file.text.slice(start + old.length)
   const after = file.text.slice(0, start) + added + suffix
   const fixed = fixNewText(after, file.text, start, start + added.length)
-  if (fixed !== after) return { ...input, new_string: fixed.slice(start, fixed.length - suffix.length) }
+  const replacement = fixed.slice(start, fixed.length - suffix.length)
+  // Claude rejects edits whose old and new strings are identical.
+  if (replacement !== added && replacement !== old) return { ...input, new_string: replacement }
 }
 
 function fixPatchFile(cwd: string, header: string, patch: string[]) {

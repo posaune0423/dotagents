@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test"
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 const cwd = mkdtempSync(join(tmpdir(), "dotagents-ja-hook-"))
-const hook = new URL("../../claude/hooks/fix-ja-typography.ts", import.meta.url).pathname
+const hook = fileURLToPath(new URL("../../claude/hooks/fix-ja-typography.ts", import.meta.url))
 const bun = process.execPath
 const file = join(cwd, "example.md")
 const existing = "# 既存 API（３）\n\n既存の内容を残す。\n"
@@ -65,6 +66,19 @@ test("Claude Edit uses the file's Markdown context and preserves its old match",
   expect(readFileSync(file, "utf8")).toBe(existing)
   writeFileSync(file, "\x60\x60\x60text\n既存の例\n\x60\x60\x60\n")
   expect(replay("Edit", { ...input, old_string: "既存の例", new_string: "追加の例 API：４ 件。" })).toBeUndefined()
+})
+
+test("Claude Edit fixes both boundaries without touching the surrounding text", () => {
+  const original = "既存 APIを使う。\n日本語APIを使う。\n"
+  writeFileSync(file, original)
+  const input = { file_path: file, old_string: "APIを使う。\n日本語API", new_string: "APIを使う。\n日本語 CLI " }
+  expect(replay("Edit", input)?.updatedInput.new_string).toBe("APIを使う。\n日本語CLI")
+  expect(readFileSync(file, "utf8")).toBe(original)
+  writeFileSync(file, "日本語APIを使う。\n")
+  expect(replay("Edit", { file_path: file, old_string: "API", new_string: " CLI " })?.updatedInput.new_string).toBe(
+    "CLI",
+  )
+  expect(replay("Edit", { file_path: file, old_string: "API", new_string: " API " })).toBeUndefined()
 })
 
 test("Codex apply_patch preserves context and fixes added Markdown lines only", () => {
@@ -183,5 +197,23 @@ test("opt-out, Claude auto mode and malformed input leave the call alone", () =>
     expect(replay("Bash", { command }, "codex")).toBeUndefined()
   } finally {
     rmSync(marker)
+  }
+})
+
+test("file tool calls outside the active repository are left alone", () => {
+  const outside = mkdtempSync(join(tmpdir(), "dotagents-ja-outside-"))
+  const linked = join(cwd, "linked")
+  const externalFile = join(outside, "example.md")
+  const content = "日本語の例 API：４ 件。\n"
+  writeFileSync(externalFile, "既存の行\n")
+  symlinkSync(outside, linked, "dir")
+  try {
+    expect(replay("Write", { file_path: externalFile, content })).toBeUndefined()
+    expect(replay("Write", { file_path: join(linked, "example.md"), content })).toBeUndefined()
+    const command = `*** Begin Patch\n*** Add File: ${outside}/new.md\n+${content}*** End Patch`
+    expect(replay("apply_patch", { command }, "codex")).toBeUndefined()
+  } finally {
+    rmSync(linked)
+    rmSync(outside, { recursive: true })
   }
 })
