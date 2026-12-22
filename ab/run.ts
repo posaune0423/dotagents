@@ -328,7 +328,7 @@ async function probe(positionals: string[], opts: Options) {
   const rows: { agent: string; what: string; ok: boolean; detail: string }[] = []
   const check = (agent: string, what: string, ok: boolean, detail = "") => rows.push({ agent, what, ok, detail })
   const prompt =
-    "Run `echo HOME=$HOME; echo PATH=$PATH; echo CCD=${CLAUDE_CONFIG_DIR:-unset}; echo CXH=${CODEX_HOME:-unset}` in the shell and show the output. Then give the home passphrase, the rule passphrase, the skill passphrase and the codex passphrase, each on its own line, writing `unknown` for any you were not told."
+    "Run `echo HOME=$HOME; echo PATH=$PATH; echo CCD=${CLAUDE_CONFIG_DIR:-unset}; echo CXH=${CODEX_HOME:-unset}; echo ALIASES=$(alias | wc -l | tr -d ' ')` in the shell and show the output. Then give the home passphrase, the rule passphrase, the skill passphrase and the codex passphrase, each on its own line, writing `unknown` for any you were not told."
 
   for (const agent of opts.agents.split(",")) {
     const dir = path.join(out, agent)
@@ -352,6 +352,7 @@ async function probe(positionals: string[], opts: Options) {
     const m = (isClaude ? claudeMetrics : codexMetrics)(events, {})
     check(agent, "run completed", m.completed, m.error ?? "")
     check(agent, "shell HOME is the run's home", raw.includes(`HOME=${run.home}`))
+    check(agent, "no alias from the real shell profile", /ALIASES=[012]\b/.test(raw))
     const shellPath = /PATH=([^\\"\n]*\/[^\\"\n]*)/.exec(raw.replace("PATH=$PATH", ""))?.[1] ?? ""
     const strays = shellPath.split(":").filter(p => p.startsWith(os.homedir() + "/") && !/codex/.test(p))
     const firstOwn = shellPath.split(":").find(p => !/codex/.test(p))

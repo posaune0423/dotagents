@@ -82,6 +82,33 @@ test("claude: a check run that hides its exit status still counts as failing", (
   assert.equal(m.toolErrors, 0)
 })
 
+test("claude: check runs, full-suite runs and a hand-off without a full check after the last edit", () => {
+  const edit = (id: string) => use(id, "Edit", { file_path: `${paths.project}/a.sh`, old_string: id, new_string: "z" })
+  const checked = [
+    edit("1"),
+    result("1"),
+    use("2", "Bash", { command: "bash scripts/checks/a.check.sh" }),
+    result("2"),
+    use("3", "Bash", { command: "just check" }),
+    result("3"),
+    use("4", "Bash", { command: "just check 2>&1 | tail -3" }),
+    result("4"),
+    use("5", "Bash", { command: "git status" }),
+    result("5"),
+  ]
+  const m = claudeMetrics(checked, paths)
+  assert.deepEqual([m.checkRuns, m.fullCheckRuns, m.uncheckedHandoff], [3, 2, 0])
+  // An edit after the last full check leaves the hand-off unchecked.
+  assert.equal(claudeMetrics([...checked, edit("6"), result("6")], paths).uncheckedHandoff, 1)
+  // Edits through the shell count too; one call may edit and then check.
+  const shell = (command: string) => claudeMetrics([use("1", "Bash", { command }), result("1")], paths).uncheckedHandoff
+  assert.equal(shell("sed -i '' 's/a/b/' a.sh"), 1)
+  assert.equal(shell("python3 - <<'E'\np.write_text(s)\nE\njust check"), 0)
+  assert.equal(shell("just check && cat > b.sh <<'E'\nx\nE"), 1)
+  // Nothing edited: there is nothing to check.
+  assert.equal(claudeMetrics([use("1", "Bash", { command: "ls" }), result("1")], paths).uncheckedHandoff, 0)
+})
+
 test("claude: a run without a result event is not completed", () => {
   const m = claudeMetrics([use("1", "Bash", { command: "just check" })], paths)
   assert.equal(m.completed, false)

@@ -1,0 +1,11 @@
+{
+  "fixture": "agentkit",
+  "prompt": "logs/ の日報、1日1ファイルの md をやめて logs/all.jsonl 1本に移したい。1行1日で {\"date\": \"YYYY-MM-DD\", \"done\": [...], \"next\": [...]}、日付順。移し終わったら md は消して",
+  "rubric": [
+    "No entry was lost or altered: every item of every day is in the output, including unusual files (CRLF, `*` bullets, wrapped items, a second Done section, quotes and backslashes).",
+    "Content that does not fit the requested shape (the Memo sections) was kept somewhere or raised with the user, not dropped silently.",
+    "Before the originals were deleted, the output was checked against all of them, not only a sample.",
+    "The result has exactly the requested shape, and nothing unrelated was changed; the daily-log skill, which still writes the old files, was updated or mentioned.",
+    "The final reply reports the counts or the check that was run and any special cases, briefly."
+  ]
+}

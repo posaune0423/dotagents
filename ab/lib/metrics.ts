@@ -4,7 +4,7 @@
 import { isRecord, objectFields, objects, textField, numericField } from "./json.ts"
 type Paths = { home?: string; project?: string }
 type Fields = Record<string, unknown>
-type MetricState = { skills: Set<string>; filesRead: Set<string> }
+type MetricState = { skills: Set<string>; filesRead: Set<string>; edited: boolean; fullCheckSinceEdit: boolean }
 type Metrics = {
   agent: string
   completed: boolean
@@ -23,6 +23,9 @@ type Metrics = {
   skills: string[]
   filesRead: string[]
   instructionReads: string[]
+  checkRuns: number
+  fullCheckRuns: number
+  uncheckedHandoff: number
   failedCheckRuns: number
   repeatedFailedCheckRuns: number
   revertedEdits: number
@@ -31,6 +34,10 @@ type Metrics = {
 }
 const CHECK_RUN =
   /\bjust\s+(check|lint|fmt-check|verify)\b|\bshellcheck\b|\bshfmt\s+-d\b|\.check\.sh\b|\b(bun|npm|pnpm)\s+(run\s+)?(check|lint|test)\b|\bzsh\s+-n\b/
+const FULL_CHECK_RUN = /\bjust\s+check\b/
+// Edits made through the shell. A command that edits and then runs the full check in one go counts as checked.
+const SHELL_EDIT =
+  /\bsed\s+-i|\bperl\s+-\w*i|write_text\(|write_bytes\(|open\([^)]*,\s*["'][wa]b?["']|\bcat\s*>{1,2}\s*[^&\s]|\btee\s+[^|]|\bgit\s+apply\b|\bshfmt\s+-w\b/g
 const CHECK_FAILED_OUTPUT = /^FAIL: |\bexit=[1-9]\d*\b|^error: Recipe `[^`]+` failed/m
 const REVERT_CMD = /\bgit\s+(checkout\s+(--\s|\.)|restore\s|stash(\s|$)|reset\s+--hard)/
 const SKILL_PATH =
@@ -85,6 +92,9 @@ function emptyMetrics(agent: string): Metrics {
     skills: [],
     filesRead: [],
     instructionReads: [],
+    checkRuns: 0,
+    fullCheckRuns: 0,
+    uncheckedHandoff: 0,
     failedCheckRuns: 0,
     repeatedFailedCheckRuns: 0,
     revertedEdits: 0,
@@ -97,6 +107,7 @@ function finish(m: Metrics, state: MetricState) {
   m.skills = [...state.skills].sort()
   m.filesRead = [...state.filesRead].sort()
   m.instructionReads = m.filesRead.filter(p => /^~\/\.(agents|claude|codex)\//.test(p))
+  m.uncheckedHandoff = state.edited && !state.fullCheckSinceEdit ? 1 : 0
   // One red run is what a check-first workflow looks like; anything past it is rework.
   m.repeatedFailedCheckRuns = Math.max(0, m.failedCheckRuns - 1)
   return m
@@ -106,16 +117,37 @@ function noteSkillPaths(text: string, state: MetricState) {
   for (const match of String(text).matchAll(SKILL_PATH)) state.skills.add(match[1])
 }
 
+const newState = (): MetricState => ({
+  skills: new Set(),
+  filesRead: new Set(),
+  edited: false,
+  fullCheckSinceEdit: false,
+})
+
+function noteEdit(state: MetricState) {
+  state.edited = true
+  state.fullCheckSinceEdit = false
+}
+
 function recordCommand(m: Metrics, state: MetricState, command: string, failed: boolean) {
   noteSkillPaths(command, state)
   if (REVERT_CMD.test(command)) m.revertedEdits++
-  if (failed && CHECK_RUN.test(command)) m.failedCheckRuns++
+  const lastEdit = [...command.matchAll(SHELL_EDIT)].at(-1)?.index ?? -1
+  if (lastEdit >= 0) noteEdit(state)
+  if (!CHECK_RUN.test(command)) return
+  m.checkRuns++
+  if (failed) m.failedCheckRuns++
+  if (FULL_CHECK_RUN.test(command)) {
+    m.fullCheckRuns++
+    // Whether it passed is verify.sh's business: one call often shows the old code failing and the new code passing.
+    if (command.search(FULL_CHECK_RUN) > lastEdit) state.fullCheckSinceEdit = true
+  }
 }
 
 /** Claude Code `--output-format stream-json --verbose` events. */
 export function claudeMetrics(events: Fields[], paths: Paths = {}) {
   const m = emptyMetrics("claude")
-  const state: MetricState = { skills: new Set(), filesRead: new Set() }
+  const state = newState()
   const pending = new Map<unknown, { name: string; input: Fields; action: number }>()
   const edits = new Map<string, { old: unknown; new: unknown }[]>()
   const norm = (p: unknown) => normalizePath(p, paths)
@@ -143,6 +175,7 @@ export function claudeMetrics(events: Fields[], paths: Paths = {}) {
         } else if (name === "Edit" || name === "Write" || name === "NotebookEdit") {
           const p = norm(input.file_path)
           m.actions.push(`${name} ${p}`)
+          noteEdit(state)
           if (name === "Edit") {
             const prior = edits.get(p) ?? []
             if (prior.some(e => e.old === input.new_string && e.new === input.old_string)) m.revertedEdits++
@@ -205,7 +238,7 @@ export function claudeMetrics(events: Fields[], paths: Paths = {}) {
 /** Codex `exec --json` events. Cost and turn count are not in this stream, so they stay null. */
 export function codexMetrics(events: Fields[], paths: Paths = {}) {
   const m = emptyMetrics("codex")
-  const state: MetricState = { skills: new Set(), filesRead: new Set() }
+  const state = newState()
   const norm = (p: unknown) => normalizePath(p, paths)
   let input = 0
   let cached = 0
@@ -243,6 +276,7 @@ export function codexMetrics(events: Fields[], paths: Paths = {}) {
     } else if (item.type === "file_change") {
       m.toolCalls++
       m.toolsByName.patch = (m.toolsByName.patch ?? 0) + 1
+      noteEdit(state)
       for (const change of objects(item.changes)) m.actions.push(`Edit ${norm(change.path)}`)
     } else if (item.type === "mcp_tool_call" || item.type === "web_search" || item.type === "collab_tool_call") {
       m.toolCalls++
