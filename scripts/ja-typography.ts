@@ -22,7 +22,9 @@ const quoted =
   /「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|＂[^＂\r\n]*＂|"[^"\r\n]*"|(?<!\w)'[^'\r\n]*'(?!\w)|<(code|pre|kbd|samp)\b[^>]*>[\s\S]*?<\/\1>/giu
 const pathOrUrl =
   /(?:[\w+.-]+:\/\/|mailto:|[A-Za-z]:\\|(?:\.{1,2}|~)?\/)[^\s`<>()「」『』（）。，、]+|[\w.\p{L}\p{N}-]+(?:[/\\][^\s`<>()「」『』（）。，、]+|\.[A-Za-z][\w-]{0,8}\b)/gu
-const command = /^[ \t]*(?:[$%] |(?:git|gh|bun|npm|npx|pnpm|node|uv|curl|sudo|bash|sh|cd|just) [\w./-]+)/
+const entity = /[&＆](?:[#＃](?:[xX][0-9a-fA-F０-９]+|[0-9０-９]+)|[a-zA-Z][a-zA-Z0-9]+)[;；]/g
+const command =
+  /^[ \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)?(?:[$%] |(?:git|gh|bun|npm|npx|pnpm|node|uv|curl|sudo|bash|sh|cd|just) [\w./-]+)/
 
 type Range = { start: number; end: number }
 type Replacement = Range & { value: string }
@@ -110,10 +112,12 @@ export function fixTypography(source: string, editable: readonly Range[] = [{ st
 
       const protectedRanges = [
         ...exclusions.filter(range => range.start < lineEnd && range.end > lineStart),
-        ...[...line[0].matchAll(pathOrUrl)].map(match => ({
-          start: lineStart + match.index,
-          end: lineStart + match.index + match[0].length,
-        })),
+        ...[pathOrUrl, entity]
+          .flatMap(pattern => [...line[0].matchAll(pattern)])
+          .map(match => ({
+            start: lineStart + match.index,
+            end: lineStart + match.index + match[0].length,
+          })),
         { start: lineEnd, end: lineEnd },
       ].sort((a, b) => a.start - b.start)
       for (const range of editable) {
@@ -123,8 +127,7 @@ export function fixTypography(source: string, editable: readonly Range[] = [{ st
           if (cursor < limit) {
             const plain = source.slice(cursor, limit)
             const value = normalize(plain)
-            // A full-width ampersand can turn a literal into an HTML character reference.
-            if (value !== plain && !/＆(?:#x?[0-9a-f]+|\w+);/i.test(plain)) {
+            if (value !== plain) {
               replacements.push({ start: cursor, end: limit, value })
             }
           }
