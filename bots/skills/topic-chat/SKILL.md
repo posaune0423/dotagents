@@ -50,4 +50,4 @@ bun ./skills/topic-chat/scripts/topic-chat.ts open \
 
 hook はシェルツールの直接実行に効く誤操作防止策。別スクリプトを介した実行、任意のシェル展開、MCP、端末へ入力するツール、UI からの操作には適用されない。hook 自身が壊れた場合は通常のシェルコマンドを継続できるよう、3ホストとも実行失敗をホスト側の既定どおり扱う。特に Antigravity の workspace hook は起動失敗、タイムアウト、不正 JSON で操作を通す。
 
-導入、信頼設定、解除、復旧の手順と、SOUL.mdに足せる文面は[references/setup.md](references/setup.md)にある。設定や復旧を頼まれたときだけ読む。
+導入、信頼設定、解除、復旧の手順と、SOUL.mdに足せる文面は[references/setup.md](references/setup.md)にある。導入・設定・解除・復旧を頼まれたときだけ読む。
