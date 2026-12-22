@@ -7,9 +7,7 @@ description: >-
   checks are fixed from logs and CI config.
 ---
 
-Uncommitted changes: $`git status --porcelain | wc -l | tr -d ' '`. Branch: $`git branch --show-current` → origin/main.
-Upstream: $`git rev-parse --abbrev-ref @{upstream} 2>/dev/null || echo "none"`.
-Existing PR: $`gh pr view --json number,title,url --jq '"#\(.number): \(.title) - \(.url)"' 2>/dev/null || echo "None"`.
+Start with `git status --short`, `git branch --show-current`, the upstream (`git rev-parse --abbrev-ref @{upstream}`), and any existing PR (`gh pr view --json number,title,url`).
 
 Set `CREATE_PR_SKILL_DIR` to the absolute directory containing the **loaded copy of this SKILL.md**. Run its scripts by absolute path, keeping the working directory in the target repository. Do not assume that the repository has `.agents/skills/`.
 

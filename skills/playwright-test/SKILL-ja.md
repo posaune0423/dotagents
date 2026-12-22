@@ -61,7 +61,7 @@ Ubuntu/Debian ではデフォルトで日本語・CJK フォントがない。�
     sudo apt-get install -y fonts-noto-cjk fonts-noto-color-emoji
 ```
 
-`--with-deps` オプションで Playwright が必要なシステム依存をインストールするが、フォントは含まれない。
+`--with-deps`はシステム依存と基本的なフォントをいくつか入れる。スクリーンショットの日本語を毎回同じ見た目にするには、上のパッケージを足す。
 
 ### 基本 (shard なし)
 
@@ -218,16 +218,9 @@ export default defineConfig({
 })
 ```
 
-テスト単位でリトライ:
+グループ単位でリトライ:
 
 ```ts
-// 特定のテストだけリトライ回数を変更
-test("flaky external API test", async ({ page }) => {
-  test.info().annotations.push({ type: "retry", description: "External dependency" })
-  // ...
-})
-
-// describe 単位
 test.describe("payment flow", () => {
   test.describe.configure({ retries: 3 })
   // ...
@@ -341,7 +334,6 @@ await expect(page.locator(".row")).not.toHaveCount(0)
 
 ```ts
 await page.waitForURL("**/dashboard") // ナビゲーション後
-await page.waitForLoadState("networkidle") // 重い初期ロード
 await page.waitForResponse("**/api/data") // API レスポンス待ち
 ```
 

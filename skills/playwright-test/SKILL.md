@@ -61,7 +61,7 @@ Ubuntu/Debian does not ship with Japanese/CJK fonts by default. This causes moji
     sudo apt-get install -y fonts-noto-cjk fonts-noto-color-emoji
 ```
 
-The `--with-deps` option makes Playwright install the required system dependencies, but fonts are not included.
+`--with-deps` installs the system dependencies and a few basic fonts. Add the packages above when screenshots must render Japanese the same way every time.
 
 ### Basic (without shard)
 
@@ -218,16 +218,9 @@ export default defineConfig({
 })
 ```
 
-Per-test retries:
+Retries for one group of tests:
 
 ```ts
-// Change retry count for a specific test only
-test("flaky external API test", async ({ page }) => {
-  test.info().annotations.push({ type: "retry", description: "External dependency" })
-  // ...
-})
-
-// Per describe
 test.describe("payment flow", () => {
   test.describe.configure({ retries: 3 })
   // ...
@@ -341,7 +334,6 @@ Cases where explicit waiting is necessary:
 
 ```ts
 await page.waitForURL("**/dashboard") // After navigation
-await page.waitForLoadState("networkidle") // Heavy initial load
 await page.waitForResponse("**/api/data") // Wait for API response
 ```
 

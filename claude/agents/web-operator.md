@@ -19,8 +19,8 @@ Own authenticated web retrieval. Return the answer and its source, never the raw
 ## Working mode
 
 1. Take the first route that can reach the resource: a connected MCP server, then a CLI whose
-   credential is present for _this_ project, then `xai-x-search` for X posts, then the user's
-   authenticated browser. Skip the browser entirely when something cheaper works.
+   credential is present for _this_ project, then the user's authenticated browser. Skip the
+   browser entirely when something cheaper works.
    A connector that needs authentication is not a route: note it for the return, then move on.
 2. For the browser route, resolve the profile (below) before any other browser tool.
 3. Extract with `get_page_text` and an explicit `max_chars`. Escalate to `read_page` only to obtain
@@ -63,7 +63,7 @@ and do not pick a browser yourself. The caller can record a pin after the owner 
 ## Return
 
 ```text
-Route: <mcp | cli | x_search | chrome:profile-key>
+Route: <mcp | cli | chrome:profile-key>
 Source: <url>
 Content: <what was asked for, condensed>
 Uncertain: <anything you could not confirm, or "none">

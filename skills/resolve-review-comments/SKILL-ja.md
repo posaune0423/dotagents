@@ -8,7 +8,7 @@ description: Collects PR review comments and unresolved threads, applies minimal
 ## 目的
 
 - PR の **レビューコメント/スレッドを回収**し、対応できるものを最小修正で直す
-- 対応済みの **Review thread を Resolve** して未解決をゼロにする
+- 対応済みの**Review threadをResolve**し、未解決はユーザーに確認する保留分だけにする
 - 変更後に **CI が green** であることを確認する
 
 ## 前提
@@ -83,7 +83,9 @@ gh api graphql -f query='mutation($thread:ID!){
 
 複数ある場合は、上を繰り返す（またはシェルで連結して順番に実行する）。
 
-### 6) 未解決 thread が 0 件になったことを確認する
+### 6) 未解決threadが保留分だけになったことを確認する
+
+件数が、手順3でユーザーに確認するため保留したthreadの数と一致すること。
 
 ```bash
 gh api graphql -f query='
