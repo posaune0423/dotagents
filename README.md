@@ -245,7 +245,7 @@ Codex側では新しいフックを `/hooks` で確認・承認してから使�
 `claude/hooks/`と`codex/hooks/`の`.sh`・`.ts`とこの表の対応は`just test-readme-hooks`(`just check`に含まれる)で検査します。
 
 `fix-ja-typography.ts`は、`just check`とCIで使う[日本語表記チェッカー](scripts/ja-typography.ts)を呼び出します。
-dotagentsの追跡対象Markdown(`ab/fixtures/`とsymlinkを除く)は、`bun scripts/ja-typography.ts --check`で検査し、`--fix`で修正できます。
+dotagentsの追跡対象Markdown(`ab/fixtures/`、symlink、`skills-lock.json`に記録した外部スキルを除く)は、`bun scripts/ja-typography.ts --check`で検査し、`--fix`で修正できます。
 他のリポジトリでは、ルートに空の`.no-ja-typography`を置くとフックを無効にできます。
 
 - Claude CodeはMarkdownへの`Write`と、一意に一致する`Edit`の追加・置換テキストを処理します。auto modeでは入力を書き換えません。

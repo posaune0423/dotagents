@@ -86,6 +86,7 @@ function fixPatchFile(cwd: string, header: string, patch: string[]) {
         const anchor = marker.slice(3)
         const at = before.indexOf(anchor, prev)
         if (at < 0 || before.indexOf(anchor, at + 1) >= 0) return
+        proposed.push(...before.slice(prev, at + 1))
         prev = at + 1
       } else if (marker !== "@@") return
       const start = index
@@ -171,11 +172,11 @@ function bashBody(cwd: string, command: string, input: Record<string, unknown>) 
   // Other PreToolUse hooks see the original input. Keep it if the existing guard rejects the rewrite.
   const guard = Bun.spawnSync([process.execPath, join(import.meta.dirname, "block-protected-terms.ts")], {
     stdin: Buffer.from(JSON.stringify({ cwd, tool_input: { ...input, command: changed } })),
-    stdout: "ignore",
+    stdout: "pipe",
     stderr: "ignore",
     timeout: 700,
   })
-  if (guard.success) return changed
+  if (guard.success && !guard.stdout.toString().trim()) return changed
 }
 
 function updatedInput(event: unknown, host: string | undefined) {

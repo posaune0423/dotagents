@@ -98,6 +98,19 @@ test("Codex apply_patch preserves context and fixes added Markdown lines only", 
   expect(replay("apply_patch", { command }, "codex", { tool_target_is_remote: true })).toBeUndefined()
 })
 
+test("Codex anchored hunks retain the opening Markdown fence", () => {
+  writeFileSync(file, ["\x60\x60\x60text", "anchor", "old", "\x60\x60\x60", ""].join("\n"))
+  const command = [
+    "*** Begin Patch",
+    "*** Update File: example.md",
+    "@@ anchor",
+    "-old",
+    "+日本語の例 API（３ 件）",
+    "*** End Patch",
+  ].join("\n")
+  expect(replay("apply_patch", { command }, "codex")).toBeUndefined()
+})
+
 test("quoted heredoc bodies are corrected without modifying the shell command or literal examples", () => {
   for (const header of ["git commit --file -", "gh pr create --base main --title '日本語 API（３）' --body-file -"]) {
     const command = `${header} <<'BODY'\n本文の説明 API（３ 件）。\n\n> 原文 API：４\n\n\x60$HOME\x60\nBODY`
@@ -108,6 +121,18 @@ test("quoted heredoc bodies are corrected without modifying the shell command or
     }
     expect(replay("Bash", { command: command.replace("<<'BODY'", "<<BODY") })).toBeUndefined()
     expect(replay("Bash", { command: command + "\necho done" })).toBeUndefined()
+  }
+})
+
+test("Bash keeps the original input if formatting would introduce a protected term", () => {
+  const config = join(cwd, "dotagents")
+  mkdirSync(config)
+  writeFileSync(join(config, "blocked-terms"), "架空の保護名API\n")
+  try {
+    const command = "gh pr create --body-file - <<'BODY'\n架空の保護名 APIの説明です。\nBODY"
+    expect(replay("Bash", { command }, "codex")).toBeUndefined()
+  } finally {
+    rmSync(config, { recursive: true })
   }
 })
 

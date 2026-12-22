@@ -1,6 +1,6 @@
 # topic-chatの導入と解除
 
-macOSまたはLinuxでBunとOrca CLIを使う。オーナーが承認したbotのIDと利用ホストを宣言に追加し、メインのdotagentsチェックアウトで[bot 専用スキルの導入手順](../../../../README.md#orca-bot-専用スキル)に従う。別アカウントのbotは、そのbot自身が `just link-bot-skills --bot <自分の id>` で導入する。
+macOSまたはLinuxでBunとOrca CLIを使う。オーナーが承認したbotのIDと利用ホストを宣言に追加し、メインのdotagentsチェックアウトで[bot 専用スキルの導入手順](../../../../README.md#orca-bot専用スキル)に従う。別アカウントのbotは、そのbot自身が `just link-bot-skills --bot <自分の id>` で導入する。
 
 導入するとbot家の `skills/topic-chat` がメインチェックアウトの `bots/skills/topic-chat` を指す。Orcaが `.claude/skills` や `.agents/skills` をbot家の `skills` にリンクしている場合はそのリンクを使う。通常のディレクトリの場合は、管理するスキルだけをそこにもリンクする。hookの既存キーを保って設定を原子的に更新し、変更前のファイルは隣の `*.bak` に保存する。
 

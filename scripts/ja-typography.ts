@@ -157,13 +157,18 @@ if (import.meta.main) {
     console.error("Usage: bun scripts/ja-typography.ts --check|--fix [file.md ...]")
     process.exit(2)
   }
+  const lockedSkills = JSON.parse(readFileSync(new URL("../skills-lock.json", import.meta.url), "utf8")).skills
   const candidates = files.length
     ? files
-    : (await Bun.$`git ls-files -z -- '*.md' '*.markdown'`.text())
-        .split("\0")
-        .filter(
-          file => file && !file.startsWith("ab/fixtures/") && lstatSync(file, { throwIfNoEntry: false })?.isFile(),
+    : (await Bun.$`git ls-files -z -- '*.md' '*.markdown'`.text()).split("\0").filter(file => {
+        const [directory, skill] = file.split("/")
+        return (
+          file &&
+          !file.startsWith("ab/fixtures/") &&
+          !(directory === "skills" && Object.hasOwn(lockedSkills, skill)) &&
+          lstatSync(file, { throwIfNoEntry: false })?.isFile()
         )
+      })
   for (const file of candidates) {
     if (!lstatSync(file).isFile()) continue
     const bytes = readFileSync(file)
