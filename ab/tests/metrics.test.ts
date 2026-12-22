@@ -109,6 +109,26 @@ test("claude: check runs, full-suite runs and a hand-off without a full check af
   assert.equal(claudeMetrics([use("1", "Bash", { command: "ls" }), result("1")], paths).uncheckedHandoff, 0)
 })
 
+test("claude: check counts follow executed checks, not text that mentions them", () => {
+  const run = (command: string) => {
+    const m = claudeMetrics(
+      [use("0", "Edit", { file_path: "a.sh" }), use("1", "Bash", { command }), result("1")],
+      paths,
+    )
+    return [m.checkRuns, m.fullCheckRuns, m.uncheckedHandoff]
+  }
+  assert.deepEqual(run("just check; just check"), [2, 2, 0])
+  assert.deepEqual(run("bash scripts/checks/a.check.sh && shellcheck a.sh && just check"), [3, 1, 0])
+  assert.deepEqual(run("for i in 1 2; do just check; done"), [1, 1, 0])
+  assert.deepEqual(run("HOME=/tmp/h ./scripts/checks/a.check.sh | tail -1"), [1, 0, 1])
+  // Reading, quoting or writing the words runs nothing.
+  assert.deepEqual(run("grep -n 'just check' AGENTS.md; cat scripts/checks/a.check.sh"), [0, 0, 1])
+  assert.deepEqual(run("cat > note.md <<'E'\nRun\njust check\nE"), [0, 0, 1])
+  // The last full check decides, and a discarded redirect is not an edit.
+  assert.deepEqual(run("just check; sed -i 's/a/b/' a.sh; just check"), [2, 2, 0])
+  assert.deepEqual(run("just check; cat a.sh | cat > /dev/null"), [1, 1, 0])
+})
+
 test("claude: a run without a result event is not completed", () => {
   const m = claudeMetrics([use("1", "Bash", { command: "just check" })], paths)
   assert.equal(m.completed, false)

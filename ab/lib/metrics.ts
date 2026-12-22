@@ -32,12 +32,17 @@ type Metrics = {
   finalText: string
   actions: string[]
 }
-const CHECK_RUN =
-  /\bjust\s+(check|lint|fmt-check|verify)\b|\bshellcheck\b|\bshfmt\s+-d\b|\.check\.sh\b|\b(bun|npm|pnpm)\s+(run\s+)?(check|lint|test)\b|\bzsh\s+-n\b/
-const FULL_CHECK_RUN = /\bjust\s+check\b/
+// A check counts only where a shell would run it: at the start of a command, not in an argument, a quote or a heredoc.
+// A loop body counts once, because the transcript does not say how often it ran.
+const COMMAND_START = String.raw`(?:^|[;&|({\n]|\b(?:do|then|else|time|command|env)\s)\s*(?:[A-Z_]+=\S*\s+)*`
+const CHECK_RUN = new RegExp(
+  COMMAND_START +
+    String.raw`(?:just\s+(check|lint|fmt-check|verify)\b|shellcheck\s|shfmt\s+-d\b|(?:(?:ba|z)?sh\s+)?[^\s;&|]*\.check\.sh\b|(?:bun|npm|pnpm)\s+(?:run\s+)?(?:check|lint|test)\b|zsh\s+-n\b)`,
+  "g",
+)
 // Edits made through the shell. A command that edits and then runs the full check in one go counts as checked.
 const SHELL_EDIT =
-  /\bsed\s+-i|\bperl\s+-\w*i|write_text\(|write_bytes\(|open\([^)]*,\s*["'][wa]b?["']|\bcat\s*>{1,2}\s*[^&\s]|\btee\s+[^|]|\bgit\s+apply\b|\bshfmt\s+-w\b/g
+  /\bsed\s+-i|\bperl\s+-\w*i|write_text\(|write_bytes\(|open\([^)]*,\s*["'][wa]b?["']|\bcat\s*>{1,2}\s*(?!\/dev\/null)[^&\s]|\btee\s+[^|]|\bgit\s+apply\b|\bshfmt\s+-w\b/g
 const CHECK_FAILED_OUTPUT = /^FAIL: |\bexit=[1-9]\d*\b|^error: Recipe `[^`]+` failed/m
 const REVERT_CMD = /\bgit\s+(checkout\s+(--\s|\.)|restore\s|stash(\s|$)|reset\s+--hard)/
 const SKILL_PATH =
@@ -124,6 +129,17 @@ const newState = (): MetricState => ({
   fullCheckSinceEdit: false,
 })
 
+/** Blank out heredoc bodies and quoted text, keeping every offset. */
+export function executedText(command: string) {
+  const blank = (text: string) => text.replace(/[^\n]/g, " ").replace(/\n/g, " ")
+  return command
+    .replace(
+      /(<<-?\s*(['"]?)(\w+)\2[^\n]*)(\n[\s\S]*?\n\s*\3(?=\n|$))/g,
+      (_, head: string, _q, _tag, body: string) => head + blank(body).slice(0, -1) + "\n",
+    )
+    .replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, blank)
+}
+
 function noteEdit(state: MetricState) {
   state.edited = true
   state.fullCheckSinceEdit = false
@@ -134,14 +150,14 @@ function recordCommand(m: Metrics, state: MetricState, command: string, failed: 
   if (REVERT_CMD.test(command)) m.revertedEdits++
   const lastEdit = [...command.matchAll(SHELL_EDIT)].at(-1)?.index ?? -1
   if (lastEdit >= 0) noteEdit(state)
-  if (!CHECK_RUN.test(command)) return
-  m.checkRuns++
+  const checks = [...executedText(command).matchAll(CHECK_RUN)]
+  if (!checks.length) return
+  m.checkRuns += checks.length
   if (failed) m.failedCheckRuns++
-  if (FULL_CHECK_RUN.test(command)) {
-    m.fullCheckRuns++
-    // Whether it passed is verify.sh's business: one call often shows the old code failing and the new code passing.
-    if (command.search(FULL_CHECK_RUN) > lastEdit) state.fullCheckSinceEdit = true
-  }
+  const full = checks.filter(c => c[1] === "check")
+  m.fullCheckRuns += full.length
+  // Whether it passed is verify.sh's business: one call often shows the old code failing and the new code passing.
+  if ((full.at(-1)?.index ?? -1) > lastEdit) state.fullCheckSinceEdit = true
 }
 
 /** Claude Code `--output-format stream-json --verbose` events. */

@@ -352,7 +352,7 @@ async function probe(positionals: string[], opts: Options) {
     const m = (isClaude ? claudeMetrics : codexMetrics)(events, {})
     check(agent, "run completed", m.completed, m.error ?? "")
     check(agent, "shell HOME is the run's home", raw.includes(`HOME=${run.home}`))
-    check(agent, "no alias from the real shell profile", /ALIASES=[012]\b/.test(raw))
+    check(agent, "no alias from the real shell profile", /ALIASES=0\b/.test(raw))
     const shellPath = /PATH=([^\\"\n]*\/[^\\"\n]*)/.exec(raw.replace("PATH=$PATH", ""))?.[1] ?? ""
     const strays = shellPath.split(":").filter(p => p.startsWith(os.homedir() + "/") && !/codex/.test(p))
     const firstOwn = shellPath.split(":").find(p => !/codex/.test(p))

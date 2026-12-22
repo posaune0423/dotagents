@@ -15,6 +15,7 @@ trap 'rm -rf -- "${WORK}"' EXIT
 export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.com GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.com
 
 git init -q "${WORK}"
+git -C "${WORK}" config commit.gpgsign false
 for i in $(seq 1 500); do
 	GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" GIT_COMMITTER_DATE="2026-01-01T00:00:00Z" \
 		git -C "${WORK}" commit -q --allow-empty -m "old ${i}"
