@@ -1,1 +1,1 @@
-{ "extends": "../../bots/tsconfig.json", "include": ["block-protected-terms.ts"] }
+{ "extends": "../../bots/tsconfig.json", "include": ["block-protected-terms.ts", "fix-ja-typography.ts"] }

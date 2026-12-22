@@ -3,6 +3,9 @@
   "compilerOptions": { "allowImportingTsExtensions": true },
   "include": [
     "check-frontmatter.ts",
+    "ja-typography.ts",
+    "tests/ja-typography.test.ts",
+    "tests/ja-typography-hook.test.ts",
     "tests/frontmatter.test.ts",
     "../skills/diagram-contrast/tests/check-contrast.spec.ts"
   ]

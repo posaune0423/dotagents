@@ -14,7 +14,7 @@ xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記�
 
 ## Input
 
-- 調べたい内容（1文でOK）
+- 調べたい内容(1文でOK)
 
 不足時の質問:
 
@@ -22,7 +22,7 @@ xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記�
 
 ## Workflow
 
-1. Query を確定
+1. Queryを確定
    調べたいテーマを1文で定義する。
 
 2. Grok delegate
@@ -35,7 +35,7 @@ xAI Responses API + `x_search` を直接使う汎用リサーチスキル。記�
 - `--locale ja|global`
 - `--days 30`
 - `--out-dir data/xai-x-search`
-- `--dry-run`（API呼び出しなしでpayload確認）
+- `--dry-run`(API呼び出しなしでpayload確認)
 
 3. 結果確認
    保存された `.md/.txt/.json` と標準出力を確認し、必要ならクエリを調整して再実行する。

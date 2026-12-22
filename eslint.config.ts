@@ -37,7 +37,7 @@ export default defineConfig([
     files: ["bots/**/*.ts", "skills/bot-self-improve/**/*.ts"],
     extends: [tseslint.configs.recommended],
   },
-  { files: ["claude/hooks/block-protected-terms.ts"], extends: [tseslint.configs.recommended] },
+  { files: ["claude/hooks/*.ts"], extends: [tseslint.configs.recommended] },
   {
     // Skill scripts are Node CLIs. `document` and `Event` are here because Playwright
     // `page.evaluate(() => ...)` callbacks are serialised and run in the browser.

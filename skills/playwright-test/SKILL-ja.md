@@ -50,9 +50,9 @@ export default defineConfig({
 
 ## GitHub Actions
 
-### Linux フォント (CI 必須)
+### Linuxフォント (CI必須)
 
-Ubuntu/Debian ではデフォルトで日本語・CJK フォントがない。スクリーンショットの文字化けやレイアウト崩れの原因になる:
+Ubuntu/Debian ではデフォルトで日本語・CJKフォントがない。スクリーンショットの文字化けやレイアウト崩れの原因になる:
 
 ```yaml
 - name: Install fonts
@@ -63,7 +63,7 @@ Ubuntu/Debian ではデフォルトで日本語・CJK フォントがない。�
 
 `--with-deps`はシステム依存と基本的なフォントをいくつか入れる。スクリーンショットの日本語を毎回同じ見た目にするには、上のパッケージを足す。
 
-### 基本 (shard なし)
+### 基本 (shardなし)
 
 ```yaml
 name: E2E Tests
@@ -88,7 +88,7 @@ jobs:
           retention-days: 14
 ```
 
-### Shard 実行 (並列分割)
+### Shard実行 (並列分割)
 
 テストを複数ジョブに分割して高速化:
 
@@ -139,7 +139,7 @@ jobs:
           retention-days: 14
 ```
 
-shard 用に config で blob reporter を追加:
+shard用にconfigでblob reporterを追加:
 
 ```ts
 reporter: process.env.CI
@@ -147,9 +147,9 @@ reporter: process.env.CI
   : [['html']],
 ```
 
-### Shard × Browser Matrix（複数ブラウザ並列）
+### Shard × Browser Matrix(複数ブラウザ並列)
 
-複数ブラウザ × 複数 shard で組み合わせて実行する場合、`matrix` 軸を 2 つ持つ:
+複数ブラウザ × 複数shardで組み合わせて実行する場合、`matrix` 軸を2つ持つ:
 
 ```yaml
 jobs:
@@ -176,7 +176,7 @@ jobs:
           retention-days: 1
 ```
 
-merge ジョブで全 blob を 1 つの HTML に統合。ブラウザ × shard で artifact 名が `blob-chromium-0` / `blob-firefox-1` ... のように変わるので、pattern は `blob-*` にする:
+mergeジョブで全blobを1つのHTMLに統合。ブラウザ × shardでartifact名が `blob-chromium-0` / `blob-firefox-1` ... のように変わるので、patternは `blob-*` にする:
 
 ```yaml
 merge-reports:
@@ -201,9 +201,9 @@ merge-reports:
         retention-days: 14
 ```
 
-job 数は `browsers × shards` 倍になるので組み合わせ数に注意（3 × 4 = 12 ジョブ）。`fail-fast: false` で 1 ジョブ失敗時に他を止めない。`workers: 1` は **shard 内** の並列度（shard 自体が既に並列なので CI では 1 で良い、ローカル開発は `undefined` で auto）。
+job数は `browsers × shards` 倍になるので組み合わせ数に注意(3 × 4 = 12ジョブ)。`fail-fast: false` で1ジョブ失敗時に他を止めない。`workers: 1` は **shard内** の並列度(shard自体が既に並列なのでCIでは1で良い、ローカル開発は `undefined` でauto)。
 
-### Retry 戦略
+### Retry戦略
 
 ```ts
 // playwright.config.ts
@@ -227,20 +227,20 @@ test.describe("payment flow", () => {
 })
 ```
 
-### Trace / Screenshot / Video の選択基準
+### Trace / Screenshot / Videoの選択基準
 
-| 設定                  | 取得タイミング | 用途・サイズ                                              |
-| --------------------- | -------------- | --------------------------------------------------------- |
-| `'on'`                | 全テスト       | デバッグ時のみ。CI では非推奨（artifact が膨らむ）        |
-| `'on-first-retry'`    | リトライ時のみ | **CI デフォルト推奨**。flaky の原因調査に十分、サイズ最小 |
-| `'retain-on-failure'` | 失敗時に保持   | 失敗を 1 発で確実に捕まえたい場合。retry なしの環境で有用 |
-| `'off'`               | 取得なし       | 大規模 suite で artifact 容量を節約                       |
+| 設定                  | 取得タイミング | 用途・サイズ                                            |
+| --------------------- | -------------- | ------------------------------------------------------- |
+| `'on'`                | 全テスト       | デバッグ時のみ。CIでは非推奨(artifactが膨らむ)          |
+| `'on-first-retry'`    | リトライ時のみ | **CIデフォルト推奨**。flakyの原因調査に十分、サイズ最小 |
+| `'retain-on-failure'` | 失敗時に保持   | 失敗を1発で確実に捕まえたい場合。retryなしの環境で有用  |
+| `'off'`               | 取得なし       | 大規模suiteでartifact容量を節約                         |
 
-選択基準: **retry を 1 回以上設定するなら `on-first-retry`**（初回失敗 → リトライ時にトレース、サイズ ½）。**retry なし or 1 回失敗を即座に見たいなら `retain-on-failure`**。要件「failure のみ」と言われたら通常 `retain-on-failure` を指す。
+選択基準: **retryを1回以上設定するなら `on-first-retry`**(初回失敗 → リトライ時にトレース、サイズ ½)。**retryなしor 1回失敗を即座に見たいなら `retain-on-failure`**。要件「failure のみ」と言われたら通常 `retain-on-failure` を指す。
 
-### Browser 別の条件付きテスト
+### Browser別の条件付きテスト
 
-特定ブラウザでのみ skip / 動作差異を扱う:
+特定ブラウザでのみskip / 動作差異を扱う:
 
 ```ts
 import { test } from "@playwright/test"
@@ -271,11 +271,11 @@ test.describe("payment flow", () => {
 })
 ```
 
-`browserName` は `chromium` / `firefox` / `webkit` の 3 値。tag を使った CLI 絞り込み (`--grep @chromium-only`) と組み合わせると CI 設定の柔軟性が上がる。
+`browserName` は `chromium` / `firefox` / `webkit` の3値。tagを使ったCLI絞り込み (`--grep @chromium-only`) と組み合わせるとCI設定の柔軟性が上がる。
 
-### Flaky 検出運用
+### Flaky検出運用
 
-CI で flaky を検出して PR コメント / 集計するには JSON reporter を加える:
+CIでflakyを検出してPRコメント / 集計するにはJSON reporterを加える:
 
 ```ts
 reporter: process.env.CI
@@ -291,11 +291,11 @@ jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status ==
   test-results/results.json
 ```
 
-GitHub Actions で artifact 保存し、別ジョブで集計 → 過去 N 回分の傾向を track する運用が定番。厳格な CI では Playwright config に `failOnFlakyTests: !!process.env.CI` を設定するか、CLI で `--fail-on-flaky-tests` を渡す。
+GitHub Actionsでartifact保存し、別ジョブで集計 → 過去N回分の傾向をtrackする運用が定番。厳格なCIではPlaywright configに `failOnFlakyTests: !!process.env.CI` を設定するか、CLIで `--fail-on-flaky-tests` を渡す。
 
-## 鉄則: 固定 wait を使わない
+## 鉄則: 固定waitを使わない
 
-Playwright は要素がアクション可能になるまで自動で待機する。`waitForTimeout()` は禁止。
+Playwrightは要素がアクション可能になるまで自動で待機する。`waitForTimeout()` は禁止。
 
 ```ts
 // BAD
@@ -312,14 +312,14 @@ await expect(page.getByText("Success")).toBeVisible()
 expect(await page.getByText("Success").isVisible()).toBe(true)
 ```
 
-**One-shot 読み取り API は auto-retry しない**:
+**One-shot読み取りAPIはauto-retryしない**:
 
-| 形式                                                                      | 挙動                                       |
-| ------------------------------------------------------------------------- | ------------------------------------------ |
-| `expect(locator).toBeVisible()` / `toHaveText(...)` 等                    | **auto-retry あり**（既定 5s）。これを使う |
-| `await locator.isVisible()` / `innerText()` / `count()` / `textContent()` | **1 発読み取り、retry なし**。flaky の温床 |
+| 形式                                                                      | 挙動                                    |
+| ------------------------------------------------------------------------- | --------------------------------------- |
+| `expect(locator).toBeVisible()` / `toHaveText(...)` 等                    | **auto-retryあり**(既定5s)。これを使う  |
+| `await locator.isVisible()` / `innerText()` / `count()` / `textContent()` | **1発読み取り、retryなし**。flakyの温床 |
 
-flaky なら高確率で one-shot API を web-first assertion に置換できる:
+flakyなら高確率でone-shot APIをweb-first assertionに置換できる:
 
 ```ts
 // BAD
@@ -339,7 +339,7 @@ await page.waitForResponse("**/api/data") // API レスポンス待ち
 
 ## ネットワークトリガー
 
-**アクションの前に** Promise をセットアップする:
+**アクションの前に** Promiseをセットアップする:
 
 ```ts
 const responsePromise = page.waitForResponse("**/api/users")
@@ -353,14 +353,14 @@ const responsePromise = page.waitForResponse(
 )
 ```
 
-**`waitForResponse` が永久待機する罠**: 対象 API がそもそも呼ばれない（SPA で全データを初期 bundle に持つ、cache hit で skip する 等）ケースでは timeout まで止まる。**fallback 順位**:
+**`waitForResponse` が永久待機する罠**: 対象APIがそもそも呼ばれない(SPAで全データを初期bundleに持つ、cache hitでskipする 等)ケースではtimeoutまで止まる。**fallback順位**:
 
-1. まず `waitForResponse` が必須かを判定（API 呼出しが副作用の確定タイミングなら必要）
-2. API が呼ばれないなら **web-first assertion 単独** で十分（`await expect(page.getByTestId('result')).toBeVisible()`）
-3. timeout を短く制限したい場合は `{ timeout: 5_000 }` を渡す
-4. 任意レスポンスをカウントしたい場合は `page.on('response', ...)` で listener 化（waitFor ではなく event 集計）
+1. まず `waitForResponse` が必須かを判定(API呼出しが副作用の確定タイミングなら必要)
+2. APIが呼ばれないなら **web-first assertion単独** で十分(`await expect(page.getByTestId('result')).toBeVisible()`)
+3. timeoutを短く制限したい場合は `{ timeout: 5_000 }` を渡す
+4. 任意レスポンスをカウントしたい場合は `page.on('response', ...)` でlistener化(waitForではなくevent集計)
 
-### API モック
+### APIモック
 
 `page.route()` は `page.goto()` の**前に**登録する:
 
@@ -385,9 +385,9 @@ await page.route("**/api/data", async route => {
 await page.route("**/*.{png,jpg,jpeg}", route => route.abort())
 ```
 
-### HAR によるネットワーク記録・再生
+### HARによるネットワーク記録・再生
 
-実際の API レスポンスを記録して、テスト時にそのまま再生できる:
+実際のAPIレスポンスを記録して、テスト時にそのまま再生できる:
 
 ```ts
 // 記録: テスト実行時に HAR ファイルを生成
@@ -411,7 +411,7 @@ test("replay from HAR", async ({ page }) => {
 })
 ```
 
-CLI で HAR を記録する方法:
+CLIでHARを記録する方法:
 
 ```bash
 npx playwright open --save-har=tests/fixtures/api.har https://example.com
@@ -435,7 +435,7 @@ const body = await response.json()
 expect(body.id).toBeDefined()
 ```
 
-### Context レベルのルーティング
+### Contextレベルのルーティング
 
 全ページに共通のモックを適用する場合は `context.route()` を使う:
 
@@ -462,7 +462,7 @@ test("context-level mock", async ({ context, page }) => {
 await page.locator("#source").dragTo(page.locator("#target"))
 ```
 
-### DnD ライブラリ (react-dnd, dnd-kit, SortableJS)
+### DnDライブラリ (react-dnd, dnd-kit, SortableJS)
 
 ポインターイベントベースのライブラリは `dragTo` が動かないことが多い:
 
@@ -480,9 +480,9 @@ async function dragAndDrop(page: Page, source: Locator, target: Locator) {
 
 - `{ steps: 10 }` で中間の `pointermove`/`dragover` イベントを生成
 - `DataTransfer` を使うライブラリは `page.evaluate()` で合成イベントが必要な場合あり
-- アニメーションではなく最終状態（要素の順序・位置）をアサートする
+- アニメーションではなく最終状態(要素の順序・位置)をアサートする
 
-## モーダル / Dialog の扱い
+## モーダル / Dialogの扱い
 
 モーダルは `getByRole('dialog')` でスコープして内部要素を引く。閉じ確認は `toBeHidden()`:
 
@@ -505,7 +505,7 @@ await expect(
 ).toBeVisible()
 ```
 
-`role="alertdialog"` は警告系ダイアログ（削除確認など）で `getByRole('alertdialog')` を使う。
+`role="alertdialog"` は警告系ダイアログ(削除確認など)で `getByRole('alertdialog')` を使う。
 
 ## 認証の再利用
 
