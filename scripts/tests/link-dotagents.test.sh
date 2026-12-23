@@ -94,9 +94,9 @@ for settings in "${ROOT}/claude/settings.json" "${ROOT}/claude/settings.template
 	jq -e '
 		.autoCompactEnabled == true
 		and (.env | has("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE") | not)
-		and (has("autoCompactWindow") | not)
+		and .autoCompactWindow == 400000
 	' "${settings}" >/dev/null || {
-		echo "FAIL: ${settings#"${ROOT}/"} must enable auto-compaction and use the default window and threshold" >&2
+		echo "FAIL: ${settings#"${ROOT}/"} must enable auto-compaction with a 400K window and no percentage override" >&2
 		review_rc=1
 	}
 done

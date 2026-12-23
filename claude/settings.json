@@ -36,6 +36,7 @@
   },
   "effortLevel": "high",
   "autoCompactEnabled": true,
+  "autoCompactWindow": 400000,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "remoteControlAtStartup": true,
