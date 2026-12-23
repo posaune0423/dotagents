@@ -1,7 +1,5 @@
 {
-  "env": {
-    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70"
-  },
+  "env": {},
   "permissions": {
     "allow": ["mcp__pencil"],
     "deny": [
@@ -84,7 +82,6 @@
   "skipDangerousModePermissionPrompt": true,
   "effortLevel": "high",
   "autoCompactEnabled": true,
-  "autoCompactWindow": 1000000,
   "remoteControlAtStartup": true,
   "attribution": {
     "pr": ""
