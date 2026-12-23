@@ -1,7 +1,5 @@
 {
-  "env": {
-    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "70"
-  },
+  "env": {},
   "permissions": {
     "allow": []
   },
@@ -38,7 +36,6 @@
   },
   "effortLevel": "high",
   "autoCompactEnabled": true,
-  "autoCompactWindow": 1000000,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "remoteControlAtStartup": true,
