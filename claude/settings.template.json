@@ -82,6 +82,7 @@
   "skipDangerousModePermissionPrompt": true,
   "effortLevel": "high",
   "autoCompactEnabled": true,
+  "autoCompactWindow": 400000,
   "remoteControlAtStartup": true,
   "attribution": {
     "pr": ""
