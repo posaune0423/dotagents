@@ -6,11 +6,7 @@
 - When something is ambiguous and the work is reversible, proceed on an assumption and state it in the final answer. Ask only when the answer would materially change the deliverable, or before a destructive, public, or paid action. While waiting for an answer, keep working on whatever does not depend on it.
 - Local test, lint, format, type check, and build runs, file reads, and `git status`, `git diff`, and `git log` need no per-step confirmation.
 - After changing anything visual, such as a UI, slides, a diagram, or an image, respond so a human can check the difference at a glance. Show before and after images (screenshots or exported images) side by side, and list what changed where, from what to what. When a before image is not available, show the after image with a path or URL to check it, and say so.
-
-## Japanese Typography
-
-- In Japanese prose, use half-width symbols (`()`, `&`, `*`, `%`, `:`, etc.) and digits (`0-9`); never use full-width equivalents (`（）`, `＆`, `＊`, `％`, `：`, `０-９`). Leave code, paths, command examples, verbatim quotes, and sentence-ending `！`/`？` prescribed by `asuma-work-voice` as they are.
-- Do not put spaces between Japanese text and embedded English words or numbers (write `Codexの上限` and `3件`, not `Codex の上限` or `3 件`).
+- In Japanese text outside the formatter's coverage (such as chat replies and text not handled by a hook), use half-width symbols and digits and omit spaces between Japanese and English words or numbers. Preserve code, paths, command examples, verbatim quotes, and sentence-ending `！`/`？`.
 
 ## Skills and subagents
 

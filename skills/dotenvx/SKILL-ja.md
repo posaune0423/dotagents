@@ -5,7 +5,7 @@ description: dotenvx 環境変数管理ツールのリファレンス。暗号�
 
 # dotenvx Skill
 
-dotenvx は .env ファイルの読み込み・暗号化を行う環境変数管理ツール。言語・フレームワーク非依存。
+dotenvxは .envファイルの読み込み・暗号化を行う環境変数管理ツール。言語・フレームワーク非依存。
 
 ## インストール
 
@@ -58,15 +58,15 @@ dotenvx run -- node index.js
 ### 暗号化の仕組み
 
 - `dotenvx encrypt` 実行で公開鍵/秘密鍵ペアを生成
-- `DOTENV_PUBLIC_KEY`: .env ファイル内に保存（暗号化用）
-- `DOTENV_PRIVATE_KEY`: ローカル環境または CI に設定（復号化用）
-- 環境別: `DOTENV_PRIVATE_KEY_PRODUCTION` で自動判定
+- `DOTENV_PUBLIC_KEY`: .envファイル内に保存(暗号化用)
+- `DOTENV_PRIVATE_KEY`: ローカル環境またはCIに設定(復号化用)
+- 環境別: `DOTENV_PRIVATE_KEY_PRODUCTION`で自動判定
 
 ## オプション
 
 | オプション       | 説明                 |
 | ---------------- | -------------------- |
-| `-f, --env-file` | .env ファイル指定    |
+| `-f, --env-file` | .envファイル指定     |
 | `--overload`     | 後続ファイルで上書き |
 | `--quiet`        | 出力抑制             |
 | `--verbose`      | 詳細表示             |
@@ -89,11 +89,11 @@ dotenvx run -f .env.production -- npm start
 dotenvx run -f .env.development -f .env.local -- npm run dev
 ```
 
-## Key ローテーション
+## Keyローテーション
 
-private key が漏洩疑いになったとき、または定期的な rotation 時の手順。`dotenvx rotate` で新しい keypair を生成し、対象ファイルを再暗号化する。
+private keyが漏洩疑いになったとき、または定期的なrotation時の手順。`dotenvx rotate`で新しいkeypairを生成し、対象ファイルを再暗号化する。
 
-CI secret を先に新 key に更新してから、新暗号文を merge する。逆だと旧 key で新暗号文を復号しようとして prod が落ちる。
+CI secretを先に新keyに更新してから、新暗号文をmergeする。逆だと旧keyで新暗号文を復号しようとしてprodが落ちる。
 
 ```bash
 # 1. 作業ブランチ + 旧 key 退避
@@ -121,15 +121,15 @@ unset OLD_PRIV; set -o history
 
 **漏洩時の追加対応**:
 
-- git 履歴に残る旧暗号文は過去の旧 key で復号可能なまま。key ローテだけでは不十分
-- 暗号化されていた値自体（DB password、API key 等）も並行して再発行する（旧 key での復号リスクを断つため）
-- 履歴からの完全除去が必要なら `git filter-repo` を使うが、force push 影響が大きいので慎重に
+- git履歴に残る旧暗号文は過去の旧keyで復号可能なまま。keyローテだけでは不十分
+- 暗号化されていた値自体(DB password、API key等)も並行して再発行する(旧keyでの復号リスクを断つため)
+- 履歴からの完全除去が必要なら`git filter-repo`を使うが、force push影響が大きいので慎重に
 
-**ダウンタイム回避**: 一時的に `DOTENV_PRIVATE_KEY_PRODUCTION` と `DOTENV_PRIVATE_KEY_PRODUCTION_NEW` を並行保持し、デプロイ成功後に旧を削除する blue-green 運用も可。
+**ダウンタイム回避**: 一時的に`DOTENV_PRIVATE_KEY_PRODUCTION`と`DOTENV_PRIVATE_KEY_PRODUCTION_NEW`を並行保持し、デプロイ成功後に旧を削除するblue-green運用も可。
 
 ## GitHub Actions
 
-curl でインストール。完全な例は `assets/gh_action_example.yml` を参照。
+curlでインストール。完全な例は`assets/gh_action_example.yml`を参照。
 
 ```yaml
 steps:

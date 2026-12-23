@@ -52,7 +52,7 @@ test-schedules:
 test-cleanup:
     ./scripts/tests/safe-dev-storage-cleanup.test.sh
 
-# Integration tests for the Claude Code hook scripts in claude/hooks
+# Integration tests for the agent hook scripts in claude/hooks
 test-hooks:
     bun run tsc -p claude/hooks/tsconfig.json
     ./scripts/tests/hooks.test.sh
@@ -107,6 +107,11 @@ verify-project target:
 install target:
     ./scripts/sync-agents.sh --target "{{target}}"
 
+# Check typography in tracked Markdown and test the formatter and agent hooks
+test-ja-typography:
+    bun scripts/ja-typography.ts --check
+    bun test scripts/tests/ja-typography*.test.ts
+
 # --- dev (delegates to package.json / bun) ---
 
 # Nix の devShell に入ったあと、初回だけ。`bun install` が package.json の prepare（lefthook）まで実行する。一発なら: nix run .#setup
@@ -123,4 +128,4 @@ lint:
     bun run lint
 
 check:
-    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-frontmatter && just test-skills && just test-ab
+    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-ja-typography && just test-frontmatter && just test-skills && just test-ab

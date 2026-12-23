@@ -180,6 +180,15 @@ assert_link "${WORKTREE_HOME}/.agents/skills" "${FIXTURE_MAIN_CANONICAL}/skills"
 [[ ! -e "${WORKTREE_HOME}/.agents/skills/private-fixture" ]] || fail "global link exposed a bot-only skill"
 HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify
 
+typography_fixture="${FIXTURE_MAIN}/claude/hooks/fix-ja-typography.ts"
+printf 'import "./missing-typography-dependency.ts"\n' >"${typography_fixture}"
+if HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify >"${TEST_ROOT}/typography.log" 2>&1; then
+	fail "global verifier accepted an unloadable Japanese typography hook"
+fi
+rg -F "Japanese typography hook cannot load" "${TEST_ROOT}/typography.log"
+printf 'export {}\n' >"${typography_fixture}"
+HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify
+
 ln -s bots/skills/private-fixture "${FIXTURE_MAIN}/indirect"
 ln -s ../indirect "${FIXTURE_MAIN}/skills/alias"
 if HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify >"${TEST_ROOT}/private-alias.log" 2>&1; then
