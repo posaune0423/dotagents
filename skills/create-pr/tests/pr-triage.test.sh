@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Integration tests for skills/create-pr/scripts/{poll-pr,triage-pr}.sh using a
+# Integration tests for skills/create-pr/scripts/triage-pr.sh using a
 # stub `gh` on PATH. The stub mirrors the real CLI's contract closely enough to
 # catch the failures that matter: `--slurp` rejects `--jq`, checks come back as
 # tab-separated rows, and API pages arrive as an array of arrays.
@@ -96,20 +96,13 @@ assert_contains "${out}" "REVIEW: APPROVED reviewer-b 2026-09-10T07:00:00Z https
 assert_contains "${out}" "COMMENT: conversation bot 2026-09-10T06:24:39Z https://example.test/c/701 summary comment" "triage should print the newest conversation comment"
 assert_excludes "${out}" "COMMENT: inline" "triage must not invent inline comments"
 
-# --- poll: one iteration reports checks, new review, new comment ----------------
-out="$(POLL_ONCE=1 bash "${SCRIPTS}/poll-pr.sh" --pr 24 --repo owner/repo --exit-when-green 2>&1)" || out="<exit $?> ${out}"
-assert_contains "${out}" "Checks: total=2 pending=0 failed=0 success=2" "poll checks summary"
-assert_contains "${out}" "Checks green; exiting early." "poll should exit early when green"
-assert_contains "${out}" "New review (APPROVED) by @reviewer-b at 2026-09-10T07:00:00Z" "poll should report the newest review"
-assert_contains "${out}" "LGTM ship it" "poll should flatten newlines in the review body"
-assert_contains "${out}" "New conversation comment by @bot" "poll should report the newest conversation comment"
-
-# --- poll: a failed check is counted and listed ------------------------------
+# --- triage: a failed check is counted and listed ------------------------------
 printf 'bun-check\tfail\t5s\thttps://example.test/run/2\t\nbun-lint\tpending\t\t\t\n' >"${CHECKS_FILE}"
-out="$(POLL_ONCE=1 bash "${SCRIPTS}/poll-pr.sh" --pr 24 --repo owner/repo --exit-when-green 2>&1)" || out="<exit $?> ${out}"
-assert_contains "${out}" "Checks: total=2 pending=1 failed=1 success=0" "poll should count fail and pending"
-assert_contains "${out}" "- bun-check (fail) https://example.test/run/2" "poll should list the failed check with its url"
-assert_excludes "${out}" "Checks green" "poll must not report green with failures"
+out="$(bash "${SCRIPTS}/triage-pr.sh" --pr 24 --repo owner/repo 2>&1)" || out="<exit $?> ${out}"
+assert_contains "${out}" "CI: total=2 pending=1 failed=1 success=0" "triage should count fail and pending"
+assert_contains "${out}" "FAIL: bun-check fail https://example.test/run/2" "triage should list the failed check with its url"
 
-echo "pr-poll tests: ${pass} passed, ${fail} failed"
+echo "pr-triage tests: ${pass} passed, ${fail} failed"
 [[ ${fail} -eq 0 ]]
+
+bun test "${SKILL_DIR}/tests/wait-ci.test.ts"

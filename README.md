@@ -250,9 +250,12 @@ Codex側では新しいフックを`/hooks`で確認・承認してから使い�
 | `block-pr-attribution.sh`                 | PreToolUse (Bash)                        | 本文に「Generated with Claude Code」フッターを含むPRの作成・編集(`gh pr create` / `gh pr edit`など)を拒否 |
 | `block-protected-terms.ts`                | PreToolUse (Bash)                        | 公開・記録する内容の保護語を検査する。登録は`block-protected-terms.mjs`経由                               |
 | `fix-ja-typography.ts`                    | PreToolUse (Write/Edit/apply_patch/Bash) | 書き込む日本語の表記を整える                                                                              |
+| `redirect-foreground-waits.ts`            | PreToolUse (Bash)                        | 単独のCI監視を1回の状態確認に変更し、待機やファイル検索の次の手順を案内する                               |
 | `user_prompt_submit_proactive_context.sh` | UserPromptSubmit(Codexのみ)              | `evidence-work`へのルーティング補助を追加コンテキストとして差し込む                                       |
 
 `claude/hooks/`と`codex/hooks/`の`.sh`・`.ts`とこの表の対応は`just test-readme-hooks`(`just check`に含まれる)で検査します。
+
+`redirect-foreground-waits.ts`は`shfmt`でBashの構文を解析します。Homebrewやmiseなど既知の場所に入った`gh`の単独の監視コマンドは1回の状態確認に変更します。パスで指定した`gh`と、Claude Codeのautoモードやplanモードでは、入力を保持して案内だけを加えます。続きの処理があるコマンド、合計30秒を超えるか上限のない`sleep`の待機ループ、`/`を対象にした`find`や`bfs`には、元の入力を保持して次の手順を案内します。構文を解析できない場合は元の入力を通します。Claude Codeには`claude/settings.template.json`の同名フックを利用中の設定に追加し、Codexでは`/hooks`で確認・承認します。
 
 `fix-ja-typography.ts`は、`just check`とCIで使う[日本語表記チェッカー](scripts/ja-typography.ts)を呼び出します。
 dotagentsの追跡対象Markdown(`ab/fixtures/`、symlink、`skills-lock.json`に記録した外部スキルを除く)は、`bun scripts/ja-typography.ts --check`で検査し、`--fix`で修正できます。

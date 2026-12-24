@@ -25,6 +25,7 @@ export default defineConfig([
       "skills/**/scripts/**/*.ts",
       "!skills/browser-account-check/scripts/**/*.ts",
       "!skills/bot-self-improve/scripts/**/*.ts",
+      "!skills/create-pr/scripts/**/*.ts",
       // Third-party skill kept byte-identical to upstream (see .prettierignore).
       "skills/extract-taste/**",
     ],
@@ -62,6 +63,9 @@ export default defineConfig([
     files: ["ab/**/*.ts"],
     extends: [tseslint.configs.recommended],
   },
-  { files: ["skills/browser-account-check/**/*.ts"], extends: [tseslint.configs.recommended] },
+  {
+    files: ["skills/browser-account-check/**/*.ts", "skills/create-pr/**/*.ts"],
+    extends: [tseslint.configs.recommended],
+  },
   prettier,
 ])
