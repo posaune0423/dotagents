@@ -1,10 +1,20 @@
 import { closeSync, openSync, readSync } from "node:fs"
-import { birthOf, bootId, commandEnv, describeSurvivors, fingerprint, killTree, spawnInternal } from "./process.ts"
+import {
+  birthOf,
+  bootId,
+  commandEnv,
+  describeSurvivors,
+  fingerprint,
+  killTree,
+  memoryIsCritical,
+  spawnInternal,
+} from "./process.ts"
 import { classes, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
 
 const maxAttempts = 3
 const agingMs = 60_000
 const inheritedLeaseCheckMs = 1000
+const memoryCheckMs = 2000
 
 export async function supervise(queue: Queue, id: string, token: string) {
   const unlock = queue.lock(id)
@@ -249,6 +259,7 @@ export async function runQueue(queue: Queue) {
       const next = queue.write(() => {
         const now = Date.now()
         let deadline = Infinity
+        let heldForMemory = false
         const { cpu, memory } = queue.budget()
         let usedCpu = 0
         let usedMemory = 0
@@ -334,6 +345,12 @@ export async function runQueue(queue: Queue) {
             for (const name of spec.resources) resources.add(name)
             continue
           }
+          // One job may still run, so the queue always advances.
+          if (usedCpu > 0 && memoryIsCritical()) {
+            heldForMemory = true
+            deadline = Math.min(deadline, now + memoryCheckMs)
+            break
+          }
           const token = crypto.randomUUID()
           queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ? WHERE id = ?", [token, now, job.id])
           starts.push({ id: job.id, token })
@@ -343,6 +360,9 @@ export async function runQueue(queue: Queue) {
           for (const name of spec.resources) resources.add(name)
           deadline = Math.min(deadline, now + spec.timeoutMs)
         }
+
+        if (heldForMemory) queue.db.run("INSERT OR REPLACE INTO settings VALUES ('held', 'memory')")
+        else queue.db.run("DELETE FROM settings WHERE key = 'held'")
 
         const mail = queue.db
           .query<Delivery, []>(

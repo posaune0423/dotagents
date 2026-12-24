@@ -275,17 +275,30 @@ async function main([action, ...args]: string[]) {
           options: { cpu: { type: "string" }, "memory-mib": { type: "string" }, launchd: { type: "boolean" } },
         })
         if (values.launchd && process.platform !== "darwin") throw Error("--launchd requires macOS")
+        // Every class fits any budget accepted here, so a change cannot strand a waiting job.
+        const grants = Object.values(classes)
         const budget = {
-          cpu: integer(values.cpu ?? "", 2, 1024, "--cpu"),
-          memory: integer(values["memory-mib"] ?? "", 2048, 1048576, "--memory-mib"),
+          cpu: integer(values.cpu ?? "", Math.max(...grants.map(grant => grant.cpu)), 1024, "--cpu"),
+          memory: integer(
+            values["memory-mib"] ?? "",
+            Math.max(...grants.map(grant => grant.memory)),
+            1048576,
+            "--memory-mib",
+          ),
         }
         queue.write(() => {
-          if (queue.db.query("SELECT 1 FROM jobs WHERE phase != 'done' LIMIT 1").get()) {
-            throw Error("Set the host budget when the queue is empty")
+          // Switching who starts the runner could leave waiting jobs without a starter.
+          const launchd = Boolean(queue.db.query("SELECT 1 FROM settings WHERE key = 'launchd'").get())
+          if (
+            launchd !== Boolean(values.launchd) &&
+            queue.db.query("SELECT 1 FROM jobs WHERE phase != 'done' LIMIT 1").get()
+          ) {
+            throw Error(`The queue has jobs. ${launchd ? "Add" : "Omit"} --launchd to change only the budget`)
           }
           queue.db.run("INSERT OR REPLACE INTO settings VALUES ('budget', ?)", [JSON.stringify(budget)])
           if (values.launchd) queue.db.run("INSERT OR REPLACE INTO settings VALUES ('launchd', '1')")
           else queue.db.run("DELETE FROM settings WHERE key = 'launchd'")
+          queue.notify()
         })
         print(budget)
         return
@@ -316,6 +329,9 @@ async function main([action, ...args]: string[]) {
                 Number(
                   queue.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'runner'").get()?.value,
                 ) || null,
+              heldFor:
+                queue.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'held'").get()?.value ??
+                null,
               jobs: queue.db
                 .query<Job, []>("SELECT * FROM jobs ORDER BY phase = 'done', rowid DESC LIMIT 100")
                 .all()
