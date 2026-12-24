@@ -4,7 +4,7 @@
 
 - **Gate**: `just check` runs format, lint, typecheck, and the tests. Run it once when you are done editing, and again after a rebase or fix. Never `--no-verify`.
 - **While iterating**: run only what you touched. <!-- init-agent: single-test, typecheck, lint, and format commands for one file or package -->
-- CI: `gh pr checks --watch`. Read failures with `gh run view <id> --log-failed`; filter long logs with `grep -nE "error|FAIL"` instead of tailing.
+- CI: Run `gh pr checks` once after pushing. For pending checks, hand off to the coordinator or register one host completion notification, then end the turn. Report the snapshot if no wake-up is available. Read failures with `gh run view <id> --log-failed`.
 
 # Repo Rules
 

@@ -58,7 +58,7 @@ failed=0
 success=0
 failed_checks=""
 
-# Same rationale as poll-pr.sh: JSON mode exits non-zero on failed checks.
+# Retain check rows even when gh exits non-zero for failed or pending checks.
 checks_output=$(gh pr checks "$pr" --repo "$repo" 2>/dev/null || true)
 if [[ -n "$checks_output" ]]; then
 	while IFS=$'\t' read -r check_name check_state _check_age check_url _rest; do

@@ -99,12 +99,9 @@ query($owner:String!,$name:String!,$number:Int!){
 --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
 ```
 
-### 7) CIを確認する
+### 7) CIを1回確認して待機を引き継ぐ
 
-```bash
-gh pr checks "$PR"
-gh pr checks "$PR" --watch --interval 25
-```
+push後に[create-prの`wait-ci.ts`コマンド](../create-pr/SKILL.md#4-check-ci-once-and-hand-off-the-wait)を実行する。CIやレビューの結果が未着なら、出力に従って引き継ぎ、ターンを終える。update-prから呼ばれた場合は、その手順側でこの確認を1回行う。
 
 ## 注意点
 

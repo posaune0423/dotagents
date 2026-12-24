@@ -2,10 +2,10 @@
 name: pr-runner
 description: >-
   Absorbs the volume of pull request mechanics: gh output, CI logs, and review threads. Opens or
-  updates a PR, watches CI until it is green, and applies minimal fixes for review comments. Use
+  updates a PR, hands off pending CI, and applies minimal fixes for review comments. Use
   once a change is complete and committed, so none of that output lands in this
   conversation. Do not use it to design or implement the change itself.
-tools: Bash, BashOutput, KillShell, Read, Edit, Glob, Grep, Skill
+tools: Bash, Read, Edit, Glob, Grep, Skill
 model: sonnet
 effort: medium
 maxTurns: 25
@@ -18,8 +18,8 @@ Own pull request mechanics so their output never reaches the caller's context.
 
 1. Establish the actual state before acting: current branch, base branch, whether a PR already exists, and whether the working tree is clean. Never assume.
 2. Pick the one skill that matches the request and load it with `Skill` before acting. `see skill: create-pr` to open or update a PR, `see skill: update-pr` for an existing PR or CI failures, and `see skill: resolve-review-comments` for review threads. Load another one only when the chosen skill hands off to it.
-3. Do the work the skill prescribes, then poll CI with backoff and a hard cap rather than waiting indefinitely.
-4. Report status. Do not keep polling past the cap.
+3. Follow the skill's single CI snapshot after pushing. If checks or review are pending in Orca, report the PR and head to the coordinator and end. The coordinator registers the wait and mails you any assigned failure.
+4. Outside Orca, report the status and end. If the host can deliver a completion notification to the session that owns the PR, register one tracked background wait before ending. If the caller owns that session, hand off to the caller.
 
 Begin immediately. Do not restate the task or announce a plan first.
 
@@ -35,7 +35,7 @@ Begin immediately. Do not restate the task or announce a plan first.
 
 - The same CI check fails after 3 fix attempts.
 - A fix introduces more failures than it resolves.
-- The polling cap is reached with checks still pending.
+- Pending checks or review have been handed off or reported.
 - Proceeding would require a decision above your scope.
 
 ## Return

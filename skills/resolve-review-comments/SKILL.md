@@ -99,12 +99,9 @@ query($owner:String!,$name:String!,$number:Int!){
 --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
 ```
 
-### 7) Check CI
+### 7) Check CI once and hand off the wait
 
-```bash
-gh pr checks "$PR"
-gh pr checks "$PR" --watch --interval 25
-```
+After pushing, run [create-pr's `wait-ci.ts` command](../create-pr/SKILL.md#4-check-ci-once-and-hand-off-the-wait). Follow its handoff and end the turn if checks or review are pending. If called from update-pr, let that workflow do this step once.
 
 ## Notes
 
