@@ -6,7 +6,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm"
 import { frontmatter } from "micromark-extension-frontmatter"
 import { gfm } from "micromark-extension-gfm"
 
-const parse = (source: string) =>
+export const parse = (source: string) =>
   fromMarkdown(source, {
     extensions: [frontmatter(["yaml", "toml"]), gfm()],
     mdastExtensions: [frontmatterFromMarkdown(["yaml", "toml"]), gfmFromMarkdown()],

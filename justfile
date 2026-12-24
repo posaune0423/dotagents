@@ -83,6 +83,11 @@ test-frontmatter:
     bun run tsc -p scripts/tsconfig.json
     bun test scripts/tests/frontmatter.test.ts
 
+# Relative links in tracked Markdown resolve to tracked files
+test-markdown-links:
+    bun run tsc -p scripts/tsconfig.json
+    bun test scripts/tests/markdown-links.test.ts
+
 # Unit tests for the A/B harness (fixtures, metrics, blinding; no model calls)
 test-ab:
     bun run tsc -p ab/tsconfig.json
@@ -134,7 +139,7 @@ check: check-lint check-repo check-bots check-skills
 check-lint:
     bun run check
 
-check-repo: test-links test-schedules test-cleanup test-hooks test-agent-account test-agent-routing test-cloud-setup test-evidence-routing test-justfile-scope test-readme-hooks test-ja-typography test-frontmatter test-ab
+check-repo: test-links test-schedules test-cleanup test-hooks test-agent-account test-agent-routing test-cloud-setup test-evidence-routing test-justfile-scope test-readme-hooks test-ja-typography test-frontmatter test-markdown-links test-ab
     ./scripts/tests/check-partitions.test.sh
 
 check-bots: (test-skills "bots")
