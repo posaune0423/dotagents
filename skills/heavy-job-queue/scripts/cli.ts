@@ -16,6 +16,7 @@ heavy-job launchd-plist
 
 Options: --class light|browser|measurement, --timeout SECONDS, --priority 0..2,
   --resource NAME, --input KEY=VALUE, --env NAME (repeatable),
+  --non-interruptible (requires --timeout), --legacy-exit-75 (run only),
   --reuse, --wake-dispatch ID, --wake-bot bot:ID --chat ID`
 
 const owner = process.env.ORCA_AGENT_SESSION_ID ?? `local:${process.getuid?.()}`
@@ -44,25 +45,31 @@ function kick(queue: Queue) {
   })
 }
 
-function submit(queue: Queue, args: string[], async: boolean) {
+function submit(queue: Queue, args: string[], asynchronous: boolean) {
   const separator = args.indexOf("--")
   if (separator < 0 || !args[separator + 1]) throw Error(help)
   const { values } = parseArgs({
     args: args.slice(0, separator),
     options: {
       class: { type: "string", default: "light" },
-      timeout: { type: "string", default: "1200" },
+      timeout: { type: "string" },
       priority: { type: "string", default: "0" },
       resource: { type: "string", multiple: true, default: [] },
       input: { type: "string", multiple: true, default: [] },
       env: { type: "string", multiple: true, default: [] },
       reuse: { type: "boolean" },
+      "non-interruptible": { type: "boolean" },
+      "legacy-exit-75": { type: "boolean" },
       "wake-dispatch": { type: "string" },
       "wake-bot": { type: "string" },
       chat: { type: "string" },
     },
   })
   if (!Object.hasOwn(classes, values.class)) throw Error("Use --class light, browser, or measurement")
+  if (values["non-interruptible"] && values.timeout === undefined) {
+    throw Error("--non-interruptible requires an explicit --timeout")
+  }
+  if (asynchronous && values["legacy-exit-75"]) throw Error("--legacy-exit-75 is for synchronous run")
   const env = { ...baseEnv }
   for (const name of values.env) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error(`Invalid environment variable name: ${name}`)
@@ -74,12 +81,13 @@ function submit(queue: Queue, args: string[], async: boolean) {
   if (values.input.some(input => !/^[^=]+=/s.test(input))) throw Error("Declare inputs as --input KEY=VALUE")
 
   const dispatch =
-    values["wake-dispatch"] ?? (async && !values["wake-bot"] ? process.env.HEAVY_JOB_WAKE_DISPATCH : undefined)
+    values["wake-dispatch"] ?? (asynchronous && !values["wake-bot"] ? process.env.HEAVY_JOB_WAKE_DISPATCH : undefined)
   const bot = values["wake-bot"]
   if ((dispatch && bot) || Boolean(bot) !== Boolean(values.chat))
     throw Error("Choose one wake route and specify the existing chat for --wake-bot")
-  if (!async && (dispatch || bot)) throw Error("Use submit for result mail")
-  const to = bot ?? (dispatch ? `dispatch:${dispatch.replace(/^dispatch:/, "")}` : async ? workerSession : undefined)
+  if (!asynchronous && (dispatch || bot)) throw Error("Use submit for result mail")
+  const to =
+    bot ?? (dispatch ? `dispatch:${dispatch.replace(/^dispatch:/, "")}` : asynchronous ? workerSession : undefined)
   let wake: Wake | undefined
   if (to) {
     const from = process.env.ORCA_AGENT_SESSION_ID
@@ -98,7 +106,8 @@ function submit(queue: Queue, args: string[], async: boolean) {
     class: values.class as JobClass,
     resources,
     env: Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))),
-    timeoutMs: integer(values.timeout, 1, 86400, "--timeout") * 1000,
+    timeoutMs: integer(values.timeout ?? "1200", 1, 86400, "--timeout") * 1000,
+    nonInterruptible: values["non-interruptible"] || undefined,
   }
   const priority = integer(values.priority, 0, 2, "--priority")
   const key = new Bun.CryptoHasher("sha256")
@@ -147,21 +156,26 @@ function submit(queue: Queue, args: string[], async: boolean) {
   })
   kick(queue)
   return {
-    ...receipt,
-    next:
-      receipt.disposition === "reused"
-        ? `Read the saved result with heavy-job status ${receipt.id}.`
-        : wake
-          ? "End your turn. The result will arrive in the selected Orca conversation."
-          : `Collect the result with heavy-job wait ${receipt.id}.`,
+    legacyExit75: values["legacy-exit-75"],
+    output: {
+      ...receipt,
+      next:
+        receipt.disposition === "reused"
+          ? `Read the saved result with heavy-job status ${receipt.id}.`
+          : wake
+            ? "End your turn. The result will arrive in the selected Orca conversation."
+            : `Collect the result with heavy-job wait ${receipt.id}.`,
+    },
   }
 }
 
 function status(queue: Queue, job: Job) {
+  const spec = JSON.parse(job.spec) as Spec
   return {
     id: job.id,
     phase: job.phase,
-    class: (JSON.parse(job.spec) as Spec).class,
+    class: spec.class,
+    nonInterruptible: Boolean(spec.nonInterruptible),
     priority: job.priority,
     submitted: job.submitted,
     started: job.started,
@@ -276,11 +290,11 @@ async function main([action, ...args]: string[]) {
         return
       }
       case "submit":
-        print(submit(queue, args, true))
+        print(submit(queue, args, true).output)
         return
       case "run": {
-        const receipt = submit(queue, args, false)
-        const done = await wait(queue, receipt.id)
+        const { output, legacyExit75 } = submit(queue, args, false)
+        const done = await wait(queue, output.id)
         const file = Bun.file(done.log)
         if (await file.exists()) {
           for await (const chunk of file.stream()) {
@@ -288,7 +302,8 @@ async function main([action, ...args]: string[]) {
           }
         }
         if (done.result?.detail) console.error(done.result.detail)
-        process.exitCode = done.result!.exitCode
+        const result = done.result!
+        process.exitCode = legacyExit75 && result.kind === "exited" && result.exitCode === 75 ? 1 : result.exitCode
         return
       }
       case "status":
@@ -332,7 +347,11 @@ async function main([action, ...args]: string[]) {
       const requested = queue.write(() => {
         const request = queue.db.query("SELECT 1 FROM requests WHERE job = ? AND owner = ?").get(id, owner)
         if (!request) throw Error("Only a submitter can cancel its own request")
-        if (queue.job(id)?.phase === "done") return false
+        const current = queue.job(id)!
+        if (current.phase === "done") return false
+        if (current.phase === "running" && (JSON.parse(current.spec) as Spec).nonInterruptible) {
+          throw Error("This non-interruptible job is already running")
+        }
         queue.db.run("UPDATE requests SET cancelled = 1 WHERE job = ? AND owner = ?", [id, owner])
         const remaining = queue.db.query("SELECT 1 FROM requests WHERE job = ? AND cancelled = 0 LIMIT 1").get(id)
         if (!remaining) queue.db.run("UPDATE jobs SET cancelled = 1 WHERE id = ?", [id])

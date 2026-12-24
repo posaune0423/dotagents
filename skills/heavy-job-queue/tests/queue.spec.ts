@@ -21,9 +21,9 @@ async function fixture() {
   expect(Bun.spawnSync(["git", "init", "-q", cwd]).exitCode).toBe(0)
   expect(Bun.spawnSync(["git", "-C", cwd, "add", "tracked"]).exitCode).toBe(0)
 
-  async function command(args: string[], extra: Record<string, string> = {}) {
+  async function command(args: string[], extra: Record<string, string> = {}, workdir = cwd) {
     const child = Bun.spawn([process.execPath, cli, ...args], {
-      cwd,
+      cwd: workdir,
       env: { PATH: process.env.PATH, HOME: process.env.HOME, HEAVY_JOB_STATE: state, ...extra },
       stdout: "pipe",
       stderr: "pipe",
@@ -40,8 +40,8 @@ async function fixture() {
     if (child.code !== 0) throw Error(child.stderr || `CLI exited ${child.code}`)
     return child.stdout
   }
-  async function submit(args: string[], extra?: Record<string, string>) {
-    const child = await command(["submit", ...args], extra)
+  async function submit(args: string[], extra?: Record<string, string>, workdir?: string) {
+    const child = await command(["submit", ...args], extra, workdir)
     if (child.code !== 0) throw Error(child.stderr)
     return { ...(JSON.parse(child.stdout) as Receipt), pid: child.pid }
   }
@@ -117,6 +117,8 @@ test("12 independent submissions leave no waiting processes; memory, CPU and exc
   const f = await fixture()
   try {
     await f.output(["configure", "--cpu", "4", "--memory-mib", "2048"])
+    const otherRepo = join(f.tmp, "other-repo")
+    expect(Bun.spawnSync(["git", "init", "-q", otherRepo]).exitCode).toBe(0)
     const browser = f.gate("browser", ["--class", "browser", "--resource", "port:8080", "--timeout", "10"])
     const active = await f.submit(browser.args)
     await f.until(
@@ -124,7 +126,7 @@ test("12 independent submissions leave no waiting processes; memory, CPU and exc
       value => value.phase === "running",
     )
     const jobs = await Promise.all(
-      Array.from({ length: 10 }, (_, index) => f.submit(["--", "/bin/echo", String(index)])),
+      Array.from({ length: 10 }, (_, index) => f.submit(["--", "/bin/echo", String(index)], {}, otherRepo)),
     )
     expect((await f.snapshot()).jobs.filter(job => job.phase === "queued").length).toBe(10)
     const sole = f.gate("sole", ["--class", "measurement", "--priority", "2", "--timeout", "10"])
@@ -185,6 +187,46 @@ test("12 independent submissions leave no waiting processes; memory, CPU and exc
     console.log(
       "observed: 12 submitters exited, 11 queued jobs had zero supervisors, grants 2:2/4:4, one measurement alone, port conflict serialized",
     )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("the synchronous legacy bridge reserves exit 75 and keeps other command exit codes", async () => {
+  const f = await fixture()
+  try {
+    for (const code of [0, 7, 75]) {
+      const args = ["--", "/bin/sh", "-c", 'printf "%s" "$LEGACY_COMMAND_ENV"; exit "$1"', "job", String(code)]
+      const env = { LEGACY_COMMAND_ENV: "legacy value" }
+      const legacy = await f.command(["run", "--legacy-exit-75", "--env", "LEGACY_COMMAND_ENV", ...args], env)
+      expect(legacy.stdout).toBe("legacy value")
+      expect(legacy.code).toBe(code === 75 ? 1 : code)
+    }
+    expect((await f.command(["run", "--", "/bin/sh", "-c", "exit 75"])).code).toBe(75)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("non-interruptible jobs require a timeout and cannot be cancelled after start", async () => {
+  const f = await fixture()
+  try {
+    const invalid = await f.command(["submit", "--non-interruptible", "--", "/bin/true"])
+    expect(invalid.code).toBe(1)
+    expect(invalid.stderr).toContain("requires an explicit --timeout")
+    const gate = f.gate("protected", ["--non-interruptible", "--timeout", "10"])
+    const job = await f.submit(gate.args)
+    await f.until(
+      () => f.status(job.id),
+      status => status.phase === "running",
+    )
+    expect((await f.command(["cancel", job.id])).stderr).toContain("is already running")
+    await gate.release()
+    expect((await f.wait(job.id)).result).toMatchObject({ kind: "exited", exitCode: 0 })
+
+    const slow = f.gate("protected-deadline", ["--non-interruptible", "--timeout", "1"])
+    const deadline = await f.submit(slow.args)
+    expect((await f.wait(deadline.id)).result).toMatchObject({ kind: "timed-out", exitCode: 124 })
   } finally {
     await f.cleanup()
   }

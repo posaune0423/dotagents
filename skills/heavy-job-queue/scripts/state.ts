@@ -21,6 +21,7 @@ export type Spec = {
   class: JobClass
   resources: string[]
   timeoutMs: number
+  nonInterruptible?: boolean
 }
 export type Result = {
   kind: "exited" | "timed-out" | "cancelled" | "interrupted" | "changed" | "failed"
