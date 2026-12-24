@@ -164,6 +164,15 @@ export class Queue {
     return row ? (JSON.parse(row.value) as Budget) : { cpu: 4, memory: 4096 }
   }
 
+  measurementBatch(): string[] {
+    const row = this.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'measurements'").get()
+    return row ? (JSON.parse(row.value) as string[]) : []
+  }
+
+  setMeasurementBatch(ids: string[]) {
+    this.db.run("INSERT OR REPLACE INTO settings VALUES ('measurements', ?)", [JSON.stringify(ids)])
+  }
+
   finish(id: string, result: Result) {
     this.db.run("UPDATE jobs SET phase = 'done', result = ?, token = NULL WHERE id = ?", [JSON.stringify(result), id])
     this.notify()
