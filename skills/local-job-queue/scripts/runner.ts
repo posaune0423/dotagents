@@ -321,15 +321,19 @@ export async function runQueue(queue: Queue) {
           queuedCount++
           const spec = JSON.parse(job.spec) as Spec
           const grant = classes[spec.class]
-          // Hold the head when blocked so younger small jobs cannot starve it or a measurement.
+          // Hold the line for capacity so younger small jobs cannot starve this job or a measurement.
           if (
             exclusive ||
             (grant.exclusive && usedCpu > 0) ||
             usedCpu + grant.cpu > cpu ||
-            usedMemory + grant.memory > memory ||
-            spec.resources.some(name => resources.has(name))
+            usedMemory + grant.memory > memory
           )
             break
+          if (spec.resources.some(name => resources.has(name))) {
+            // Step aside, but claim every declared name so later jobs that share one stay behind this job.
+            for (const name of spec.resources) resources.add(name)
+            continue
+          }
           const token = crypto.randomUUID()
           queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ? WHERE id = ?", [token, now, job.id])
           starts.push({ id: job.id, token })

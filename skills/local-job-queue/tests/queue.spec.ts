@@ -670,3 +670,136 @@ test("process and boot identities do not depend on the timezone or the wall cloc
   // A wall-clock step cannot be made in a test. A UUID rules out the adjustable boot time.
   expect((await bootId()).trim()).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)
 })
+
+test("a job waiting only for a named resource steps aside, keeps its turn, and is not starved", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["configure", "--cpu", "4", "--memory-mib", "4096"])
+    const running = async (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const phases = async (ids: string[]) => Promise.all(ids.map(async id => (await f.status(id)).phase))
+    const port = ["--resource", "port:5184", "--timeout", "20"]
+    const holder = f.gate("holder", port)
+    const first = f.gate("first", port)
+    // The second job also needs a free resource, which the later job must not take ahead of it.
+    const second = f.gate("second", [...port, "--resource", "db"])
+    const third = f.gate("third", ["--resource", "db", "--timeout", "20"])
+    const unrelated = f.gate("unrelated", ["--timeout", "20"])
+
+    const holderJob = await f.submit(holder.args)
+    await running(holderJob.id)
+    const firstJob = await f.submit(first.args)
+    const secondJob = await f.submit(second.args)
+    const thirdJob = await f.submit(third.args)
+    const unrelatedJob = await f.submit(unrelated.args)
+    await running(unrelatedJob.id)
+    const waiting = [firstJob.id, secondJob.id, thirdJob.id]
+    expect(await phases(waiting)).toEqual(["queued", "queued", "queued"])
+
+    // Small jobs that keep arriving use the free slots but do not pass the first job once its port is free.
+    const small = await Promise.all(
+      Array.from({ length: 4 }, (_, index) => f.submit(["--", "/bin/echo", String(index)])),
+    )
+    const late = f.gate("late", ["--timeout", "20"])
+    const lateJob = await f.submit(late.args)
+    expect(await phases(waiting)).toEqual(["queued", "queued", "queued"])
+    await holder.release()
+    await running(firstJob.id)
+    expect(await phases([secondJob.id, thirdJob.id, lateJob.id])).toEqual(["queued", "queued", "queued"])
+
+    await unrelated.release()
+    await Promise.all(small.map(job => f.wait(job.id)))
+    await running(lateJob.id)
+    expect(await phases([secondJob.id, thirdJob.id])).toEqual(["queued", "queued"])
+    await first.release()
+    await running(secondJob.id)
+    expect(await phases([thirdJob.id])).toEqual(["queued"])
+    await late.release()
+    await f.wait(lateJob.id)
+    expect(await phases([thirdJob.id])).toEqual(["queued"])
+    await second.release()
+    await running(thirdJob.id)
+    await third.release()
+    await f.wait(thirdJob.id)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a measurement behind a resource-blocked job still drains the queue", async () => {
+  const f = await fixture()
+  try {
+    const port = ["--resource", "port:5184", "--timeout", "20"]
+    const holder = f.gate("holder", port)
+    const blocked = f.gate("blocked", port)
+    const measurement = f.gate("measurement", ["--class", "measurement", "--timeout", "20"])
+    const holderJob = await f.submit(holder.args)
+    await f.until(
+      () => f.status(holderJob.id),
+      value => value.phase === "running",
+    )
+    const blockedJob = await f.submit(blocked.args)
+    const measurementJob = await f.submit(measurement.args)
+    const small = await f.submit(["--", "/bin/echo", "after measurement"])
+    // The port job runs next, so the measurement keeps holding back the small job in both phases.
+    for (const [gate, next] of [
+      [holder, blockedJob],
+      [blocked, measurementJob],
+    ] as const) {
+      await gate.release()
+      await f.until(
+        () => f.status(next.id),
+        value => value.phase === "running",
+      )
+      expect((await f.status(small.id)).phase).toBe("queued")
+    }
+    await measurement.release()
+    expect((await f.wait(small.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("the documented command replaces a live runner without losing or repeating jobs", async () => {
+  const f = await fixture()
+  try {
+    const guide = readFileSync(join(import.meta.dir, "../references/rollout.md"), "utf8")
+    const replace = guide.match(/```bash\n(# runnerを交代する\n[\s\S]*?)```/)![1]
+    const gates = ["a", "b"].map(name => f.gate(name, ["--timeout", "25"]))
+    const jobs = await Promise.all(gates.map(gate => f.submit(gate.args)))
+    for (const job of jobs)
+      await f.until(
+        () => f.output(["log", job.id]),
+        log => log === "2:2\n",
+      )
+    const queued = await Promise.all([1, 2, 3].map(index => f.submit(["--", "/bin/echo", `once ${index}`])))
+    const original = (await f.snapshot()).runner!
+    const shell = Bun.spawnSync(["/bin/bash", "-c", replace], {
+      env: {
+        HOME: process.env.HOME,
+        PATH: `${join(import.meta.dir, "../bin")}:${process.env.PATH}`,
+        LOCAL_JOB_QUEUE_STATE: f.state,
+      },
+    })
+    expect(shell.stderr.toString()).toBe("")
+    expect(shell.exitCode).toBe(0)
+    expect(isLive(original)).toBe(false)
+    const { runner } = await f.until(f.snapshot, value => Boolean(value.runner && value.runner !== original))
+    expect(runner).not.toBe(original)
+    expect((await f.snapshot()).jobs.filter(job => job.phase === "running")).toHaveLength(2)
+    for (const [index, gate] of gates.entries()) {
+      await gate.release()
+      expect((await f.wait(jobs[index].id)).result).toMatchObject({ kind: "exited", exitCode: 0 })
+      expect(await f.output(["log", jobs[index].id])).toBe(`2:2\n${["a", "b"][index]}\n`)
+    }
+    for (const [index, job] of queued.entries()) {
+      expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+      expect(await f.output(["log", job.id])).toBe(`once ${index + 1}\n`)
+    }
+  } finally {
+    await f.cleanup()
+  }
+})
