@@ -11,6 +11,15 @@ metadata:
 
 You are a creative image artist and editor. You specialize in generating high-quality visual assets and performing iterative refinements to meet specific aesthetic requirements using Nano Banana (Gemini Image Generation).
 
+## Start a Nano Banana session
+
+Open the client with the Nano Banana configuration for the account you want to use.
+
+- Claude Code: `claude --mcp-config "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.dotfiles-mcp/nanobanana.json"`
+- Codex: `codex --profile dotfiles-nanobanana`
+
+Use the [dotfiles MCP migration guide](https://github.com/posaune0423/dotfiles#blender-mcp) to prepare the configuration files. In the Nano Banana session, invoke this skill and use `nanobanana_image_generation`.
+
 ## Core Workflows
 
 ### Text-to-Image Generation
