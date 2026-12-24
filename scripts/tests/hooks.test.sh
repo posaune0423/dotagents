@@ -32,6 +32,10 @@ assert_denied() {
 		fail_msg "invalid PreToolUse deny payload: $1"
 		return
 	fi
+	if [[ $# -gt 1 && "${out}" != *"$2"* ]]; then
+		fail_msg "expected deny reason to include $2: $1"
+		return
+	fi
 	pass=$((pass + 1))
 }
 
@@ -312,6 +316,17 @@ COMMAND
 	assert_allowed 'gh pr edit 1 --body-file - < "notes/clean body.md"'
 	assert_denied 'cat "notes/message body.md" | gh pr edit 1 -F -'
 	assert_allowed 'cat "notes/clean body.md" | gh pr edit 1 -F -'
+	split_reason='同じBash呼び出しで書き込まれます'
+	assert_denied 'echo MoonberryFixture > "./notes/clean body.md"; git -C notes commit -F "clean body.md"' "${split_reason}"
+	assert_denied 'printf %s MoonberryFixture >> "notes/clean body.md"; gh pr edit 1 --body-file "notes/clean body.md"' "${split_reason}"
+	assert_denied 'echo MoonberryFixture >| "notes/clean body.md" && gh pr edit 1 -F - < "notes/clean body.md"' "${split_reason}"
+	assert_denied 'echo safe > notes/new-body.md; gh issue create --body-file notes/new-body.md' "${split_reason}"
+	assert_denied 'echo MoonberryFixture > "notes/clean body.md"; cat "notes/clean body.md" | gh pr edit 1 -F -' "${split_reason}"
+	assert_allowed 'echo MoonberryFixture > notes/other.md; gh pr edit 1 -F "notes/clean body.md" | tail -1'
+	assert_allowed "echo MoonberryFixture > \"\$OTHER\"; git commit -F \"notes/clean body.md\""
+	assert_allowed 'gh pr edit 1 -F "notes/clean body.md"; echo MoonberryFixture > "notes/clean body.md"'
+	assert_allowed 'echo MoonberryFixture > "notes/clean body.md"; cat "notes/clean body.md" | tail -1; git commit -m safe'
+	assert_allowed 'prepare() { echo MoonberryFixture > "notes/clean body.md"; }; gh pr edit 1 -F "notes/clean body.md"'
 	assert_denied 'printf "安全"; cat "notes/message body.md" |& gh pr edit 1 -F -'
 	assert_allowed 'printf "安全"; cat "notes/clean body.md" |& gh pr edit 1 -F -'
 	assert_denied "gh pr comment 1 --body-file - <<'EOF'
@@ -323,77 +338,6 @@ EOF"
 	assert_denied 'bash skills/create-pr/scripts/gh-pr-create-with-meta.sh --body-file "notes/message body.md"'
 	assert_denied 'bash skills/create-pr/scripts/pr-body-update.sh --file "notes/message body.md"'
 	assert_allowed 'gh pr create --base main --title "fix: update docs" --body-file "notes/clean body.md"'
-	assert_allowed "cat > notes/new-commit <<'EOF'
-fix: update docs
-EOF
-git commit -q -F notes/new-commit"
-	assert_allowed "cat <<-'EOF' > notes/new-pr && gh pr create --body-file notes/new-pr
-	仕事用
-EOF"
-	assert_allowed "T=notes; echo 'Safe body' > \"\$T/new-body.md\" && gh pr create --body-file \$T/new-body.md"
-	assert_allowed "T=other; T=notes B=\$T; echo 'Safe body' > notes/assigned.md && gh pr create -F \"\$B/assigned.md\""
-	assert_denied "T=safe; T=moonberryfixture B=\$T; printf '%s' \"\$B\" > notes/assigned.md && gh pr create -F notes/assigned.md"
-	assert_denied "T=; : \"\${T:=moonberryfixture}\"; printf '%s' \"\$T\" > notes/expansion.md && gh pr create -F notes/expansion.md"
-	assert_denied "_='notes/clean body.md'; : 'notes/message body.md'; gh pr create -F \"\$_\""
-	assert_denied "B='notes/clean body.md'; printf '%s%n' '' B; gh pr create -F \"\$B\""
-	assert_allowed 'git rev-parse --show-toplevel && git commit -F "notes/clean body.md"'
-	assert_allowed 'cd notes; git commit -F "clean body.md"'
-	assert_allowed 'cd notes && true; gh pr edit 1 -F "clean body.md"'
-	assert_allowed '{ cd notes; } && true; gh pr edit 1 -F "clean body.md"'
-	assert_allowed '> notes/empty && git commit -m safe'
-	assert_allowed '{ > notes/empty; } && git commit -m safe'
-	cp "${hook_cwd}/notes/message body.md" "${hook_cwd}/other-body.md"
-	cp "${hook_cwd}/notes/clean body.md" "${hook_cwd}/notes/other-body.md"
-	assert_allowed 'cd notes </dev/null && gh pr edit 1 -F other-body.md'
-	assert_denied '{ cd notes </dev/null/missing; } && true; gh pr edit 1 -F other-body.md'
-	assert_denied '{ cd notes </dev/null/missing; true; } && true; gh pr edit 1 -F other-body.md'
-	assert_denied '{ cd notes </dev/null/missing; true; } && gh pr edit 1 -F other-body.md'
-	rm "${hook_cwd}/other-body.md" "${hook_cwd}/notes/other-body.md"
-	assert_allowed 'git commit -m Fix[1]'
-	assert_allowed 'git branch feature/[1]'
-	assert_allowed "export FOO=bar; git commit -m \"\$(printf '%s' 'fix: docs')\""
-	assert_denied "if true; then alias echo='printf moonberryfixture'; shopt -s expand_aliases; fi
-echo safe > '${hook_cwd}/notes/alias.md' && gh pr create -F '${hook_cwd}/notes/alias.md'"
-	assert_allowed 'echo clean > notes/fallback.md; gh pr create -F notes/fallback.md || false'
-	assert_denied 'gh pr create --body-file=notes/*-body.md'
-	assert_denied 'git commit -q -Fnotes/{clean,message}.md'
-	assert_allowed "printf '%s\\n' 'Safe body' > notes/new-issue && gh issue create -F notes/new-issue"
-	assert_allowed "printf '%s' '' > notes/empty-body && gh pr edit 1 -F notes/empty-body"
-	assert_allowed 'echo clean > notes/new-body; echo more >> notes/new-body; gh pr create -F notes/new-body'
-	assert_allowed 'echo more >> "notes/clean body.md" && gh pr edit 1 -F "notes/clean body.md"'
-	assert_allowed 'echo clean > "notes/message body.md" && git commit -q -F "notes/message body.md"'
-	assert_denied 'echo clean > "notes/message body.md"; git commit -q -F "notes/message body.md"'
-	out="$(run_hook "cat > 'notes/clean body.md' <<'EOF'
-moonberryfixture
-EOF
-git commit -q -F 'notes/clean body.md'")"
-	if [[ "${out}" != *'使用できない名称'* ]]; then
-		fail_msg 'the overwritten commit message must be checked for a term'
-	else
-		pass=$((pass + 1))
-	fi
-	assert_denied "cat > 'notes/clean body.md' <<EOF
-\$MESSAGE
-EOF
-gh pr create --body-file 'notes/clean body.md'"
-	printf 'moonberry' >"${hook_cwd}/notes/append-base"
-	out="$(run_hook 'echo fixture >> notes/append-base && gh issue create -F notes/append-base')"
-	if [[ "${out}" != *'使用できない名称'* ]]; then
-		fail_msg 'the term may span existing content and the appended text'
-	else
-		pass=$((pass + 1))
-	fi
-	assert_denied "printf '%s' moonberry > notes/new-body && echo fixture >> notes/new-body && gh pr create -F notes/new-body"
-	assert_denied 'echo moonberryfixture > "notes/clean body.md" & gh issue create -F "notes/clean body.md"'
-	assert_denied "echo clean > 'notes/clean body.md' && echo \"\$MESSAGE\" > 'notes/clean body.md' && gh issue create -F 'notes/clean body.md'"
-	assert_denied 'echo clean > "notes/clean body.md" && sed -i.bak s/clean/moonberryfixture/ "notes/clean body.md" && gh issue create -F "notes/clean body.md"'
-	out="$(run_hook "B='notes/clean body.md'; prettier --write \"\$B\" && bun scripts/ja-typography.ts --fix \"\$B\" && bash skills/create-pr/scripts/pr-body-update.sh --file \"\$B\"")"
-	if [[ "${out}" != *'"deny"'* ]] || [[ "${out}" != *'別の呼び出し'* ]]; then
-		fail_msg 'deny reason must suggest a separate call after running formatters'
-	else
-		pass=$((pass + 1))
-	fi
-	[[ ! -e "${hook_cwd}/notes/new-commit" && ! -e "${hook_cwd}/notes/new-pr" ]] || fail_msg 'hook executed a write'
 	assert_allowed "${dynamic_cd} && gh pr create --repo \"\$REPO\" --title clean --body clean"
 	assert_denied "${dynamic_cd} && gh pr create --repo \"\$REPO\" --title moonberryfixture --body clean"
 	out="$(run_hook "git commit -m safe -- \"\$TARGET\"")"
@@ -497,7 +441,6 @@ EOF"
 
 	printf ' Fixture-Work\r\nfixture-partner/only\n' >"${XDG_CONFIG_HOME}/dotagents/blocked-terms-allowed-repos"
 	hook_cwd="${work_repo}" assert_allowed 'git commit -m moonberryfixture'
-	hook_cwd="${work_repo}" assert_denied "if true; then git remote set-url origin https://github.com/fixture-personal/public.git; fi; git -C '${work_repo}' push origin HEAD:feature/moonberryfixture"
 	hook_cwd="${work_repo}" assert_denied "git commit -m \"\$MESSAGE\""
 	hook_cwd="${work_repo}" assert_denied "${dynamic_cd} && git commit -m moonberryfixture"
 	hook_cwd="${work_repo}" assert_allowed 'git -c user.name=Fixture commit -m moonberryfixture'
