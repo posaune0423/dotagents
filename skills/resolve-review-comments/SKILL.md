@@ -101,7 +101,13 @@ query($owner:String!,$name:String!,$number:Int!){
 
 ### 7) Check CI once and hand off the wait
 
-After pushing, run [create-pr's `wait-ci.ts` command](../create-pr/SKILL.md#4-check-ci-once-and-hand-off-the-wait). Follow its handoff and end the turn if checks or review are pending. If called from update-pr, let that workflow do this step once.
+After pushing, set `CREATE_PR_SKILL_DIR` to the absolute path of the sibling `create-pr` skill and run its [CI handoff command](../create-pr/SKILL.md#4-check-ci-once-and-hand-off-the-wait) for the PR chosen in step 1:
+
+```bash
+bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts" --pr "$PR"
+```
+
+Follow its handoff and end the turn if checks or review are pending. If called from update-pr, let that workflow do this step once.
 
 ## Notes
 

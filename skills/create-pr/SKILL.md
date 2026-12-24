@@ -67,7 +67,7 @@ After pushing, run the CI handoff command from the PR's checkout:
 bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts"
 ```
 
-The command reads checks once, prints the PR URL and head, and tells you what to do next. In an Orca worker, report pending CI or review to the coordinator with `worker_done` and end the turn. The coordinator runs the same command with `--bot <name> --pr <url>` to register one `github.ci_finished` wake-up for pending CI. Add `--dispatch <id>` to route a failure on that head back to the assigned worker. To wait for the next PR activity including review, use the signed-off `watch-pr` handoff in `orca skills get orca-cli --reference automations`.
+The command reads checks once, prints the PR URL and head, and tells you what to do next. In an Orca worker, report pending CI or review to the coordinator with `worker_done` and end the turn. The coordinator runs the same command with `--bot <name> --pr <url>` to register one `orca automations watch-pr` wake-up. It fires on the first CI result, review, comment, conflict, merge, or close, or at its 2-hour deadline, and answers in the chat that registered it. Add `--dispatch <id>` to route a needed fix back to the assigned worker. When checks are complete and only a review is pending, run `watch-pr` directly with the prompt in `orca skills get orca-cli --reference automations`.
 
 When a repo lacks connector coverage, an interactive Claude Code session with task completion notifications can run the printed `gh pr checks <pr> --watch` command once with Bash's `run_in_background: true`. End the turn and resume on the notification. Other sessions report the snapshot and end. Report any pending review separately.
 
