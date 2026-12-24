@@ -1,9 +1,27 @@
 import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, openSync, closeSync, constants } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const cli = join(import.meta.dir, "../scripts/cli.ts")
+
+function startControlledRunner(state: string, setup: string, ...args: string[]) {
+  const script = `
+    import { writeFileSync } from "node:fs"
+    import { Queue } from ${JSON.stringify(join(import.meta.dir, "../scripts/state.ts"))}
+    import { runQueue } from ${JSON.stringify(join(import.meta.dir, "../scripts/runner.ts"))}
+    const queue = new Queue()
+    ${setup}
+    await runQueue(queue)
+    queue.close()
+  `
+  return Bun.spawn([process.execPath, "-e", script, ...args], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCAL_JOB_QUEUE_STATE: state },
+    stdout: "ignore",
+    stderr: "inherit",
+  })
+}
 
 type Status = {
   id: string
@@ -14,7 +32,7 @@ type Status = {
 type Receipt = { id: string; disposition: string }
 
 async function fixture() {
-  const tmp = mkdtempSync(join(tmpdir(), "heavy-job-test-"))
+  const tmp = mkdtempSync(join(tmpdir(), "local-job-queue-test-"))
   const cwd = join(tmp, "repo")
   const state = join(tmp, "state")
   await Bun.write(join(cwd, "tracked"), "fixture")
@@ -24,7 +42,7 @@ async function fixture() {
   async function command(args: string[], extra: Record<string, string> = {}, workdir = cwd) {
     const child = Bun.spawn([process.execPath, cli, ...args], {
       cwd: workdir,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, HEAVY_JOB_STATE: state, ...extra },
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCAL_JOB_QUEUE_STATE: state, ...extra },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -324,6 +342,113 @@ test("runner SIGKILL preserves an executing job and starts queued work once afte
   }
 })
 
+test("a delayed scheduling commit does not spend supervisor attempts", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["status"])
+    const db = new Database(join(f.state, "queue.sqlite"))
+    db.run("INSERT INTO settings VALUES ('launchd', '1')")
+    db.close()
+    const job = await f.submit(["--timeout", "15", "--", "/bin/echo", "ran once"])
+    const runner = startControlledRunner(
+      f.state,
+      `const id = process.argv[1]
+      const write = queue.write.bind(queue)
+      queue.write = task => write(() => {
+        const before = queue.job(id)?.token
+        const value = task()
+        const job = queue.job(id)
+        if (job?.phase === "starting" && job.token !== before) Bun.sleepSync(750)
+        return value
+      })`,
+      job.id,
+    )
+    const done = await f.until(
+      () => f.status(job.id),
+      status => status.phase === "done",
+    )
+    expect(await runner.exited).toBe(0)
+    expect(done.result).toMatchObject({ kind: "exited", exitCode: 0 })
+    expect(await f.output(["log", job.id])).toBe("ran once\n")
+
+    const pending = await f.submit(["--", "/bin/echo", "ran once after reservation was recovered"])
+    for (let crash = 0; crash < 3; crash++) {
+      const interrupted = startControlledRunner(
+        f.state,
+        `const id = process.argv[1]
+        const write = queue.write.bind(queue)
+        queue.write = task => {
+          const before = queue.job(id)?.token
+          const value = write(task)
+          const job = queue.job(id)
+          if (job?.phase === "starting" && job.token !== before) process.exit(42)
+          return value
+        }`,
+        pending.id,
+      )
+      expect(await interrupted.exited).toBe(42)
+    }
+    const replacement = startControlledRunner(f.state, "")
+    expect((await f.wait(pending.id)).result?.exitCode).toBe(0)
+    expect(await f.output(["log", pending.id])).toBe("ran once after reservation was recovered\n")
+    expect(await replacement.exited).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a replacement runner frees the slots of a killed inherited supervisor", async () => {
+  const f = await fixture()
+  let queued: string | undefined
+  try {
+    const gate = f.gate("inherited", ["--class", "measurement", "--timeout", "45"])
+    const job = await f.submit(gate.args)
+    await f.until(
+      () => f.output(["log", job.id]),
+      log => log === "4:4\n",
+    )
+    queued = (await f.submit(["--", "/bin/echo", "ran after inherited supervisor exited"])).id
+    const original = (await f.snapshot()).runner!
+    process.kill(original, "SIGKILL")
+    await f.until(
+      () => isLive(original),
+      live => !live,
+    )
+
+    const adopted = join(f.tmp, "adopted")
+    const runner = startControlledRunner(
+      f.state,
+      `const [id, adopted] = process.argv.slice(1)
+      const lock = queue.lock.bind(queue)
+      queue.lock = name => {
+        const lease = lock(name)
+        if (name === id && !lease) writeFileSync(adopted, "1")
+        return lease
+      }`,
+      job.id,
+      adopted,
+    )
+    await f.until(() => Bun.file(adopted).exists(), Boolean)
+    const rows = Bun.spawnSync(["/bin/ps", "-axo", "pid=,command="]).stdout.toString().split("\n")
+    const supervisors = rows.filter(row => row.includes(`_job ${job.id} `))
+    expect(supervisors).toHaveLength(1)
+    process.kill(Number(supervisors[0].trim().split(/\s+/)[0]), "SIGKILL")
+    expect(
+      (
+        await f.until(
+          () => f.status(queued!),
+          status => status.phase === "done",
+        )
+      ).result?.exitCode,
+    ).toBe(0)
+    expect((await f.status(job.id)).result).toMatchObject({ kind: "interrupted", exitCode: 125 })
+    expect(await runner.exited).toBe(0)
+  } finally {
+    if (queued) await f.command(["cancel", queued])
+    await f.cleanup()
+  }
+})
+
 test("timeout kills a detached descendant and only the last owning request can cancel shared work", async () => {
   const f = await fixture()
   try {
@@ -378,7 +503,7 @@ test("timeout kills a detached descendant and only the last owning request can c
 test("the default task entry queues locally and runs the same command directly in CI", async () => {
   const f = await fixture()
   try {
-    const recipe = ["task", "--", "/bin/sh", "-c", 'echo "${HEAVY_JOB_SLOTS-direct}"; exit 3']
+    const recipe = ["task", "--", "/bin/sh", "-c", 'echo "${LOCAL_JOB_QUEUE_SLOTS-direct}"; exit 3']
     const direct = await f.command(recipe, { CI: "true" })
     expect(direct.stdout).toBe("direct\n")
     expect(direct.code).toBe(3)
@@ -407,6 +532,7 @@ if (readFileSync(attempts, "utf8").trim().split("\\n").length < 3) {
   process.exit(1)
 }
 await Bun.write(attempts + ".body", await new Response(Bun.stdin.stream()).text())
+await Bun.write(attempts + ".args", JSON.stringify(process.argv.slice(2)))
 console.log(JSON.stringify({ ok: true }))
 `,
     )
@@ -423,6 +549,8 @@ console.log(JSON.stringify({ ok: true }))
       status => status.delivery?.delivery === "delivered",
     )
     expect(readFileSync(attempts, "utf8")).toBe("attempt\nattempt\nattempt\n")
+    const args = JSON.parse(readFileSync(attempts + ".args", "utf8")) as string[]
+    expect(args[args.indexOf("--subject") + 1]).toBe(`Job ${receipt.id} finished`)
     const body = readFileSync(attempts + ".body", "utf8")
     expect(body).toContain("exit 0")
     expect(body).toContain(join(f.state, "logs", `${receipt.id}.log`))

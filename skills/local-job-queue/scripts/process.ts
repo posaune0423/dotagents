@@ -56,8 +56,8 @@ export function commandEnv(spec: Spec, slots: number) {
   const width = String(slots)
   return {
     ...spec.env,
-    HEAVY_JOB_ACTIVE: "1",
-    HEAVY_JOB_SLOTS: width,
+    LOCAL_JOB_QUEUE_ACTIVE: "1",
+    LOCAL_JOB_QUEUE_SLOTS: width,
     CARGO_BUILD_JOBS: width,
     RUST_TEST_THREADS: width,
     RAYON_NUM_THREADS: width,
@@ -151,7 +151,7 @@ const sessionOf = libc.symbols.getsid
 export function spawnInternal(args: string[], state: string) {
   return Bun.spawn([process.execPath, cli, ...args], {
     cwd: "/",
-    env: { ...baseEnv, HEAVY_JOB_STATE: state },
+    env: { ...baseEnv, LOCAL_JOB_QUEUE_STATE: state },
     stdin: "ignore",
     stdout: "ignore",
     stderr: "ignore",

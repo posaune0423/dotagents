@@ -73,8 +73,8 @@ export class Queue {
   readonly trigger: string
 
   constructor() {
-    const path = process.env.HEAVY_JOB_STATE ?? join(homedir(), ".local/state/heavy-job")
-    if (!isAbsolute(path)) throw Error("HEAVY_JOB_STATE must be an absolute path")
+    const path = process.env.LOCAL_JOB_QUEUE_STATE ?? join(homedir(), ".local/state/local-job-queue")
+    if (!isAbsolute(path)) throw Error("LOCAL_JOB_QUEUE_STATE must be an absolute path")
     process.umask(0o077)
     mkdirSync(path, { recursive: true, mode: 0o700 })
     owned(path, 0o700)

@@ -4,6 +4,7 @@ import { classes, Queue, type Delivery, type Job, type Result, type Spec, type W
 
 const maxAttempts = 3
 const agingMs = 60_000
+const inheritedLeaseCheckMs = 1000
 
 export async function supervise(queue: Queue, id: string, token: string) {
   const unlock = queue.lock(id)
@@ -31,7 +32,13 @@ export async function supervise(queue: Queue, id: string, token: string) {
       try {
         // The launcher cannot execute the command until its process group is durably recorded.
         child = Bun.spawn(
-          ["/bin/sh", "-c", 'IFS= read -r gate && [ "$gate" = go ] && exec "$@" </dev/null', "heavy-job", ...spec.argv],
+          [
+            "/bin/sh",
+            "-c",
+            'IFS= read -r gate && [ "$gate" = go ] && exec "$@" </dev/null',
+            "local-job-queue",
+            ...spec.argv,
+          ],
           {
             cwd: spec.cwd,
             env: commandEnv(spec, slots),
@@ -119,7 +126,7 @@ async function send(queue: Queue, delivery: Delivery) {
   const job = queue.job(delivery.job)!
   const result = JSON.parse(job.result!) as Result
   const body = [
-    `Heavy job ${job.id}: ${result.kind}, exit ${result.exitCode}, ${result.durationMs} ms`,
+    `Job ${job.id}: ${result.kind}, exit ${result.exitCode}, ${result.durationMs} ms`,
     `Log: ${queue.log(job.id)}`,
     result.detail ?? "",
     "Last lines from the job log:",
@@ -137,7 +144,7 @@ async function send(queue: Queue, delivery: Delivery) {
     "--type",
     "handoff",
     "--subject",
-    `Heavy job ${job.id} finished`,
+    `Job ${job.id} finished`,
     "--body-file",
     "-",
     "--json",
@@ -205,6 +212,14 @@ export async function runQueue(queue: Queue) {
     pending = true
     wake?.()
   }
+  function supervisorExited(id: string, token: string) {
+    children.delete(id)
+    if (!locked) return
+    queue.write(() => {
+      queue.db.run("UPDATE jobs SET starts = starts + 1 WHERE id = ? AND phase = 'starting' AND token = ?", [id, token])
+    })
+    changed()
+  }
   const watcher = queue.listen(changed)
   try {
     queue.write(() => {
@@ -222,6 +237,7 @@ export async function runQueue(queue: Queue) {
       pending = false
       wake = undefined
       clearTimeout(timer)
+      const starts: { id: string; token: string }[] = []
       const next = queue.write(() => {
         const now = Date.now()
         let deadline = Infinity
@@ -235,7 +251,8 @@ export async function runQueue(queue: Queue) {
         for (const job of active) {
           const spec = JSON.parse(job.spec) as Spec
           const until = job.started! + spec.timeoutMs
-          const lease = children.has(job.id) ? undefined : queue.lock(job.id)
+          const inherited = !children.has(job.id)
+          const lease = inherited ? queue.lock(job.id) : undefined
           if (lease) {
             try {
               if (job.phase === "starting") {
@@ -265,6 +282,9 @@ export async function runQueue(queue: Queue) {
             continue
           }
           if (until > now) deadline = Math.min(deadline, until)
+          // A replacement runner gets no exit event from this supervisor. Check its
+          // lease while it occupies a slot, including after its former deadline.
+          if (inherited) deadline = Math.min(deadline, now + inheritedLeaseCheckMs)
           const grant = classes[spec.class]
           usedCpu += grant.cpu
           usedMemory += grant.memory
@@ -299,18 +319,8 @@ export async function runQueue(queue: Queue) {
           )
             break
           const token = crypto.randomUUID()
-          queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ?, starts = starts + 1 WHERE id = ?", [
-            token,
-            now,
-            job.id,
-          ])
-          const child = spawnInternal(["_job", job.id, token], queue.path)
-          child.unref()
-          children.add(job.id)
-          void child.exited.finally(() => {
-            children.delete(job.id)
-            changed()
-          })
+          queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ? WHERE id = ?", [token, now, job.id])
+          starts.push({ id: job.id, token })
           usedCpu += grant.cpu
           usedMemory += grant.memory
           exclusive ||= grant.exclusive
@@ -357,11 +367,26 @@ export async function runQueue(queue: Queue) {
         return deadline
       })
       if (next === null) return
+      // The supervisor uses a separate connection and needs the committed token.
+      // If the runner exits first, recovery can requeue this unleased reservation.
+      for (const { id, token } of starts) {
+        try {
+          const child = spawnInternal(["_job", id, token], queue.path)
+          children.add(id)
+          child.unref()
+          void child.exited.then(() => supervisorExited(id, token))
+        } catch {
+          supervisorExited(id, token)
+        }
+      }
       if (Number.isFinite(next)) timer = setTimeout(changed, Math.max(1, next - Date.now()))
     }
   } finally {
     clearTimeout(timer)
     watcher.close()
-    if (locked) unlock()
+    if (locked) {
+      locked = false
+      unlock()
+    }
   }
 }

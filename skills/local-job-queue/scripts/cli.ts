@@ -5,14 +5,14 @@ import { baseEnv, cli, fingerprint, spawnInternal } from "./process.ts"
 import { runQueue, supervise } from "./runner.ts"
 import { classes, Queue, type Job, type JobClass, type Result, type Spec, type Wake } from "./state.ts"
 
-const help = `heavy-job submit [options] -- command [args...]
-heavy-job run [options] -- command [args...]
-heavy-job task [options] -- command [args...]
-heavy-job wait | status | log | cancel <id>
-heavy-job status
-heavy-job configure --cpu N --memory-mib N [--launchd]
-heavy-job recover
-heavy-job launchd-plist
+const help = `local-job-queue submit [options] -- command [args...]
+local-job-queue run [options] -- command [args...]
+local-job-queue task [options] -- command [args...]
+local-job-queue wait | status | log | cancel <id>
+local-job-queue status
+local-job-queue configure --cpu N --memory-mib N [--launchd]
+local-job-queue recover
+local-job-queue launchd-plist
 
 Options: --class light|browser|measurement, --timeout SECONDS, --priority 0..2,
   --resource NAME, --input KEY=VALUE, --env NAME (repeatable),
@@ -81,7 +81,8 @@ function submit(queue: Queue, args: string[], asynchronous: boolean) {
   if (values.input.some(input => !/^[^=]+=/s.test(input))) throw Error("Declare inputs as --input KEY=VALUE")
 
   const dispatch =
-    values["wake-dispatch"] ?? (asynchronous && !values["wake-bot"] ? process.env.HEAVY_JOB_WAKE_DISPATCH : undefined)
+    values["wake-dispatch"] ??
+    (asynchronous && !values["wake-bot"] ? process.env.LOCAL_JOB_QUEUE_WAKE_DISPATCH : undefined)
   const bot = values["wake-bot"]
   if ((dispatch && bot) || Boolean(bot) !== Boolean(values.chat))
     throw Error("Choose one wake route and specify the existing chat for --wake-bot")
@@ -161,10 +162,10 @@ function submit(queue: Queue, args: string[], asynchronous: boolean) {
       ...receipt,
       next:
         receipt.disposition === "reused"
-          ? `Read the saved result with heavy-job status ${receipt.id}.`
+          ? `Read the saved result with local-job-queue status ${receipt.id}.`
           : wake
             ? "End your turn. The result will arrive in the selected Orca conversation."
-            : `Collect the result with heavy-job wait ${receipt.id}.`,
+            : `Collect the result with local-job-queue wait ${receipt.id}.`,
     },
   }
 }
@@ -219,12 +220,12 @@ function launchdPlist(queue: Queue) {
     "<string>" + value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;") + "</string>"
   const log = `${queue.path}/runner-errors.log`
   closeSync(openSync(log, "a", 0o600))
-  const env = { ...baseEnv, HEAVY_JOB_STATE: queue.path }
+  const env = { ...baseEnv, LOCAL_JOB_QUEUE_STATE: queue.path }
   console.log(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>local.dotagents.heavy-job</string>
+  <key>Label</key><string>local.dotagents.local-job-queue</string>
   <key>ProgramArguments</key><array>${[process.execPath, cli, "_runner"].map(xml).join("")}</array>
   <key>QueueDirectories</key><array>${xml(`${queue.path}/pending`)}</array>
   <key>EnvironmentVariables</key><dict>${Object.entries(env)
@@ -243,14 +244,14 @@ async function main([action, ...args]: string[]) {
     return
   }
   if (action === "task") {
-    if (process.env.CI === "true" || process.env.CI === "1" || process.env.HEAVY_JOB_ACTIVE === "1") {
+    if (process.env.CI === "true" || process.env.CI === "1" || process.env.LOCAL_JOB_QUEUE_ACTIVE === "1") {
       const separator = args.indexOf("--")
       if (separator < 0 || !args[separator + 1]) throw Error(help)
       const child = Bun.spawn(args.slice(separator + 1), { stdin: "inherit", stdout: "inherit", stderr: "inherit" })
       process.exitCode = await child.exited
       return
     }
-    action = workerSession || process.env.HEAVY_JOB_WAKE_DISPATCH ? "submit" : "run"
+    action = workerSession || process.env.LOCAL_JOB_QUEUE_WAKE_DISPATCH ? "submit" : "run"
   }
   const queue = new Queue()
   try {
