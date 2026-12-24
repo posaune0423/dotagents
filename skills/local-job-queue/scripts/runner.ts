@@ -6,7 +6,8 @@ const maxAttempts = 3
 const agingMs = 60_000
 const inheritedLeaseCheckMs = 1000
 
-export async function supervise(queue: Queue, id: string, token: string) {
+/** `endBy` is the latest allowed end of a job admitted ahead of a waiting measurement. */
+export async function supervise(queue: Queue, id: string, token: string, endBy = Infinity) {
   const unlock = queue.lock(id)
   if (!unlock) return
   try {
@@ -52,10 +53,17 @@ export async function supervise(queue: Queue, id: string, token: string) {
         closeSync(fd)
       }
       let birth
+      let admitted
       try {
         birth = birthOf(child.pid)
-        started = Date.now()
-        queue.write(() => {
+        admitted = queue.write(() => {
+          started = Date.now()
+          if (started + spec.timeoutMs > endBy) {
+            // The launch took too long to keep the bound. The command has not run, so the job can wait again.
+            queue.db.run("UPDATE jobs SET phase = 'queued', started = NULL, token = NULL WHERE id = ?", [id])
+            queue.notify()
+            return false
+          }
           queue.db.run("UPDATE jobs SET phase = 'running', started = ?, pgid = ?, birth = ?, boot = ? WHERE id = ?", [
             started,
             child.pid,
@@ -64,11 +72,17 @@ export async function supervise(queue: Queue, id: string, token: string) {
             id,
           ])
           queue.notify()
+          return true
         })
       } catch (error) {
         child.stdin.end()
         await child.exited
         throw error
+      }
+      if (!admitted) {
+        child.stdin.end()
+        await child.exited
+        return
       }
 
       let forced: "cancelled" | "timed-out" | undefined
@@ -245,7 +259,7 @@ export async function runQueue(queue: Queue) {
       pending = false
       wake = undefined
       clearTimeout(timer)
-      const starts: { id: string; token: string }[] = []
+      const starts: { id: string; token: string; endBy?: number }[] = []
       const next = queue.write(() => {
         const now = Date.now()
         let deadline = Infinity
@@ -253,6 +267,7 @@ export async function runQueue(queue: Queue) {
         let usedCpu = 0
         let usedMemory = 0
         let exclusive = false
+        let latestEnd = 0
         const resources = new Set<string>()
 
         const active = queue.db.query<Job, []>("SELECT * FROM jobs WHERE phase IN ('starting','running')").all()
@@ -293,6 +308,7 @@ export async function runQueue(queue: Queue) {
             }
             continue
           }
+          latestEnd = Math.max(latestEnd, until)
           if (until > now) deadline = Math.min(deadline, until)
           // A replacement runner gets no exit event from this supervisor. Check its
           // lease while it occupies a slot, including after its former deadline.
@@ -307,36 +323,51 @@ export async function runQueue(queue: Queue) {
         const queued = queue.db
           .query<Job, []>("SELECT * FROM jobs WHERE phase = 'queued' ORDER BY submitted, rowid")
           .all()
+        // Measurements that shared one drain run back to back, before any other job.
+        const batch = queue.measurementBatch()
         // An old request acquires priority even against a steady stream of high-priority work.
         queued.sort((a, b) => {
           const score = (job: Job) => job.priority + Math.floor((now - job.submitted) / agingMs)
-          return score(b) - score(a)
+          return Number(batch.includes(b.id)) - Number(batch.includes(a.id)) || score(b) - score(a)
         })
         for (const job of queued) {
           if (!job.cancelled) continue
           queue.finish(job.id, { kind: "cancelled", exitCode: 130, durationMs: 0 })
         }
-        let queuedCount = 0
-        for (const job of queued.filter(job => !job.cancelled)) {
-          queuedCount++
+        const waiting = queued.filter(job => !job.cancelled)
+        const queuedCount = waiting.length
+        // Set while a measurement waits for running jobs: the latest time it could have to wait for them.
+        let endBy: number | undefined
+        for (const job of waiting) {
           const spec = JSON.parse(job.spec) as Spec
           const grant = classes[spec.class]
-          // Hold the line for capacity so younger small jobs cannot starve this job or a measurement.
-          if (
+          const noCapacity =
             exclusive ||
             (grant.exclusive && usedCpu > 0) ||
             usedCpu + grant.cpu > cpu ||
             usedMemory + grant.memory > memory
-          )
-            break
-          if (spec.resources.some(name => resources.has(name))) {
+          if (noCapacity && endBy === undefined) {
+            // Hold the line for capacity so younger small jobs cannot starve this job.
+            if (exclusive || !grant.exclusive) break
+            // Jobs that must end by then cannot make the measurement wait longer than it already might.
+            endBy = latestEnd
+          }
+          const tooLong = endBy !== undefined && now + spec.timeoutMs > endBy
+          if (noCapacity || tooLong || spec.resources.some(name => resources.has(name))) {
             // Step aside, but claim every declared name so later jobs that share one stay behind this job.
             for (const name of spec.resources) resources.add(name)
             continue
           }
           const token = crypto.randomUUID()
           queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ? WHERE id = ?", [token, now, job.id])
-          starts.push({ id: job.id, token })
+          starts.push({ id: job.id, token, endBy })
+          if (grant.exclusive && !batch.includes(job.id)) {
+            // Fix the set now, so measurements submitted later cannot keep other jobs waiting.
+            queue.setMeasurementBatch(
+              waiting.filter(job => classes[(JSON.parse(job.spec) as Spec).class].exclusive).map(job => job.id),
+            )
+          }
+          latestEnd = Math.max(latestEnd, now + spec.timeoutMs)
           usedCpu += grant.cpu
           usedMemory += grant.memory
           exclusive ||= grant.exclusive
@@ -385,9 +416,9 @@ export async function runQueue(queue: Queue) {
       if (next === null) return
       // The supervisor uses a separate connection and needs the committed token.
       // If the runner exits first, recovery can requeue this unleased reservation.
-      for (const { id, token } of starts) {
+      for (const { id, token, endBy } of starts) {
         try {
-          const child = spawnInternal(["_job", id, token], queue.path)
+          const child = spawnInternal(["_job", id, token, ...(endBy === undefined ? [] : [String(endBy)])], queue.path)
           children.add(id)
           child.unref()
           void child.exited.then(() => supervisorExited(id, token))

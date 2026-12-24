@@ -260,7 +260,7 @@ async function main([action, ...args]: string[]) {
         await runQueue(queue)
         return
       case "_job":
-        await supervise(queue, args[0], args[1])
+        await supervise(queue, args[0], args[1], args[2] ? Number(args[2]) : undefined)
         return
       case "recover":
         queue.write(() => queue.markPending())
