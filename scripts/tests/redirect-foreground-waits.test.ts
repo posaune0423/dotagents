@@ -1,32 +1,85 @@
 import { expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const hook = new URL("../../claude/hooks/redirect-foreground-waits.ts", import.meta.url).pathname
 
-function output(host: string, command: string, run_in_background = false) {
+function output(
+  host: string,
+  command: string,
+  { background = false, permissionMode = "default", env = process.env } = {},
+) {
   const result = Bun.spawnSync([process.execPath, hook, host], {
-    stdin: Buffer.from(JSON.stringify({ tool_input: { command, description: "CI", run_in_background } })),
+    env,
+    stdin: Buffer.from(
+      JSON.stringify({
+        permission_mode: permissionMode,
+        tool_input: { command, description: "CI", run_in_background: background },
+      }),
+    ),
   })
   expect(result.exitCode).toBe(0)
   const stdout = result.stdout.toString()
   return stdout ? (JSON.parse(stdout) as { hookSpecificOutput: Record<string, unknown> }).hookSpecificOutput : undefined
 }
 
+function withGh(verify: (env: NodeJS.ProcessEnv, gh: string) => void, trusted = true) {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "redirect-waits-")))
+  try {
+    const bin = join(home, trusted ? ".local/share/mise/shims" : "worktree/bin")
+    mkdirSync(bin, { recursive: true })
+    const gh = join(bin, "gh")
+    writeFileSync(gh, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    verify({ ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, gh)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
 for (const host of ["claude", "codex"]) {
   test(`${host} rewrites a standalone PR watch and supplies next steps`, () => {
-    const result = output(host, "gh pr checks 42 --watch --interval 25 --required")
-    expect(result?.updatedInput).toEqual({
-      command: "gh pr checks 42 --required",
-      description: "CI",
-      run_in_background: false,
+    withGh(env => {
+      const result = output(host, "gh pr checks 42 --watch --interval 25 --required", { env })
+      expect(result?.updatedInput).toEqual({
+        command: "gh pr checks 42 --required",
+        description: "CI",
+        run_in_background: false,
+      })
+      expect(result?.additionalContext).toContain("wait-ci.ts")
+      expect(result?.permissionDecision).toBe(host === "codex" ? "allow" : undefined)
     })
-    expect(result?.additionalContext).toContain("wait-ci.ts")
-    expect(result?.permissionDecision).toBe(host === "codex" ? "allow" : undefined)
   })
 }
 
 test("rewrites a standalone run watch with an explicit run ID", () => {
-  expect(output("claude", "gh run watch 123 --repo owner/repo --exit-status")?.updatedInput).toMatchObject({
-    command: "gh run view 123 --repo owner/repo",
+  withGh(env => {
+    expect(output("claude", "gh run watch 123 --repo owner/repo --exit-status", { env })?.updatedInput).toMatchObject({
+      command: "gh run view 123 --repo owner/repo",
+    })
+  })
+})
+
+test("leaves a worktree PATH executable and an explicit gh path to normal permission handling", () => {
+  withGh(env => {
+    for (const command of ["gh pr checks --watch", "/tmp/gh pr checks --watch"]) {
+      const result = output("codex", command, { env })
+      expect(result?.additionalContext).toContain("wait-ci.ts")
+      expect(result?.updatedInput).toBeUndefined()
+      expect(result?.permissionDecision).toBeUndefined()
+    }
+  }, false)
+  withGh((env, gh) => {
+    expect(output("codex", `'${gh}' pr checks --watch`, { env })?.updatedInput).toBeUndefined()
+  })
+})
+
+test.each(["auto", "plan", "unknown"])("Claude %s mode gives guidance without rewriting", permissionMode => {
+  withGh(env => {
+    const result = output("claude", "gh pr checks --watch", { env, permissionMode })
+    expect(result?.additionalContext).toContain("wait-ci.ts")
+    expect(result?.updatedInput).toBeUndefined()
+    expect(result?.permissionDecision).toBeUndefined()
   })
 })
 
@@ -63,6 +116,6 @@ test.each([
 })
 
 test("defers to Claude's tracked background task", () => {
-  expect(output("claude", "gh pr checks --watch", true)).toBeUndefined()
-  expect(output("claude", "find /", true)?.additionalContext).toContain("project")
+  expect(output("claude", "gh pr checks --watch", { background: true })).toBeUndefined()
+  expect(output("claude", "find /", { background: true })?.additionalContext).toContain("project")
 })

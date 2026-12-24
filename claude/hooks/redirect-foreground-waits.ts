@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
-import { basename } from "node:path"
+import { homedir } from "node:os"
+import { basename, dirname, join, resolve } from "node:path"
 
 type Ast = Record<string, unknown>
 type Args = Array<string | undefined>
@@ -28,6 +29,18 @@ function word(value: unknown): string | undefined {
 
 function commandName(name: string | undefined) {
   return name && basename(name)
+}
+
+// Codex requires an approval with every rewrite, so rewrite only the gh that a known installer owns.
+function resolvesToInstalledGh() {
+  const gh = Bun.which("gh")
+  if (!gh) return false
+  const directory = dirname(resolve(gh))
+  const mise = join(homedir(), ".local/share/mise")
+  return (
+    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", join(mise, "shims")].includes(directory) ||
+    directory.startsWith(join(mise, "installs/github-cli/"))
+  )
 }
 
 function parse(command: string) {
@@ -174,6 +187,7 @@ function inspect(
       const replacement = ci.replacement
       if (
         simple &&
+        args[0] === "gh" &&
         statement.Cmd === node &&
         !nodes(node.Assigns).length &&
         replacement?.every(arg => arg && /^[\w./:@%+=,-]+$/.test(arg))
@@ -197,16 +211,21 @@ try {
   if (input && typeof command === "string") {
     const host = process.argv[2]
     const result = inspect(command, host === "claude" && input.run_in_background === true)
+    // In auto mode Claude Code can deny a rewrite that has no approval, so only the hint is safe there.
+    const canRewrite =
+      host !== "claude" || ["default", "acceptEdits", "bypassPermissions"].includes(String(event?.permission_mode))
     if (result) {
       console.log(
         JSON.stringify({
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
             additionalContext: result.hint,
-            ...(result.command && {
-              ...(host === "codex" && { permissionDecision: "allow" }),
-              updatedInput: { ...input, command: result.command },
-            }),
+            ...(result.command &&
+              canRewrite &&
+              resolvesToInstalledGh() && {
+                ...(host === "codex" && { permissionDecision: "allow" }),
+                updatedInput: { ...input, command: result.command },
+              }),
           },
         }),
       )
