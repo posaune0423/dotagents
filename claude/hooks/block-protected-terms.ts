@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { Buffer } from "node:buffer"
-import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
+import { accessSync, constants, lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { cwd, env, stdout } from "node:process"
@@ -44,6 +44,7 @@ type Context = {
   variables: Map<string, string>
   opaqueFiles?: boolean
   concurrentFiles?: boolean
+  unmodeledControlFlow?: boolean
   shellChanged?: boolean
   repoSelectionChanged?: boolean
 }
@@ -95,10 +96,20 @@ function text(parts: unknown, context: Context, quoted = false): string {
 }
 
 // Collect option values and positional operands without splitting shell words again.
-function options(args: string[], valued: Set<string>, switches = "") {
+function options(
+  args: string[],
+  valued: Set<string>,
+  switches = "",
+  files?: { flags: Set<string>; words: Map<string, string> },
+) {
   const values: [string, string | undefined][] = []
   const flags = new Set<string>()
   const operands = []
+  const optionValue = (key: string, arg: string | undefined, start = 0) => {
+    if (arg === undefined) return
+    const value = files?.flags.has(key) ? (files.words.get(arg) ?? arg) : arg
+    return value === unknown ? unknown : value.slice(start)
+  }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
     if (arg === "--") {
@@ -108,13 +119,14 @@ function options(args: string[], valued: Set<string>, switches = "") {
     if (arg.startsWith("--")) {
       const [key] = arg.split("=", 1)
       flags.add(key)
-      if (valued.has(key)) values.push([key, key === arg ? args[++i] : arg.slice(key.length + 1)])
+      if (valued.has(key))
+        values.push([key, key === arg ? optionValue(key, args[++i]) : optionValue(key, arg, key.length + 1)])
     } else if (arg.startsWith("-") && arg !== "-") {
       for (let j = 1; j < arg.length; j++) {
         const key = "-" + arg[j]
         flags.add(key)
         if (valued.has(key)) {
-          values.push([key, arg.slice(j + 1) || args[++i]])
+          values.push([key, j + 1 < arg.length ? optionValue(key, arg, j + 1) : optionValue(key, args[++i])])
           break
         }
         if (!switches.includes(arg[j])) break
@@ -153,6 +165,8 @@ const diffOptions = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--
 const pushValues = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec", "--recurse-submodules"])
 const gitInspectionEnv =
   /^GIT_(?:INDEX_FILE|DIR|WORK_TREE|COMMON_DIR|NAMESPACE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG(?:_.*)?)$/
+const shellManagedVariables =
+  /^(?:_|BASH.*|E?UID|PPID|SHELLOPTS|S?RANDOM|LINENO|SECONDS|EPOCH(?:SECONDS|REALTIME)|HISTCMD|PIPESTATUS|pipestatus|status|GROUPS|FUNCNAME|DIRSTACK|PWD|OLDPWD)$/
 const repoName = /^[\da-z-]+\/[\da-z_.-]+$/i
 const githubGitUrl =
   /^(?:(?:https?:\/\/(?:[^@/\s]+@)?|ssh:\/\/(?:[^@/\s]+@)?|git:\/\/)github\.com\/|git@github\.com:)([^/]+\/[^/]+)\/?$/i
@@ -251,7 +265,7 @@ function messagePath(dir: string, path: string | undefined) {
 }
 
 function messageVersions(file: NonNullable<ReturnType<typeof messagePath>>, context: Context) {
-  if (context.concurrentFiles) return [unknown]
+  if (context.concurrentFiles || context.unmodeledControlFlow) return [unknown]
   const versions = context.files.get(file.key)
   if (versions) return versions
   if (context.opaqueFiles) return [unknown]
@@ -296,6 +310,28 @@ function assignmentValue(assign: Fields, context: Context) {
   return assign.Append || assign.Index || assign.Array
     ? unknown
     : staticWord(isObject(assign.Value) ? assign.Value : {}, context)
+}
+
+function rememberAssignment(assign: Fields, context: Context) {
+  const key = literal(fields(assign.Name).Value)
+  if (key === "PATH" || key === "IFS" || key === "CDPATH") context.shellChanged = true
+  if (key === "GH_REPO" || key === "GH_HOST" || gitInspectionEnv.test(key)) context.repoSelectionChanged = true
+  if (assign.Naked || shellManagedVariables.test(key)) return
+  const value = assignmentValue(assign, context)
+  if (value.includes(unknown)) context.variables.delete(key)
+  else if (!context.shellChanged) context.variables.set(key, value)
+}
+
+function checkedDirectory(dir: string, path: string) {
+  if (path.includes(unknown) || (dir.includes(unknown) && !isAbsolute(path))) return unknown
+  if (env.CDPATH && !/^(?:\/|\.{1,2}(?:\/|$))/.test(path)) return unknown
+  const candidate = resolve(dir, path)
+  try {
+    accessSync(candidate, constants.X_OK)
+    return statSync(candidate).isDirectory() ? candidate : unknown
+  } catch {
+    return unknown
+  }
 }
 
 function stdoutText(tool: string, args: string[], redirs: Fields[], context: Context) {
@@ -637,12 +673,12 @@ function commitDiffs(
   ]
 }
 
-function gitPayloads(git: Git, stdin: () => string, context: Context) {
+function gitPayloads(git: Git, stdin: () => string, context: Context, words: Map<string, string>) {
   const { pendingIndex } = context
   const { args, sub, dir, read, push, changedInspection } = git
   if (["add", "update-index"].includes(sub)) rememberStaging(git, pendingIndex)
   if (sub === "commit") {
-    const { values, flags, operands } = options(args, commitOptions, "aisqvnoep")
+    const { values, flags, operands } = options(args, commitOptions, "aisqvnoep", { flags: commitFiles, words })
     if (flags.has("--dry-run") || flags.has("--help")) return []
     // Git opens -F/-t relative to the last -C.
     const messages = values.map(([key, value]) => {
@@ -750,7 +786,7 @@ function commandArgs(args: string[], assignments: Map<string, string>) {
   return args
 }
 
-function ghInvocation(tool: string, args: string[]) {
+function ghInvocation(tool: string, args: string[], words: Map<string, string>) {
   const leadingRepo = []
   let action
   if (tool === "gh") {
@@ -768,7 +804,10 @@ function ghInvocation(tool: string, args: string[]) {
     }
   }
   const closing = ["close", "reopen"].includes(action ?? "")
-  const { values, operands } = options(args, closing ? new Set([...ghRepoOptions, "-c", "--comment"]) : ghOptions)
+  const { values, operands } = options(args, closing ? new Set([...ghRepoOptions, "-c", "--comment"]) : ghOptions, "", {
+    flags: ghFiles,
+    words,
+  })
   const repos = [...leadingRepo, ...values.filter(([key]) => ghRepoOptions.has(key)).map(([, value]) => value)]
   const content = values.filter(([key]) => !ghRepoOptions.has(key))
   return { repos, content, operands: tool === "gh" && action !== "create" ? operands : [] }
@@ -842,6 +881,19 @@ function hasUnknownExpansion(node: unknown, context: Context): boolean {
     .includes(true)
 }
 
+function checkSubtree(node: unknown, dir: string, context: Context, unmodeledControlFlow = false) {
+  const nested = {
+    ...context,
+    unmodeledControlFlow: context.unmodeledControlFlow || unmodeledControlFlow,
+    files: unmodeledControlFlow ? new Map<string, string[]>() : new Map(context.files),
+    variables: unmodeledControlFlow ? new Map<string, string>() : new Map(context.variables),
+  }
+  checkTree(node, dir, nested)
+  context.concurrentFiles ||= nested.concurrentFiles
+  context.shellChanged ||= nested.shellChanged
+  context.repoSelectionChanged ||= nested.repoSelectionChanged
+}
+
 function checkTree(node: unknown, dir: string, context: Context, pipeInput?: string, succeeded = false): string {
   if (!node || typeof node !== "object") return dir
   if (Array.isArray(node)) {
@@ -872,7 +924,8 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
           if (variables.get(key) !== value) context.variables.delete(key)
         }
       }
-      return rightDir === dir || succeeded ? rightDir : unknown
+      const directCd = leftDir !== unknown && fields(cmd.X).Cmd && fields(fields(cmd.X).Cmd).Type === "CallExpr"
+      return rightDir === dir || succeeded || (directCd && rightDir === leftDir) ? rightDir : unknown
     }
     const piped = op === "|" || op === "|&"
     const left = fields(cmd.X)
@@ -891,9 +944,9 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       checkTree(cmd.X, dir, context)
       checkTree(cmd.Y, dir, context, messageText(dir, words[1], context))
     } else {
-      const concurrent = context.concurrentFiles
+      const controlFlow = context.unmodeledControlFlow
       if (piped) {
-        context.concurrentFiles = true
+        context.unmodeledControlFlow = true
         opaqueFiles(context)
         context.variables.clear()
       }
@@ -903,7 +956,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       const rightDir = checkTree(cmd.Y, piped ? dir : leftDir, context)
       opaqueFiles(context)
       context.variables.clear()
-      if (piped) context.concurrentFiles = concurrent
+      if (piped) context.unmodeledControlFlow = controlFlow
       if (!piped && (leftDir !== dir || rightDir !== dir)) return unknown
     }
     return dir
@@ -918,6 +971,13 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
     context.shellChanged = shellChanged
     return dir
   }
+  if (cmd?.Type === "DeclClause" && fields(cmd.Variant).Value === "export" && !redirs.length) {
+    const assignments = nodes(cmd.Args)
+    if (assignments.every(assign => isObject(assign.Name) && !hasUnknownExpansion(assign, context))) {
+      for (const assign of assignments) rememberAssignment(assign, context)
+      return dir
+    }
+  }
   if (cmd?.Type === "CallExpr" || (!cmd && redirs.length)) {
     const assignmentNodes = nodes(cmd?.Assigns)
     const expansionEffects = [...nodes(cmd?.Args), ...assignmentNodes, ...redirs].map(value =>
@@ -930,12 +990,19 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
     const assignments = new Map(
       assignmentNodes.map(assign => [literal(fields(assign.Name).Value), assignmentValue(assign, context)]),
     )
-    const words = nodes(cmd?.Args).map(word => staticWord(word, context))
+    const argNodes = nodes(cmd?.Args)
+    const words = argNodes.map(word => text(word.Parts, context))
+    const staticArgs = argNodes.map(word => staticWord(word, context))
+    const fileWords = new Map<string, string>()
+    for (const [i, word] of words.entries()) {
+      const prior = fileWords.get(word)
+      fileWords.set(word, prior === undefined || prior === staticArgs[i] ? staticArgs[i] : unknown)
+    }
     const args = commandArgs([...words], assignments)
     let tool = basename(args.shift() ?? "")
     const standard =
-      !context.shellChanged && !context.functions.has(tool) && words[0] === tool && !assignmentNodes.length
-    const writes = (input: Fields[]) => (standard ? stdoutText(tool, args, input, context) : unknown)
+      !context.shellChanged && !context.functions.has(tool) && staticArgs[0] === tool && !assignmentNodes.length
+    const writes = (input: Fields[]) => (standard ? stdoutText(tool, staticArgs.slice(1), input, context) : unknown)
     rememberFileWrites(redirs, dir, context, writes, succeeded && !node.Background)
     if (!tool || tool === "export" || tool === "unset") {
       const names = [...assignments.keys(), ...args.map(arg => arg.split("=", 1)[0])]
@@ -944,25 +1011,28 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       }
     }
     if (!tool && !words.length) {
-      for (const assign of assignmentNodes) {
-        const key = literal(fields(assign.Name).Value)
-        if (key === "PATH" || key === "IFS" || key === "CDPATH") context.shellChanged = true
-        if (/^(?:BASH.*|E?UID|PPID|SHELLOPTS|S?RANDOM|LINENO|SECONDS|PIPESTATUS|GROUPS|FUNCNAME|DIRSTACK)$/.test(key))
-          continue
-        const value = assignmentValue(assign, context)
-        if (value.includes(unknown)) context.variables.delete(key)
-        else if (!context.shellChanged) context.variables.set(key, value)
-      }
+      for (const assign of assignmentNodes) rememberAssignment(assign, context)
     }
     if (tool === "cd" && args.length === 1 && !args[0].startsWith("-") && standard) {
-      if (!succeeded || env.CDPATH || args[0].includes(unknown)) return unknown
-      return resolve(dir, args[0])
+      return checkedDirectory(dir, staticArgs[1])
     }
     if (["bash", "sh"].includes(tool) && args[0] && !args[0].startsWith("-")) tool = basename(args.shift() ?? "")
     const stdin = () => stdinText(redirs, dir, pipeInput, context)
+    let readOnlyGit = false
     if (tool === "git") {
       const git = gitInvocation(args, dir, assignments)
-      checkPayloads(gitPayloads(git, stdin, context), context, allowed => gitRepoAllowed(git, allowed))
+      checkPayloads(gitPayloads(git, stdin, context, fileWords), context, allowed => gitRepoAllowed(git, allowed))
+      if (
+        standard &&
+        words[1] === "rev-parse" &&
+        git.sub === "rev-parse" &&
+        git.args.length === 1 &&
+        git.args[0] === "--show-toplevel" &&
+        ![...Object.keys(env), ...context.variables.keys()].some(name => name.startsWith("GIT_TRACE"))
+      ) {
+        const config = git.read("config", "--null", "--list")
+        readOnlyGit = config !== unknown && !/(?:^|\0)trace2\.(?:normaltarget|perftarget|eventtarget)\n/i.test(config)
+      }
       // A following command may use a branch or remote that PreToolUse cannot inspect yet.
       if (
         ["config", "checkout", "switch"].includes(git.sub) ||
@@ -976,7 +1046,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       }
     } else if (["gh", "gh-pr-create-with-meta.sh", "pr-body-update.sh"].includes(tool)) {
       if (tool === "gh" && args[0] === "repo" && args[1] === "set-default") context.repoSelectionChanged = true
-      const gh = ghInvocation(tool, args)
+      const gh = ghInvocation(tool, args, fileWords)
       if (gh) {
         const payloads = gh.content.map(([key, value]) => {
           const subject = ["--title", "-t"].includes(key) ? "GitHub のタイトル" : "GitHub の本文"
@@ -986,8 +1056,17 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       }
     }
     const shellFlags = tool === "set" && (/^-[eu]+$/.test(args.join(" ")) || /^-[eu]*o pipefail$/.test(args.join(" ")))
-    const printfOutput = tool === "printf" && !args[0]?.startsWith("-") && !args[0]?.includes(unknown)
-    if (tool && !(standard && (shellFlags || printfOutput || ["cat", "echo", "true", "false", ":"].includes(tool)))) {
+    const printfOutput = tool === "printf" && !writes([]).includes(unknown)
+    if (
+      tool &&
+      !(
+        standard &&
+        (readOnlyGit ||
+          shellFlags ||
+          printfOutput ||
+          ["cat", "echo", "true", "false", ":", "pwd", "test"].includes(tool))
+      )
+    ) {
       opaqueFiles(context)
       const shellScript =
         context.functions.has(tool) || ["eval", ".", "source"].includes(tool) || tool.includes(unknown)
@@ -1016,9 +1095,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
     }
   } else if (cmd) {
     // Unsupported control flow can run nested statements zero or multiple times.
-    for (const value of Object.values(node)) {
-      checkTree(value, dir, { ...context, files: new Map(), variables: new Map(), concurrentFiles: true })
-    }
+    for (const value of Object.values(node)) checkSubtree(value, dir, context, true)
     if (cmd.Type === "FuncDecl") return dir
     opaqueFiles(context)
     context.variables.clear()
@@ -1030,9 +1107,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
   }
   if (node.Type === "File") return checkTree(node.Stmts, dir, context)
 
-  for (const value of Object.values(node)) {
-    checkTree(value, dir, { ...context, files: new Map(context.files), variables: new Map(context.variables) })
-  }
+  for (const value of Object.values(node)) checkSubtree(value, dir, context)
   return dir
 }
 

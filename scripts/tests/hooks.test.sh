@@ -334,6 +334,16 @@ EOF"
 	assert_allowed "T=other; T=notes B=\$T; echo 'Safe body' > notes/assigned.md && gh pr create -F \"\$B/assigned.md\""
 	assert_denied "T=safe; T=moonberryfixture B=\$T; printf '%s' \"\$B\" > notes/assigned.md && gh pr create -F notes/assigned.md"
 	assert_denied "T=; : \"\${T:=moonberryfixture}\"; printf '%s' \"\$T\" > notes/expansion.md && gh pr create -F notes/expansion.md"
+	assert_denied "_='notes/clean body.md'; : 'notes/message body.md'; gh pr create -F \"\$_\""
+	assert_denied "B='notes/clean body.md'; printf '%s%n' '' B; gh pr create -F \"\$B\""
+	assert_allowed 'git rev-parse --show-toplevel && git commit -F "notes/clean body.md"'
+	assert_allowed 'cd notes; git commit -F "clean body.md"'
+	assert_allowed 'cd notes && true; gh pr edit 1 -F "clean body.md"'
+	assert_allowed 'git commit -m Fix[1]'
+	assert_allowed 'git branch feature/[1]'
+	assert_allowed "export FOO=bar; git commit -m \"\$(printf '%s' 'fix: docs')\""
+	assert_denied "if true; then alias echo='printf moonberryfixture'; shopt -s expand_aliases; fi
+echo safe > '${hook_cwd}/notes/alias.md' && gh pr create -F '${hook_cwd}/notes/alias.md'"
 	assert_allowed 'echo clean > notes/fallback.md; gh pr create -F notes/fallback.md || false'
 	assert_denied 'gh pr create --body-file=notes/*-body.md'
 	assert_denied 'git commit -q -Fnotes/{clean,message}.md'
@@ -477,6 +487,7 @@ EOF"
 
 	printf ' Fixture-Work\r\nfixture-partner/only\n' >"${XDG_CONFIG_HOME}/dotagents/blocked-terms-allowed-repos"
 	hook_cwd="${work_repo}" assert_allowed 'git commit -m moonberryfixture'
+	hook_cwd="${work_repo}" assert_denied "if true; then git remote set-url origin https://github.com/fixture-personal/public.git; fi; git -C '${work_repo}' push origin HEAD:feature/moonberryfixture"
 	hook_cwd="${work_repo}" assert_denied "git commit -m \"\$MESSAGE\""
 	hook_cwd="${work_repo}" assert_denied "${dynamic_cd} && git commit -m moonberryfixture"
 	hook_cwd="${work_repo}" assert_allowed 'git -c user.name=Fixture commit -m moonberryfixture'
