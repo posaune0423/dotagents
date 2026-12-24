@@ -1,0 +1,672 @@
+import { expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, openSync, closeSync, constants } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { birthOf, bootId } from "../scripts/process.ts"
+
+const cli = join(import.meta.dir, "../scripts/cli.ts")
+
+function startControlledRunner(state: string, setup: string, ...args: string[]) {
+  return startControlled(state, `${setup}\n    await runQueue(queue)`, ...args)
+}
+
+function startControlled(state: string, body: string, ...args: string[]) {
+  const script = `
+    import { writeFileSync } from "node:fs"
+    import { Queue } from ${JSON.stringify(join(import.meta.dir, "../scripts/state.ts"))}
+    import { runQueue, supervise } from ${JSON.stringify(join(import.meta.dir, "../scripts/runner.ts"))}
+    const queue = new Queue()
+    ${body}
+    queue.close()
+  `
+  return Bun.spawn([process.execPath, "-e", script, ...args], {
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCAL_JOB_QUEUE_STATE: state },
+    stdout: "ignore",
+    stderr: "inherit",
+  })
+}
+
+type Status = {
+  id: string
+  phase: string
+  result: { kind: string; exitCode: number; durationMs: number; detail?: string } | null
+  delivery: { delivery: string; attempts: number } | null
+}
+type Receipt = { id: string; disposition: string }
+
+async function fixture() {
+  const tmp = mkdtempSync(join(tmpdir(), "local-job-queue-test-"))
+  const cwd = join(tmp, "repo")
+  const state = join(tmp, "state")
+  await Bun.write(join(cwd, "tracked"), "fixture")
+  expect(Bun.spawnSync(["git", "init", "-q", cwd]).exitCode).toBe(0)
+  expect(Bun.spawnSync(["git", "-C", cwd, "add", "tracked"]).exitCode).toBe(0)
+
+  async function command(args: string[], extra: Record<string, string> = {}, workdir = cwd) {
+    const child = Bun.spawn([process.execPath, cli, ...args], {
+      cwd: workdir,
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCAL_JOB_QUEUE_STATE: state, ...extra },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ])
+    return { stdout, stderr, code, pid: child.pid }
+  }
+  async function output(args: string[], extra?: Record<string, string>) {
+    const child = await command(args, extra)
+    if (child.code !== 0) throw Error(child.stderr || `CLI exited ${child.code}`)
+    return child.stdout
+  }
+  async function submit(args: string[], extra?: Record<string, string>, workdir?: string) {
+    const child = await command(["submit", ...args], extra, workdir)
+    if (child.code !== 0) throw Error(child.stderr)
+    return { ...(JSON.parse(child.stdout) as Receipt), pid: child.pid }
+  }
+  async function status(id: string) {
+    return JSON.parse(await output(["status", id])) as Status
+  }
+  async function snapshot() {
+    return JSON.parse(await output(["status"])) as { runner: number | null; jobs: Status[] }
+  }
+  async function wait(id: string) {
+    return JSON.parse(await output(["wait", id])) as Status
+  }
+  async function until<T>(read: () => T | Promise<T>, ok: (value: T) => boolean) {
+    // The test samples an observable condition; the CLI itself watches the change file.
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const value = await read()
+      if (ok(value)) return value
+      await Bun.sleep(25)
+    }
+    throw Error("Observable condition was not reached")
+  }
+  function gate(name: string, options: string[] = []) {
+    const fifo = join(tmp, name)
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0)
+    const args = [
+      ...options,
+      "--",
+      "/bin/sh",
+      "-c",
+      'echo "$CARGO_BUILD_JOBS:$RUST_TEST_THREADS"; read -r gate < "$1"; echo "$gate"',
+      "job",
+      fifo,
+    ]
+    return {
+      args,
+      release: async (line = name) => {
+        const fd = await until(
+          () => {
+            try {
+              return openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === "ENXIO") return -1
+              throw error
+            }
+          },
+          fd => fd >= 0,
+        )
+        try {
+          writeFileSync(fd, line + "\n")
+        } finally {
+          closeSync(fd)
+        }
+      },
+    }
+  }
+  async function cleanup() {
+    if (await Bun.file(join(state, "queue.sqlite")).exists()) {
+      await until(snapshot, value => value.runner === null).catch(() => {})
+    }
+    rmSync(tmp, { recursive: true, force: true })
+  }
+  return { tmp, cwd, state, command, output, submit, status, snapshot, wait, until, cleanup, gate }
+}
+
+function isLive(pid: number) {
+  const status = Bun.spawnSync(["/bin/ps", "-p", String(pid), "-o", "stat="])
+    .stdout.toString()
+    .trim()
+  return status !== "" && !status.startsWith("Z")
+}
+
+test("12 independent submissions leave no waiting processes; memory, CPU and exclusivity are enforced", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["configure", "--cpu", "4", "--memory-mib", "2048"])
+    const otherRepo = join(f.tmp, "other-repo")
+    expect(Bun.spawnSync(["git", "init", "-q", otherRepo]).exitCode).toBe(0)
+    const browser = f.gate("browser", ["--class", "browser", "--resource", "port:8080", "--timeout", "10"])
+    const active = await f.submit(browser.args)
+    await f.until(
+      () => f.status(active.id),
+      value => value.phase === "running",
+    )
+    const jobs = await Promise.all(
+      Array.from({ length: 10 }, (_, index) => f.submit(["--", "/bin/echo", String(index)], {}, otherRepo)),
+    )
+    expect((await f.snapshot()).jobs.filter(job => job.phase === "queued").length).toBe(10)
+    const sole = f.gate("sole", ["--class", "measurement", "--priority", "2", "--timeout", "10"])
+    const barrier = await f.submit(sole.args)
+    const receipts = [active, barrier, ...jobs]
+    expect(new Set(receipts.map(job => job.pid)).size).toBe(12)
+    expect(receipts.every(job => !isLive(job.pid))).toBe(true)
+    const busy = await f.snapshot()
+    expect(busy.jobs.filter(job => job.phase === "running").map(job => job.id)).toEqual([active.id])
+    const ps = Bun.spawnSync(["/bin/ps", "-axo", "command="]).stdout.toString()
+    expect(busy.jobs.filter(job => job.phase === "queued").length).toBe(11)
+    expect(busy.jobs.filter(job => job.phase === "queued").every(job => !ps.includes(`_job ${job.id}`))).toBe(true)
+
+    await browser.release()
+    await f.until(
+      () => f.status(barrier.id),
+      value => value.phase === "running",
+    )
+    expect((await f.snapshot()).jobs.filter(job => job.phase === "running").map(job => job.id)).toEqual([barrier.id])
+    await sole.release()
+    await Promise.all(jobs.map(job => f.wait(job.id)))
+    expect(await f.output(["log", active.id])).toBe("2:2\nbrowser\n")
+    expect(await f.output(["log", barrier.id])).toBe("4:4\nsole\n")
+    for (const [index, job] of jobs.entries()) {
+      expect(await f.output(["log", job.id])).toBe(String(index) + "\n")
+    }
+    await f.until(f.snapshot, value => value.runner === null)
+    await f.until(
+      () => isLive(busy.runner!),
+      live => !live,
+    )
+    expect(statSync(f.state).mode & 0o777).toBe(0o700)
+    expect(statSync(join(f.state, "queue.sqlite")).mode & 0o777).toBe(0o600)
+    expect(statSync(join(f.state, "logs", `${active.id}.log`)).mode & 0o777).toBe(0o600)
+
+    await f.output(["configure", "--cpu", "4", "--memory-mib", "4096"])
+    const first = f.gate("first-port", ["--resource", "port:8080", "--timeout", "10"])
+    const second = f.gate("second-port", ["--resource", "port:8080", "--timeout", "10"])
+    const third = f.gate("third-port", ["--resource", "port:8081", "--timeout", "10"])
+    await f.submit(first.args)
+    const thirdJob = await f.submit(third.args)
+    await f.until(f.snapshot, value => value.jobs.filter(job => job.phase === "running").length === 2)
+    const cpuBound = await f.submit(["--", "/bin/echo", "queued at CPU limit"])
+    expect((await f.status(cpuBound.id)).phase).toBe("queued")
+    const secondJob = await f.submit(second.args)
+    expect((await f.status(secondJob.id)).phase).toBe("queued")
+    await third.release()
+    await f.wait(thirdJob.id)
+    expect((await f.wait(cpuBound.id)).result?.exitCode).toBe(0)
+    expect((await f.status(secondJob.id)).phase).toBe("queued")
+    await first.release()
+    await f.until(
+      () => f.status(secondJob.id),
+      value => value.phase === "running",
+    )
+    await second.release()
+    await f.wait(secondJob.id)
+    console.log(
+      "observed: 12 submitters exited, 11 queued jobs had zero supervisors, grants 2:2/4:4, one measurement alone, port conflict serialized",
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("the synchronous legacy bridge reserves exit 75 and keeps other command exit codes", async () => {
+  const f = await fixture()
+  try {
+    for (const code of [0, 7, 75]) {
+      const args = ["--", "/bin/sh", "-c", 'printf "%s" "$LEGACY_COMMAND_ENV"; exit "$1"', "job", String(code)]
+      const env = { LEGACY_COMMAND_ENV: "legacy value" }
+      const legacy = await f.command(["run", "--legacy-exit-75", "--env", "LEGACY_COMMAND_ENV", ...args], env)
+      expect(legacy.stdout).toBe("legacy value")
+      expect(legacy.code).toBe(code === 75 ? 1 : code)
+    }
+    expect((await f.command(["run", "--", "/bin/sh", "-c", "exit 75"])).code).toBe(75)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("non-interruptible jobs require a timeout and cannot be cancelled after start", async () => {
+  const f = await fixture()
+  try {
+    const invalid = await f.command(["submit", "--non-interruptible", "--", "/bin/true"])
+    expect(invalid.code).toBe(1)
+    expect(invalid.stderr).toContain("requires an explicit --timeout")
+    const gate = f.gate("protected", ["--non-interruptible", "--timeout", "10"])
+    const job = await f.submit(gate.args)
+    await f.until(
+      () => f.status(job.id),
+      status => status.phase === "running",
+    )
+    expect((await f.command(["cancel", job.id])).stderr).toContain("is already running")
+    await gate.release()
+    expect((await f.wait(job.id)).result).toMatchObject({ kind: "exited", exitCode: 0 })
+
+    const slow = f.gate("protected-deadline", ["--non-interruptible", "--timeout", "1"])
+    const deadline = await f.submit(slow.args)
+    expect((await f.wait(deadline.id)).result).toMatchObject({ kind: "timed-out", exitCode: 124 })
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("dedupe follows staged, unstaged, untracked and declared inputs, with opt-in reuse", async () => {
+  const f = await fixture()
+  try {
+    const gate = f.gate("dedupe", ["--resource", "dedupe-gate", "--timeout", "10"])
+    const a = await f.submit(gate.args)
+    await f.until(
+      () => f.status(a.id),
+      value => value.phase === "running",
+    )
+    expect((await f.submit(gate.args)).id).toBe(a.id)
+    const changedInput = await f.submit(["--input", "MODE=fast", ...gate.args])
+    expect(changedInput.id).not.toBe(a.id)
+    writeFileSync(join(f.cwd, "unstaged"), "untracked")
+    const untracked = await f.submit(gate.args)
+    expect(untracked.id).not.toBe(a.id)
+    writeFileSync(join(f.cwd, "tracked"), "staged")
+    expect(Bun.spawnSync(["git", "-C", f.cwd, "add", "tracked"]).exitCode).toBe(0)
+    writeFileSync(join(f.cwd, "tracked"), "fixture")
+    const staged = await f.submit(gate.args)
+    expect(staged.id).not.toBe(untracked.id)
+    writeFileSync(join(f.cwd, "tracked"), "unstaged new bytes")
+    const unstaged = await f.submit(gate.args)
+    expect(unstaged.id).not.toBe(staged.id)
+    for (const job of [untracked, staged, unstaged]) await f.output(["cancel", job.id])
+    await gate.release()
+    await f.wait(a.id)
+    expect((await f.wait(changedInput.id)).result?.kind).toBe("changed")
+    const plain = ["--", "/bin/echo", "result"]
+    const done = await f.submit(plain)
+    await f.wait(done.id)
+    expect((await f.submit(["--reuse", ...plain])).id).toBe(done.id)
+    expect((await f.submit(plain)).id).not.toBe(done.id)
+    const result = await f.command(
+      ["run", "--env", "NAMED_VALUE", "--", "/bin/sh", "-c", 'echo "$NAMED_VALUE:${UNLISTED-unset}"; exit 7'],
+      {
+        NAMED_VALUE: "passed",
+        UNLISTED: "secret-placeholder",
+      },
+    )
+    expect(result.stdout).toBe("passed:unset\n")
+    expect(result.code).toBe(7)
+    expect(readFileSync(join(f.state, "queue.sqlite")).includes("secret-placeholder")).toBe(false)
+    console.log(
+      "observed: active joins, four input changes split keys, completed reuse opt-in, exit 7 and named env round trip",
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("runner SIGKILL preserves an executing job and starts queued work once after recovery", async () => {
+  const f = await fixture()
+  try {
+    const gate = f.gate("crash", ["--class", "measurement", "--timeout", "10"])
+    const started = await f.submit(gate.args)
+    await f.until(
+      () => f.status(started.id),
+      value => value.phase === "running",
+    )
+    const queued = await f.submit(["--", "/bin/echo", "queued behind crash"])
+    const original = (await f.snapshot()).runner!
+    process.kill(original, "SIGKILL")
+    await f.until(
+      () => isLive(original),
+      live => !live,
+    )
+    await f.output(["recover"])
+    await f.until(f.snapshot, value => Boolean(value.runner && value.runner !== original))
+    expect((await f.status(queued.id)).phase).toBe("queued")
+    await gate.release()
+    expect((await f.wait(started.id)).result?.exitCode).toBe(0)
+    expect(await f.output(["log", started.id])).toBe("4:4\ncrash\n")
+    expect((await f.wait(queued.id)).result?.exitCode).toBe(0)
+    expect(await f.output(["log", queued.id])).toBe("queued behind crash\n")
+    const lost = f.gate("lost", ["--timeout", "10"])
+    const lostJob = await f.submit(lost.args)
+    await f.until(
+      async () => f.output(["log", lostJob.id]),
+      log => log === "2:2\n",
+    )
+    const rows = Bun.spawnSync(["/bin/ps", "-axo", "pid=,command="]).stdout.toString().split("\n")
+    const supervisors = rows.filter(row => row.includes(`_job ${lostJob.id} `))
+    expect(supervisors).toHaveLength(1)
+    process.kill(Number(supervisors[0].trim().split(/\s+/)[0]), "SIGKILL")
+    expect((await f.wait(lostJob.id)).result).toMatchObject({ kind: "interrupted", exitCode: 125 })
+    expect(await f.output(["log", lostJob.id])).toBe("2:2\n")
+    console.log("observed: runner SIGKILL, active supervisor survived, replacement drained both jobs once")
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a delayed scheduling commit does not spend supervisor attempts", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["status"])
+    const db = new Database(join(f.state, "queue.sqlite"))
+    db.run("INSERT INTO settings VALUES ('launchd', '1')")
+    db.close()
+    const job = await f.submit(["--timeout", "15", "--", "/bin/echo", "ran once"])
+    const runner = startControlledRunner(
+      f.state,
+      `const id = process.argv[1]
+      const write = queue.write.bind(queue)
+      queue.write = task => write(() => {
+        const before = queue.job(id)?.token
+        const value = task()
+        const job = queue.job(id)
+        if (job?.phase === "starting" && job.token !== before) Bun.sleepSync(750)
+        return value
+      })`,
+      job.id,
+    )
+    const done = await f.until(
+      () => f.status(job.id),
+      status => status.phase === "done",
+    )
+    expect(await runner.exited).toBe(0)
+    expect(done.result).toMatchObject({ kind: "exited", exitCode: 0 })
+    expect(await f.output(["log", job.id])).toBe("ran once\n")
+
+    const pending = await f.submit(["--", "/bin/echo", "ran once after reservation was recovered"])
+    for (let crash = 0; crash < 3; crash++) {
+      const interrupted = startControlledRunner(
+        f.state,
+        `const id = process.argv[1]
+        const write = queue.write.bind(queue)
+        queue.write = task => {
+          const before = queue.job(id)?.token
+          const value = write(task)
+          const job = queue.job(id)
+          if (job?.phase === "starting" && job.token !== before) process.exit(42)
+          return value
+        }`,
+        pending.id,
+      )
+      expect(await interrupted.exited).toBe(42)
+    }
+    const replacement = startControlledRunner(f.state, "")
+    expect((await f.wait(pending.id)).result?.exitCode).toBe(0)
+    expect(await f.output(["log", pending.id])).toBe("ran once after reservation was recovered\n")
+    expect(await replacement.exited).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a replacement runner frees the slots of a killed inherited supervisor", async () => {
+  const f = await fixture()
+  let queued: string | undefined
+  try {
+    const gate = f.gate("inherited", ["--class", "measurement", "--timeout", "45"])
+    const job = await f.submit(gate.args)
+    await f.until(
+      () => f.output(["log", job.id]),
+      log => log === "4:4\n",
+    )
+    queued = (await f.submit(["--", "/bin/echo", "ran after inherited supervisor exited"])).id
+    const original = (await f.snapshot()).runner!
+    process.kill(original, "SIGKILL")
+    await f.until(
+      () => isLive(original),
+      live => !live,
+    )
+
+    const adopted = join(f.tmp, "adopted")
+    const runner = startControlledRunner(
+      f.state,
+      `const [id, adopted] = process.argv.slice(1)
+      const lock = queue.lock.bind(queue)
+      queue.lock = name => {
+        const lease = lock(name)
+        if (name === id && !lease) writeFileSync(adopted, "1")
+        return lease
+      }`,
+      job.id,
+      adopted,
+    )
+    await f.until(() => Bun.file(adopted).exists(), Boolean)
+    const rows = Bun.spawnSync(["/bin/ps", "-axo", "pid=,command="]).stdout.toString().split("\n")
+    const supervisors = rows.filter(row => row.includes(`_job ${job.id} `))
+    expect(supervisors).toHaveLength(1)
+    process.kill(Number(supervisors[0].trim().split(/\s+/)[0]), "SIGKILL")
+    expect(
+      (
+        await f.until(
+          () => f.status(queued!),
+          status => status.phase === "done",
+        )
+      ).result?.exitCode,
+    ).toBe(0)
+    expect((await f.status(job.id)).result).toMatchObject({ kind: "interrupted", exitCode: 125 })
+    expect(await runner.exited).toBe(0)
+  } finally {
+    if (queued) await f.command(["cancel", queued])
+    await f.cleanup()
+  }
+})
+
+test("timeout kills a detached descendant and only the last owning request can cancel shared work", async () => {
+  const f = await fixture()
+  try {
+    const pidPath = join(f.tmp, "descendant")
+    const job = await f.submit([
+      "--timeout",
+      "2",
+      "--",
+      process.execPath,
+      "-e",
+      'const child = Bun.spawn(["/bin/sleep", "20"], { detached: true }); await Bun.write(process.argv[1], String(child.pid)); await child.exited',
+      pidPath,
+    ])
+    const child = await f.until(
+      async () =>
+        Number(
+          await Bun.file(pidPath)
+            .text()
+            .catch(() => "0"),
+        ),
+      pid => pid > 0,
+    )
+    expect(isLive(child)).toBe(true)
+    expect((await f.wait(job.id)).result).toMatchObject({ kind: "timed-out", exitCode: 124 })
+    await f.until(
+      () => isLive(child),
+      live => !live,
+    )
+
+    const gate = f.gate("cancel", ["--timeout", "10"])
+    const a = { ORCA_AGENT_SESSION_ID: "test-a" }
+    const b = { ORCA_AGENT_SESSION_ID: "test-b" }
+    const active = await f.submit(gate.args, a)
+    expect((await f.submit(gate.args, b)).id).toBe(active.id)
+    await f.until(
+      () => f.status(active.id),
+      value => value.phase === "running",
+    )
+    expect((await f.command(["cancel", active.id], { ORCA_AGENT_SESSION_ID: "test-c" })).code).toBe(1)
+    await f.output(["cancel", active.id], a)
+    expect((await f.status(active.id)).phase).toBe("running")
+    await f.output(["cancel", active.id], b)
+    expect((await f.wait(active.id)).result).toMatchObject({ kind: "cancelled", exitCode: 130 })
+    console.log(
+      "observed: timed-out session and detached child stopped; cancelling one requester preserved a joined job",
+    )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("the default task entry queues locally and runs the same command directly in CI", async () => {
+  const f = await fixture()
+  try {
+    const recipe = ["task", "--", "/bin/sh", "-c", 'echo "${LOCAL_JOB_QUEUE_SLOTS-direct}"; exit 3']
+    const direct = await f.command(recipe, { CI: "true" })
+    expect(direct.stdout).toBe("direct\n")
+    expect(direct.code).toBe(3)
+    expect(await Bun.file(join(f.state, "queue.sqlite")).exists()).toBe(false)
+    const local = await f.command(recipe)
+    expect(local.stdout).toBe("2\n")
+    expect(local.code).toBe(3)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("result mail retries structured failures and sends log metadata after completion", async () => {
+  const f = await fixture()
+  try {
+    const mock = join(f.tmp, "orca")
+    const attempts = join(f.tmp, "attempts")
+    await Bun.write(
+      mock,
+      `#!${process.execPath}
+import { appendFileSync, readFileSync } from "node:fs"
+const attempts = ${JSON.stringify(attempts)}
+appendFileSync(attempts, "attempt\\n")
+if (readFileSync(attempts, "utf8").trim().split("\\n").length < 3) {
+  console.log(JSON.stringify({ ok: false, error: { message: "transient" } }))
+  process.exit(1)
+}
+await Bun.write(attempts + ".body", await new Response(Bun.stdin.stream()).text())
+await Bun.write(attempts + ".args", JSON.stringify(process.argv.slice(2)))
+console.log(JSON.stringify({ ok: true }))
+`,
+    )
+    expect(Bun.spawnSync(["chmod", "+x", mock]).exitCode).toBe(0)
+    const env = {
+      PATH: `${f.tmp}:${process.env.PATH}`,
+      ORCA_AGENT_SESSION_ID: "orca_session_id:test",
+      ORCA_TERMINAL_HANDLE: "structworker_test",
+    }
+    const receipt = JSON.parse(await f.output(["task", "--", "/bin/echo", "mail tail"], env)) as Receipt
+    await f.wait(receipt.id)
+    await f.until(
+      async () => JSON.parse(await f.output(["status", receipt.id], env)) as Status,
+      status => status.delivery?.delivery === "delivered",
+    )
+    expect(readFileSync(attempts, "utf8")).toBe("attempt\nattempt\nattempt\n")
+    const args = JSON.parse(readFileSync(attempts + ".args", "utf8")) as string[]
+    expect(args[args.indexOf("--subject") + 1]).toBe(`Job ${receipt.id} finished`)
+    const body = readFileSync(attempts + ".body", "utf8")
+    expect(body).toContain("exit 0")
+    expect(body).toContain(join(f.state, "logs", `${receipt.id}.log`))
+    expect(body).toContain("mail tail")
+  } finally {
+    await f.cleanup()
+  }
+})
+
+// Another user's process cannot be created without root, so the kernel's refusal is simulated for one PID.
+const refuseSignals = (pidExpression: string) => `
+  const kill = process.kill.bind(process)
+  process.kill = (pid, value) => {
+    if (pid === ${pidExpression}) throw Object.assign(Error("kill EPERM"), { code: "EPERM" })
+    return kill(pid, value)
+  }`
+
+const spawnTwo = [
+  process.execPath,
+  "-e",
+  `const children = [1, 2].map(() => Bun.spawn(["/bin/sleep", "30"], { detached: true }))
+  await Bun.write(process.argv[1], children.map(child => child.pid).join(" "))
+  await Bun.sleep(30_000)`,
+]
+
+for (const target of ["descendant", "command"] as const) {
+  test(`a ${target} that refuses signals is named in the result and the rest is killed`, async () => {
+    const f = await fixture()
+    let survivor = 0
+    try {
+      await f.output(["status"])
+      const db = new Database(join(f.state, "queue.sqlite"))
+      db.run("INSERT INTO settings VALUES ('launchd', '1')")
+      const pidPath = join(f.tmp, "pids")
+      const job = await f.submit(["--timeout", "3", "--", ...spawnTwo, pidPath])
+      db.run("UPDATE jobs SET phase = 'starting', token = 'test', started = ? WHERE id = ?", [Date.now(), job.id])
+      const refusedPid =
+        target === "command" ? "queue.job(id).pgid" : 'Number(readFileSync(pidPath, "utf8").split(" ")[0])'
+      const supervisor = startControlled(
+        f.state,
+        `const { readFileSync } = await import("node:fs")
+        const [id, pidPath] = process.argv.slice(1)
+        ${refuseSignals(refusedPid)}
+        await supervise(queue, id, "test")`,
+        job.id,
+        pidPath,
+      )
+      expect(await supervisor.exited).toBe(0)
+      const pids = readFileSync(pidPath, "utf8").split(" ").map(Number)
+      const leader = db.query<{ pgid: number }, [string]>("SELECT pgid FROM jobs WHERE id = ?").get(job.id)!.pgid
+      db.close()
+      survivor = target === "command" ? leader : pids[0]
+      const { result } = await f.status(job.id)
+      expect(result).toMatchObject({ kind: "timed-out", exitCode: 124 })
+      expect(result?.detail).toContain(`${survivor} (`)
+      expect(isLive(survivor)).toBe(true)
+      for (const pid of [leader, ...pids].filter(pid => pid !== survivor)) {
+        expect(result?.detail).not.toContain(`${pid} (`)
+        await f.until(
+          () => isLive(pid),
+          live => !live,
+        )
+      }
+    } finally {
+      if (survivor) process.kill(survivor, "SIGKILL")
+      await f.cleanup()
+    }
+  })
+}
+
+test("recovery finishes a job whose descendant refuses signals", async () => {
+  const f = await fixture()
+  let survivor = 0
+  try {
+    const pidPath = join(f.tmp, "pids")
+    const job = await f.submit(["--timeout", "20", "--", ...spawnTwo, pidPath])
+    const pids = await f.until(
+      async () =>
+        (
+          await Bun.file(pidPath)
+            .text()
+            .catch(() => "")
+        )
+          .split(" ")
+          .map(Number),
+      pids => pids.length === 2,
+    )
+    survivor = pids[0]
+    process.kill((await f.snapshot()).runner!, "SIGKILL")
+    const rows = Bun.spawnSync(["/bin/ps", "-axo", "pid=,command="]).stdout.toString().split("\n")
+    const supervisor = rows.find(row => row.includes(`_job ${job.id} `))!
+    process.kill(Number(supervisor.trim().split(/\s+/)[0]), "SIGKILL")
+    const runner = startControlledRunner(f.state, refuseSignals(String(survivor)))
+    expect(await runner.exited).toBe(0)
+    const { result } = await f.status(job.id)
+    expect(result).toMatchObject({ kind: "interrupted", exitCode: 125 })
+    expect(result?.detail).toContain(`${survivor} (`)
+    await f.until(
+      () => isLive(pids[1]),
+      live => !live,
+    )
+  } finally {
+    if (survivor) process.kill(survivor, "SIGKILL")
+    await f.cleanup()
+  }
+})
+
+test("process and boot identities do not depend on the timezone or the wall clock", async () => {
+  const utc = Bun.spawnSync(["/bin/ps", "-p", String(process.pid), "-o", "lstart="], {
+    env: { LC_ALL: "C", TZ: "UTC0" },
+  })
+  expect(birthOf(process.pid)).toBe(utc.stdout.toString().trim().split(/\s+/).join(" "))
+  // A wall-clock step cannot be made in a test. A UUID rules out the adjustable boot time.
+  expect((await bootId()).trim()).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)
+})
