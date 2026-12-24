@@ -15,6 +15,8 @@ const termsFile = "blocked-terms を読み取れません。設定ファイル�
 const indexDiff = "コミットする Git 差分"
 const stageFirst = "別の呼び出しで対象ファイルをステージしてから再実行してください。"
 const staticText = "確認できない箇所を固定の文字列で指定してから再実行してください。"
+const splitFileWrite =
+  "本文ファイルは同じBash呼び出しで書き込まれます。本文ファイルの作成・更新を1回のBash呼び出しで済ませ、次の呼び出しでgit/ghを実行してください。"
 
 type Fields = Record<string, unknown>
 function isObject(v: unknown): v is Fields {
@@ -39,6 +41,7 @@ type Context = {
   terms: string[]
   allowedRepos: () => Set<string>
   pendingIndex: PendingIndex
+  redirectedFiles: Set<string>
   repoSelectionChanged?: boolean
 }
 type Git = ReturnType<typeof gitInvocation>
@@ -145,10 +148,16 @@ const repoName = /^[\da-z-]+\/[\da-z_.-]+$/i
 const githubGitUrl =
   /^(?:(?:https?:\/\/(?:[^@/\s]+@)?|ssh:\/\/(?:[^@/\s]+@)?|git:\/\/)github\.com\/|git@github\.com:)([^/]+\/[^/]+)\/?$/i
 
-function fileText(dir: string, path: string | undefined) {
-  if (!path || path.includes(unknown)) return unknown
+function filePath(dir: string, path: string | undefined) {
+  if (path && !path.includes(unknown))
+    return resolve(dir, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)
+}
+
+function fileText(dir: string, path: string | undefined, context?: Context) {
+  const absolute = filePath(dir, path)
+  if (!absolute || absolute.includes(unknown)) return unknown
+  if (context?.redirectedFiles.has(absolute)) throw splitFileWrite
   try {
-    const absolute = resolve(dir, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)
     const stat = statSync(absolute)
     return stat.isFile() && stat.size <= 16 * 1024 * 1024 ? readFileSync(absolute, "utf8") : unknown
   } catch {
@@ -161,7 +170,9 @@ function operator(node: Fields, source: Buffer) {
   // shfmt 3.13 serializes operator enums as numbers. OpPos is a UTF-8 byte offset.
   const offset = fields(node.OpPos).Offset
   if (typeof offset !== "number") throw bashSyntax
-  return /^(?:<<<|<<-|<<|<&|<>|<|&&|\|\||\|&|\|)/.exec(source.toString("utf8", offset, offset + 3))?.[0]
+  return /^(?:<<<|<<-|<<|<&|<>|<|>>|>\||>(?![>&])|&&|\|\||\|&|\|)/.exec(
+    source.toString("utf8", offset, offset + 3),
+  )?.[0]
 }
 
 function shellFunctions(node: unknown, names = new Set<string>()) {
@@ -213,13 +224,13 @@ function literalSubstitution(part: Fields, { source, functions }: Context): stri
   return (op === "<<-" ? body.replace(/^\t+/gm, "") : body).replace(/\n+$/, "")
 }
 
-function stdinText(redirs: Fields[], dir: string, pipeInput: string | undefined, context: Context) {
+function stdinText(redirs: Fields[], dir: string, pipeInput: (() => string) | undefined, context: Context) {
   for (const redir of [...redirs].reverse()) {
     const op = operator(redir, context.source)
-    if (op === "<") return fileText(dir, text(fields(redir.Word).Parts, context))
+    if (op === "<") return fileText(dir, text(fields(redir.Word).Parts, context), context)
     if (op === "<<<" || op === "<<" || op === "<<-") return text(fields(redir.Hdoc ?? redir.Word).Parts, context, true)
   }
-  return pipeInput ?? unknown
+  return pipeInput?.() ?? unknown
 }
 
 function gitRead(dir: string, location: string[], args: string[]) {
@@ -273,12 +284,12 @@ function payload(value: string | undefined, subject: string, action = staticText
   return { value, reason: value.includes(unknown) ? `${subject}を確認できません。${action}` : undefined }
 }
 
-function filePayload(dir: string, path: string | undefined, stdin: () => string, subject: string) {
+function filePayload(dir: string, path: string | undefined, stdin: () => string, subject: string, context: Context) {
   if (path === "-") {
     return payload(stdin(), `${subject}の標準入力`, "読み取れる本文ファイルを指定してから再実行してください。")
   }
   return payload(
-    fileText(dir, path),
+    fileText(dir, path, context),
     `${subject}のファイル`,
     "本文ファイルを先に作成し、読み取れるパスを指定してから再実行してください。",
   )
@@ -474,7 +485,8 @@ function commitDiffs(
   ]
 }
 
-function gitPayloads(git: Git, stdin: () => string, pendingIndex: PendingIndex) {
+function gitPayloads(git: Git, stdin: () => string, context: Context) {
+  const { pendingIndex } = context
   const { args, sub, dir, read, push, changedInspection } = git
   if (["add", "update-index"].includes(sub)) rememberStaging(git, pendingIndex)
   if (sub === "commit") {
@@ -482,7 +494,7 @@ function gitPayloads(git: Git, stdin: () => string, pendingIndex: PendingIndex) 
     if (flags.has("--dry-run") || flags.has("--help")) return []
     // Git opens -F/-t relative to the last -C.
     const messages = values.map(([key, value]) => {
-      if (commitFiles.has(key)) return filePayload(dir, value, stdin, "コミットメッセージ")
+      if (commitFiles.has(key)) return filePayload(dir, value, stdin, "コミットメッセージ", context)
       if (commitRefs.has(key)) {
         const ref = value?.replace(/^(amend|reword):/, "")
         const message = ref && !ref.startsWith("-") ? read("show", "-s", "--format=%B", ref, "--") : unknown
@@ -663,7 +675,7 @@ function checkPayloads(payloads: Payload[], context: Context, exempt: (allowed: 
   if (reason) throw reason
 }
 
-function checkTree(node: unknown, dir: string, context: Context, pipeInput?: string): string {
+function checkTree(node: unknown, dir: string, context: Context, pipeInput?: () => string): string {
   if (!node || typeof node !== "object") return dir
   if (Array.isArray(node)) {
     for (const item of node) dir = checkTree(item, dir, context)
@@ -672,13 +684,20 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
   if (!isObject(node)) return dir
   const cmd = isObject(node.Cmd) ? node.Cmd : undefined
   const redirs = nodes(node.Redirs)
+  const redirectedFiles = context.redirectedFiles
+  if (cmd?.Type === "FuncDecl") context.redirectedFiles = new Set(redirectedFiles)
+  for (const redir of redirs) {
+    if (![">", ">|", ">>"].includes(operator(redir, context.source) ?? "")) continue
+    const target = filePath(dir, text(fields(redir.Word).Parts, context))
+    if (target && !target.includes(unknown)) context.redirectedFiles.add(target)
+  }
   if (cmd?.Type === "BinaryCmd") {
     const op = operator(cmd, context.source)
     const leftDir = checkTree(cmd.X, dir, context)
     const piped = ["|", "|&"].includes(op ?? "")
     const leftCmd = fields(cmd.X).Cmd
     const left = nodes(isObject(leftCmd) ? leftCmd.Args : undefined).map(arg => text(arg.Parts, context))
-    const fromCat = piped && left[0] === "cat" && left.length === 2 ? fileText(dir, left[1]) : undefined
+    const fromCat = piped && left[0] === "cat" && left.length === 2 ? () => fileText(dir, left[1], context) : undefined
     const rightDir = checkTree(cmd.Y, op === "&&" ? leftDir : dir, context, fromCat)
     return op === "&&" ? rightDir : dir
   }
@@ -706,7 +725,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
     const stdin = () => stdinText(redirs, dir, pipeInput, context)
     if (tool === "git") {
       const git = gitInvocation(args, dir, assignments)
-      checkPayloads(gitPayloads(git, stdin, context.pendingIndex), context, allowed => gitRepoAllowed(git, allowed))
+      checkPayloads(gitPayloads(git, stdin, context), context, allowed => gitRepoAllowed(git, allowed))
       // A following command may use a branch or remote that PreToolUse cannot inspect yet.
       if (
         ["config", "checkout", "switch"].includes(git.sub) ||
@@ -724,13 +743,14 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       if (gh) {
         const payloads = gh.content.map(([key, value]) => {
           const subject = ["--title", "-t"].includes(key) ? "GitHub のタイトル" : "GitHub の本文"
-          return ghFiles.has(key) ? filePayload(dir, value, stdin, subject) : payload(value, subject)
+          return ghFiles.has(key) ? filePayload(dir, value, stdin, subject, context) : payload(value, subject)
         })
         checkPayloads(payloads, context, allowed => ghRepoAllowed(gh, dir, assignments, allowed))
       }
     }
   }
   for (const value of Object.values(node)) checkTree(value, dir, context)
+  context.redirectedFiles = redirectedFiles
   return dir
 }
 
@@ -777,6 +797,7 @@ function check() {
     terms,
     allowedRepos: () => (allowed ??= new Set(readLines("blocked-terms-allowed-repos", true))),
     pendingIndex: new Map(),
+    redirectedFiles: new Set(),
     source,
     functions: shellFunctions(tree),
   })

@@ -32,6 +32,10 @@ assert_denied() {
 		fail_msg "invalid PreToolUse deny payload: $1"
 		return
 	fi
+	if [[ $# -gt 1 && "${out}" != *"$2"* ]]; then
+		fail_msg "expected deny reason to include $2: $1"
+		return
+	fi
 	pass=$((pass + 1))
 }
 
@@ -312,6 +316,17 @@ COMMAND
 	assert_allowed 'gh pr edit 1 --body-file - < "notes/clean body.md"'
 	assert_denied 'cat "notes/message body.md" | gh pr edit 1 -F -'
 	assert_allowed 'cat "notes/clean body.md" | gh pr edit 1 -F -'
+	split_reason='同じBash呼び出しで書き込まれます'
+	assert_denied 'echo MoonberryFixture > "./notes/clean body.md"; git -C notes commit -F "clean body.md"' "${split_reason}"
+	assert_denied 'printf %s MoonberryFixture >> "notes/clean body.md"; gh pr edit 1 --body-file "notes/clean body.md"' "${split_reason}"
+	assert_denied 'echo MoonberryFixture >| "notes/clean body.md" && gh pr edit 1 -F - < "notes/clean body.md"' "${split_reason}"
+	assert_denied 'echo safe > notes/new-body.md; gh issue create --body-file notes/new-body.md' "${split_reason}"
+	assert_denied 'echo MoonberryFixture > "notes/clean body.md"; cat "notes/clean body.md" | gh pr edit 1 -F -' "${split_reason}"
+	assert_allowed 'echo MoonberryFixture > notes/other.md; gh pr edit 1 -F "notes/clean body.md" | tail -1'
+	assert_allowed "echo MoonberryFixture > \"\$OTHER\"; git commit -F \"notes/clean body.md\""
+	assert_allowed 'gh pr edit 1 -F "notes/clean body.md"; echo MoonberryFixture > "notes/clean body.md"'
+	assert_allowed 'echo MoonberryFixture > "notes/clean body.md"; cat "notes/clean body.md" | tail -1; git commit -m safe'
+	assert_allowed 'prepare() { echo MoonberryFixture > "notes/clean body.md"; }; gh pr edit 1 -F "notes/clean body.md"'
 	assert_denied 'printf "安全"; cat "notes/message body.md" |& gh pr edit 1 -F -'
 	assert_allowed 'printf "安全"; cat "notes/clean body.md" |& gh pr edit 1 -F -'
 	assert_denied "gh pr comment 1 --body-file - <<'EOF'
