@@ -278,10 +278,12 @@ function opaqueFiles(context: Context) {
 
 function staticWord(word: Fields, context: Context) {
   const parts = nodes(word.Parts)
-  if (parts.some(part => part.Type === "Lit" && /[?*[\]{}]/.test(literal(part.Value).replace(/\\./gs, ""))))
-    return unknown
-  const first = parts[0]
   const value = text(parts, context)
+  if (parts.some(part => part.Type === "Lit" && /[?*[\]{}]/.test(literal(part.Value).replace(/\\./gs, "")))) {
+    // Keep option names visible even when a joined value cannot be resolved.
+    return value.startsWith("-") ? value.replace(/[?*[\]{}].*$/s, unknown) : unknown
+  }
+  const first = parts[0]
   if (first?.Type === "Lit" && literal(first.Value).startsWith("~")) {
     return value.startsWith("~/") && !context.shellChanged
       ? (context.variables.get("HOME") ?? homedir()) + value.slice(1)
@@ -823,7 +825,11 @@ function hasUnknownExpansion(node: unknown, context: Context): boolean {
   if (!node || typeof node !== "object") return false
   if (isObject(node)) {
     if (node.Type === "CmdSubst") return literalSubstitution(node, context).includes(unknown)
-    if (node.Type === "ProcSubst" || node.Type === "ArithmExp" || (node.Type === "ParamExp" && node.Exp)) return true
+    if (node.Type === "ProcSubst") {
+      context.concurrentFiles = true
+      return true
+    }
+    if (node.Type === "ArithmExp" || (node.Type === "ParamExp" && node.Exp)) return true
   }
   return Object.values(node).some(value => hasUnknownExpansion(value, context))
 }
@@ -913,12 +919,10 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       ]),
     )
     const words = nodes(cmd?.Args).map(word => staticWord(word, context))
-    for (const value of [...nodes(cmd?.Args), ...assignmentNodes, ...redirs]) {
-      if (hasUnknownExpansion(value, context)) {
-        opaqueFiles(context)
-        break
-      }
-    }
+    const expansionEffects = [...nodes(cmd?.Args), ...assignmentNodes, ...redirs].map(value =>
+      hasUnknownExpansion(value, context),
+    )
+    if (expansionEffects.includes(true)) opaqueFiles(context)
     const args = commandArgs([...words], assignments)
     let tool = basename(args.shift() ?? "")
     const standard =
@@ -934,8 +938,10 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
     if (!tool && !words.length) {
       for (const [key, value] of assignments) {
         if (key === "PATH" || key === "IFS" || key === "CDPATH") context.shellChanged = true
-        if (value.includes(unknown) || context.shellChanged) context.variables.delete(key)
-        else context.variables.set(key, value)
+        if (/^(?:BASH.*|E?UID|PPID|SHELLOPTS|S?RANDOM|LINENO|SECONDS|PIPESTATUS|GROUPS|FUNCNAME|DIRSTACK)$/.test(key))
+          continue
+        if (value.includes(unknown)) context.variables.delete(key)
+        else if (!context.shellChanged) context.variables.set(key, value)
       }
     }
     if (tool === "cd" && args.length === 1 && !args[0].startsWith("-") && standard) {
@@ -995,6 +1001,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
         context.variables.clear()
         context.shellChanged = true
       }
+      if (tool === "trap") context.concurrentFiles = true
       if (shellScript || ["cd", "pushd", "popd"].includes(tool)) return unknown
     }
   } else if (cmd) {

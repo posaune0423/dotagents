@@ -331,6 +331,8 @@ git commit -q -F notes/new-commit"
 	仕事用
 EOF"
 	assert_allowed "T=notes; echo 'Safe body' > \"\$T/new-body.md\" && gh pr create --body-file \$T/new-body.md"
+	assert_denied 'gh pr create --body-file=notes/*-body.md'
+	assert_denied 'git commit -q -Fnotes/{clean,message}.md'
 	assert_allowed "printf '%s\\n' 'Safe body' > notes/new-issue && gh issue create -F notes/new-issue"
 	assert_allowed 'echo clean > notes/new-body; echo more >> notes/new-body; gh pr create -F notes/new-body'
 	assert_allowed 'echo more >> "notes/clean body.md" && gh pr edit 1 -F "notes/clean body.md"'
