@@ -73,7 +73,7 @@ function text(parts: unknown, context: Context, quoted = false): string {
             ch === "\n" ? "" : ch,
           )
         case "SglQuoted":
-          return part.Dollar ? unknown : literal(part.Value)
+          return part.Dollar ? unknown : literal(part.Value ?? "")
         case "DblQuoted":
           return text(part.Parts, context, true)
         case "ParamExp": {
@@ -209,7 +209,7 @@ function literalSubstitution(part: Fields, { source, functions, shellChanged }: 
     value?.Type === "SglQuoted" &&
     !value.Dollar
   ) {
-    return literal(value.Value).replace(/\n+$/, "")
+    return literal(value.Value ?? "").replace(/\n+$/, "")
   }
   if (name.Value !== "cat" || args.length !== 1 || redirs.length !== 1) return unknown
 
@@ -292,6 +292,12 @@ function staticWord(word: Fields, context: Context) {
   return value
 }
 
+function assignmentValue(assign: Fields, context: Context) {
+  return assign.Append || assign.Index || assign.Array
+    ? unknown
+    : staticWord(isObject(assign.Value) ? assign.Value : {}, context)
+}
+
 function stdoutText(tool: string, args: string[], redirs: Fields[], context: Context) {
   if (tool === "cat" && !args.length && redirs.length === 1) return heredocText(redirs[0], context.source)
   if (redirs.length || args.some(arg => arg.includes(unknown))) return unknown
@@ -300,7 +306,7 @@ function stdoutText(tool: string, args: string[], redirs: Fields[], context: Con
   }
   if (tool === "printf") {
     const [format, ...values] = args
-    if (!format || format.startsWith("-") || /%(?![%s])|\\(?![nrt\\])/.test(format)) return unknown
+    if (format === undefined || format.startsWith("-") || /%(?![%s])|\\(?![nrt\\])/.test(format)) return unknown
     let i = 0
     const rendered = format.replace(/%[%s]|\\[nrt\\]/g, token => {
       if (token === "%s") return values[i++] ?? ""
@@ -831,7 +837,9 @@ function hasUnknownExpansion(node: unknown, context: Context): boolean {
     }
     if (node.Type === "ArithmExp" || (node.Type === "ParamExp" && node.Exp)) return true
   }
-  return Object.values(node).some(value => hasUnknownExpansion(value, context))
+  return Object.values(node)
+    .map(value => hasUnknownExpansion(value, context))
+    .includes(true)
 }
 
 function checkTree(node: unknown, dir: string, context: Context, pipeInput?: string, succeeded = false): string {
@@ -884,9 +892,11 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       checkTree(cmd.Y, dir, context, messageText(dir, words[1], context))
     } else {
       const concurrent = context.concurrentFiles
-      if (piped) context.concurrentFiles = true
-      opaqueFiles(context)
-      context.variables.clear()
+      if (piped) {
+        context.concurrentFiles = true
+        opaqueFiles(context)
+        context.variables.clear()
+      }
       const leftDir = checkTree(cmd.X, dir, context)
       opaqueFiles(context)
       context.variables.clear()
@@ -910,19 +920,17 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
   }
   if (cmd?.Type === "CallExpr" || (!cmd && redirs.length)) {
     const assignmentNodes = nodes(cmd?.Assigns)
-    const assignments = new Map(
-      assignmentNodes.map(assign => [
-        literal(fields(assign.Name).Value),
-        assign.Append || assign.Index || assign.Array
-          ? unknown
-          : staticWord(isObject(assign.Value) ? assign.Value : {}, context),
-      ]),
-    )
-    const words = nodes(cmd?.Args).map(word => staticWord(word, context))
     const expansionEffects = [...nodes(cmd?.Args), ...assignmentNodes, ...redirs].map(value =>
       hasUnknownExpansion(value, context),
     )
-    if (expansionEffects.includes(true)) opaqueFiles(context)
+    if (expansionEffects.includes(true)) {
+      opaqueFiles(context)
+      context.variables.clear()
+    }
+    const assignments = new Map(
+      assignmentNodes.map(assign => [literal(fields(assign.Name).Value), assignmentValue(assign, context)]),
+    )
+    const words = nodes(cmd?.Args).map(word => staticWord(word, context))
     const args = commandArgs([...words], assignments)
     let tool = basename(args.shift() ?? "")
     const standard =
@@ -936,10 +944,12 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       }
     }
     if (!tool && !words.length) {
-      for (const [key, value] of assignments) {
+      for (const assign of assignmentNodes) {
+        const key = literal(fields(assign.Name).Value)
         if (key === "PATH" || key === "IFS" || key === "CDPATH") context.shellChanged = true
         if (/^(?:BASH.*|E?UID|PPID|SHELLOPTS|S?RANDOM|LINENO|SECONDS|PIPESTATUS|GROUPS|FUNCNAME|DIRSTACK)$/.test(key))
           continue
+        const value = assignmentValue(assign, context)
         if (value.includes(unknown)) context.variables.delete(key)
         else if (!context.shellChanged) context.variables.set(key, value)
       }

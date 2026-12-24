@@ -331,9 +331,14 @@ git commit -q -F notes/new-commit"
 	仕事用
 EOF"
 	assert_allowed "T=notes; echo 'Safe body' > \"\$T/new-body.md\" && gh pr create --body-file \$T/new-body.md"
+	assert_allowed "T=other; T=notes B=\$T; echo 'Safe body' > notes/assigned.md && gh pr create -F \"\$B/assigned.md\""
+	assert_denied "T=safe; T=moonberryfixture B=\$T; printf '%s' \"\$B\" > notes/assigned.md && gh pr create -F notes/assigned.md"
+	assert_denied "T=; : \"\${T:=moonberryfixture}\"; printf '%s' \"\$T\" > notes/expansion.md && gh pr create -F notes/expansion.md"
+	assert_allowed 'echo clean > notes/fallback.md; gh pr create -F notes/fallback.md || false'
 	assert_denied 'gh pr create --body-file=notes/*-body.md'
 	assert_denied 'git commit -q -Fnotes/{clean,message}.md'
 	assert_allowed "printf '%s\\n' 'Safe body' > notes/new-issue && gh issue create -F notes/new-issue"
+	assert_allowed "printf '%s' '' > notes/empty-body && gh pr edit 1 -F notes/empty-body"
 	assert_allowed 'echo clean > notes/new-body; echo more >> notes/new-body; gh pr create -F notes/new-body'
 	assert_allowed 'echo more >> "notes/clean body.md" && gh pr edit 1 -F "notes/clean body.md"'
 	assert_allowed 'echo clean > "notes/message body.md" && git commit -q -F "notes/message body.md"'
