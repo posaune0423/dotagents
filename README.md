@@ -95,6 +95,7 @@ Git管理している外部由来のスキルは、[skills-lock.json](skills-loc
 - `computedHash`: Skills CLIと同じ方式で、スキル配下の全ファイルの相対パスと内容から計算するSHA-256です(パス順に整列し、`.git` / `node_modules`を除外)。ローカル修正も含みます。
 
 外部スキルを追加・更新したらlockも更新します。上流の更新を取り込む際は、既存のローカル修正を確認してから差分を反映します。
+追跡対象Markdownの相対リンクは`just test-markdown-links`(`just check`に含まれる)で検査します。外部スキル内のリンク切れは本文を変えず、[例外表](scripts/check-markdown-links.ts)に理由付きで登録します。
 手動起動専用のスキルはGit管理のコピーに上流差分を取り込み、`SKILL.md`の`disable-model-invocation`と`agents/openai.yaml`の`allow_implicit_invocation`を引き継ぎます。`just test-frontmatter`が両方の設定とClaude Codeの手動起動設定を確認します。
 `ref`がない既存項目は内容の追跡用であり、取得元のコミットまで固定した記録ではありません。
 
