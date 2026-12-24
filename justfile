@@ -62,8 +62,8 @@ test-agent-account:
     bash scripts/tests/agent-account.test.sh
 
 # Run tracked skill tests, including strict TypeScript checks, and bot-only distribution tests
-test-skills:
-    ./scripts/run-skill-tests.sh
+test-skills scope="":
+    ./scripts/run-skill-tests.sh {{quote(scope)}}
 
 # Wiring between evidence-work, the Codex routing hook, and the research subagents
 test-evidence-routing:
@@ -127,5 +127,15 @@ format:
 lint:
     bun run lint
 
-check:
-    bun run check && just test-links && just test-schedules && just test-cleanup && just test-hooks && just test-agent-account && just test-agent-routing && just test-cloud-setup && just test-evidence-routing && just test-justfile-scope && just test-readme-hooks && just test-ja-typography && just test-frontmatter && just test-skills && just test-ab
+# CI runs the same four groups on separate runners.
+check: check-lint check-repo check-bots check-skills
+
+check-lint:
+    bun run check
+
+check-repo: test-links test-schedules test-cleanup test-hooks test-agent-account test-agent-routing test-cloud-setup test-evidence-routing test-justfile-scope test-readme-hooks test-ja-typography test-frontmatter test-ab
+    ./scripts/tests/check-partitions.test.sh
+
+check-bots: (test-skills "bots")
+
+check-skills: (test-skills "skills")
