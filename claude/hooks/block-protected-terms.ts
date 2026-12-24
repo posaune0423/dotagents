@@ -925,13 +925,13 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
         }
       }
       const left = fields(cmd.X)
-      const leftCmd = fields(left.Cmd)
-      const statements = nodes(leftCmd.Stmts)
+      const leftCmd = isObject(left.Cmd) ? left.Cmd : undefined
+      const statements = nodes(leftCmd?.Stmts)
       const singleStatementBlock =
-        leftCmd.Type === "Block" && !left.Negated && !nodes(left.Redirs).length && statements.length === 1
+        leftCmd?.Type === "Block" && !left.Negated && !nodes(left.Redirs).length && statements.length === 1
       const cd = singleStatementBlock ? statements[0] : left
       const directCd =
-        leftDir !== unknown && fields(cd.Cmd).Type === "CallExpr" && !cd.Negated && !nodes(cd.Redirs).length
+        leftDir !== unknown && isObject(cd.Cmd) && cd.Cmd.Type === "CallExpr" && !cd.Negated && !nodes(cd.Redirs).length
       return rightDir === dir || succeeded || (directCd && rightDir === leftDir) ? rightDir : unknown
     }
     const piped = op === "|" || op === "|&"

@@ -340,8 +340,11 @@ EOF"
 	assert_allowed 'cd notes; git commit -F "clean body.md"'
 	assert_allowed 'cd notes && true; gh pr edit 1 -F "clean body.md"'
 	assert_allowed '{ cd notes; } && true; gh pr edit 1 -F "clean body.md"'
+	assert_allowed '> notes/empty && git commit -m safe'
+	assert_allowed '{ > notes/empty; } && git commit -m safe'
 	cp "${hook_cwd}/notes/message body.md" "${hook_cwd}/other-body.md"
 	cp "${hook_cwd}/notes/clean body.md" "${hook_cwd}/notes/other-body.md"
+	assert_allowed 'cd notes </dev/null && gh pr edit 1 -F other-body.md'
 	assert_denied '{ cd notes </dev/null/missing; } && true; gh pr edit 1 -F other-body.md'
 	assert_denied '{ cd notes </dev/null/missing; true; } && true; gh pr edit 1 -F other-body.md'
 	assert_denied '{ cd notes </dev/null/missing; true; } && gh pr edit 1 -F other-body.md'
