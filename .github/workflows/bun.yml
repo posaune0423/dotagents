@@ -13,7 +13,9 @@ concurrency:
 jobs:
   bun-lint:
     runs-on: ubuntu-latest
-    steps:
+    env:
+      SUITE: lint
+    steps: &check-steps
       - name: Checkout
         uses: actions/checkout@v5
       - name: Install Nix
@@ -23,15 +25,35 @@ jobs:
       - name: Prepare
         run: nix develop -c bun run prepare
       - name: Check (including strict TypeScript)
-        run: nix develop -c just check
+        run: nix develop -c just check-"$SUITE"
       - name: Format
+        if: env.SUITE == 'lint'
         run: nix develop -c bun run format
       - name: Lint
+        if: env.SUITE == 'lint'
         run: nix develop -c bun run lint
+  bun-repo:
+    runs-on: ubuntu-latest
+    env:
+      SUITE: repo
+    steps: *check-steps
+  bun-bots:
+    runs-on: ubuntu-latest
+    env:
+      SUITE: bots
+    steps: *check-steps
+  bun-skills:
+    runs-on: ubuntu-latest
+    env:
+      SUITE: skills
+    steps: *check-steps
   bun-check:
     if: always()
     needs:
       - bun-lint
+      - bun-repo
+      - bun-bots
+      - bun-skills
     runs-on: ubuntu-latest
     steps:
       - name: Alls Green

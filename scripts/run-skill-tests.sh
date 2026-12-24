@@ -9,6 +9,9 @@ cd "${ROOT}"
 shell_tests=()
 node_tests=()
 while IFS= read -r test_file; do
+	if [[ -n "${1:-}" && "${test_file}" != "$1/"* ]]; then
+		continue
+	fi
 	case "${test_file}" in
 	*.sh) shell_tests+=("${test_file}") ;;
 	*.mjs) node_tests+=("${test_file}") ;;
