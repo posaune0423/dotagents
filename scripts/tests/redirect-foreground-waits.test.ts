@@ -55,7 +55,7 @@ for (const host of ["claude", "codex"]) {
 test("rewrites a standalone run watch with an explicit run ID", () => {
   withGh(env => {
     expect(output("claude", "gh run watch 123 --repo owner/repo --exit-status", { env })?.updatedInput).toMatchObject({
-      command: "gh run view 123 --repo owner/repo",
+      command: "gh run view 123 --repo owner/repo --exit-status",
     })
   })
 })
@@ -87,8 +87,12 @@ test.each([
   "gh pr checks --watch && git push",
   "gh run watch",
   "gh pr checks --watch > checks.log",
+  "timeout 580 gh pr checks 42 --watch --interval 30",
+  "cd repo && timeout 580 gh pr checks 42 --watch >/dev/null 2>&1; gh pr checks 42",
   "while sleep 5; do gh pr checks; done",
   "for run in 1 2 3; do sleep 60; done",
+  "for i in $(seq 1 40); do gh pr checks 42 | grep -q pending || break; sleep 15; done",
+  "until curl -fsS http://localhost:3000; do sleep 1; done",
   "bash -c 'while :; do sleep 5; done'",
   "find / -name needle",
   "bfs -L /tmp / -name needle",
@@ -109,6 +113,9 @@ test.each([
   "find . -path /",
   "bfs /tmp -name /",
   "for try in {1..10}; do curl -fsS http://localhost:3000/health && break; sleep 0.5; done",
+  "for i in $(seq 1 30); do curl -s http://127.0.0.1:9233/json/version && break; sleep 1; done",
+  "for i in $(seq 20); do grep -q ready server.log && break; sleep 0.5; done",
+  "for i in 1 2 3 4 5; do pgrep -f app && break; /bin/sleep 1; done",
   "timeout 4s bash -c 'until curl -fsS http://127.0.0.1; do sleep 1; done'",
   "gh pr checks --watch &&",
 ])("leaves %s untouched", command => {

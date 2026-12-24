@@ -65,7 +65,11 @@ function inspectGh([executable, group, action, ...args]: Args) {
     let runId = false
     for (let index = 0; index < args.length; index++) {
       const arg = args[index]
-      if (arg === "--exit-status" || arg === "--compact") continue
+      if (arg === "--compact") continue
+      if (arg === "--exit-status") {
+        output.push(arg)
+        continue
+      }
       if ((arg === "-i" || arg === "--interval") && /^\d+$/.test(args[index + 1] ?? "")) {
         index++
         continue
@@ -127,10 +131,21 @@ function seconds(value: string | undefined) {
   return /^(?:\d+(?:\.\d+)?|\.\d+)s?$/.test(value ?? "") ? Number(value?.replace(/s$/, "")) : Infinity
 }
 
+function seqLength(items: Ast[]) {
+  const [part, ...rest] = nodes(items[0]?.Parts)
+  if (items.length !== 1 || rest.length || part?.Type !== "CmdSubst") return
+  const [name, ...bounds] = nodes(object(nodes(part.Stmts)[0]?.Cmd)?.Args).map(word)
+  if (name !== "seq" || !bounds.length || bounds.length > 2 || !bounds.every(bound => /^\d+$/.test(bound ?? ""))) return
+  const last = Number(bounds.at(-1))
+  return Math.max(0, last - (bounds.length === 2 ? Number(bounds[0]) : 1) + 1)
+}
+
 function boundedFor(loop: Ast) {
   const iterator = object(loop.Loop)
   if (iterator?.Type !== "WordIter") return Infinity
   const items = nodes(iterator.Items)
+  const sequence = seqLength(items)
+  if (sequence !== undefined) return sequence
   const words = items.map(word)
   const range = /^\{(\d+)\.\.(\d+)\}$/.exec(words[0] ?? "")
   if (words.length === 1 && range) return Math.abs(Number(range[1]) - Number(range[2])) + 1
@@ -143,14 +158,8 @@ function loopWait(loop: Ast, timeout: number) {
     .map(node => nodes(node.Args).map(word))
   const sleeps = calls.filter(([name]) => commandName(name) === "sleep")
   if (!sleeps.length) return false
-  const probe = calls.some(
-    ([name, ...args]) =>
-      (commandName(name) === "curl" &&
-        args.some(arg => /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/.test(arg ?? ""))) ||
-      (commandName(name) === "nc" && args.some(arg => arg === "localhost" || arg === "127.0.0.1" || arg === "::1")),
-  )
   const pauses = sleeps.reduce((total, [, duration]) => total + seconds(duration), 0)
-  return !probe || (timeout > 30 && (loop.Type !== "ForClause" || boundedFor(loop) * pauses > 30))
+  return timeout > 30 && (loop.Type !== "ForClause" || boundedFor(loop) * pauses > 30)
 }
 
 function inspect(
@@ -173,7 +182,9 @@ function inspect(
     if (!background && (node.Type === "WhileClause" || node.Type === "ForClause") && loopWait(node, timeout))
       return { hint: sleepHint }
     if (node.Type !== "CallExpr") continue
-    const args = nodes(node.Args).map(word)
+    const words = nodes(node.Args).map(word)
+    const hasTimeout = /^g?timeout$/.test(commandName(words[0]) ?? "")
+    const args = words.slice(hasTimeout ? 2 : 0)
     const name = commandName(args[0])
     if (name === "find" || name === "bfs") {
       for (const path of args.slice(1)) {
@@ -187,6 +198,7 @@ function inspect(
       const replacement = ci.replacement
       if (
         simple &&
+        !hasTimeout &&
         args[0] === "gh" &&
         statement.Cmd === node &&
         !nodes(node.Assigns).length &&
@@ -195,10 +207,9 @@ function inspect(
         return { hint: ci.hint, command: replacement.join(" ") }
       return { hint: ci.hint }
     }
-    const hasTimeout = name === "timeout" || name === "gtimeout"
-    const [shell, flag, script] = args.slice(hasTimeout ? 2 : 0)
+    const [shell, flag, script] = args
     if (/^(?:bash|sh|zsh)$/.test(commandName(shell) ?? "") && /^-[a-z]*c[a-z]*$/.test(flag ?? "") && script) {
-      const inner = inspect(script, background, hasTimeout ? seconds(args[1]) : timeout, depth + 1)
+      const inner = inspect(script, background, hasTimeout ? seconds(words[1]) : timeout, depth + 1)
       if (inner) return { hint: inner.hint }
     }
   }
