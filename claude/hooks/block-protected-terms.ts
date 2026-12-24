@@ -1,12 +1,13 @@
 #!/usr/bin/env bun
 import { Buffer } from "node:buffer"
-import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs"
+import { lstatSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, isAbsolute, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { cwd, env, stdout } from "node:process"
 
 const config = join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "dotagents")
 const unknown = "\0"
+const maxFileSize = 16 * 1024 * 1024
 const blocked = "公開・記録する内容に使用できない名称が含まれています。仕事用に置き換えてから再実行してください。"
 const bashSyntax =
   "Bash コマンドを解析できません。コマンドの構文と shfmt のインストールを確認してから再実行してください。"
@@ -39,6 +40,11 @@ type Context = {
   terms: string[]
   allowedRepos: () => Set<string>
   pendingIndex: PendingIndex
+  files: Map<string, string[]>
+  variables: Map<string, string>
+  opaqueFiles?: boolean
+  concurrentFiles?: boolean
+  shellChanged?: boolean
   repoSelectionChanged?: boolean
 }
 type Git = ReturnType<typeof gitInvocation>
@@ -70,6 +76,12 @@ function text(parts: unknown, context: Context, quoted = false): string {
           return part.Dollar ? unknown : literal(part.Value)
         case "DblQuoted":
           return text(part.Parts, context, true)
+        case "ParamExp": {
+          if (part.Excl || part.Length || part.Width || part.Index || part.Slice || part.Repl || part.Names || part.Exp)
+            return unknown
+          const value = context.shellChanged ? undefined : context.variables.get(literal(fields(part.Param).Value))
+          return value !== undefined && (quoted || /^[\w./:@%+-]+$/.test(value)) ? value : unknown
+        }
         case "CmdSubst": {
           const output = literalSubstitution(part, context)
           // Unquoted output can change the argument list through splitting or globbing.
@@ -150,7 +162,7 @@ function fileText(dir: string, path: string | undefined) {
   try {
     const absolute = resolve(dir, path.startsWith("~/") ? join(homedir(), path.slice(2)) : path)
     const stat = statSync(absolute)
-    return stat.isFile() && stat.size <= 16 * 1024 * 1024 ? readFileSync(absolute, "utf8") : unknown
+    return stat.isFile() && stat.size <= maxFileSize ? readFileSync(absolute, "utf8") : unknown
   } catch {
     return unknown
   }
@@ -161,7 +173,9 @@ function operator(node: Fields, source: Buffer) {
   // shfmt 3.13 serializes operator enums as numbers. OpPos is a UTF-8 byte offset.
   const offset = fields(node.OpPos).Offset
   if (typeof offset !== "number") throw bashSyntax
-  return /^(?:<<<|<<-|<<|<&|<>|<|&&|\|\||\|&|\|)/.exec(source.toString("utf8", offset, offset + 3))?.[0]
+  return /^(?:<<<|<<-|<<|<&|<>|<|&>>|&>|>>|>\||>&|>|&&|\|\||\|&|\|)/.exec(
+    source.toString("utf8", offset, offset + 3),
+  )?.[0]
 }
 
 function shellFunctions(node: unknown, names = new Set<string>()) {
@@ -171,7 +185,8 @@ function shellFunctions(node: unknown, names = new Set<string>()) {
   return names
 }
 
-function literalSubstitution(part: Fields, { source, functions }: Context): string {
+function literalSubstitution(part: Fields, { source, functions, shellChanged }: Context): string {
+  if (shellChanged) return unknown
   const statements = nodes(part.Stmts)
   if (statements?.length !== 1) return unknown
   const { Background, Coprocess, Negated } = statements[0]
@@ -198,9 +213,12 @@ function literalSubstitution(part: Fields, { source, functions }: Context): stri
   }
   if (name.Value !== "cat" || args.length !== 1 || redirs.length !== 1) return unknown
 
-  const redir = redirs[0]
-  const op = operator(redir, source) ?? ""
-  if (!["<<", "<<-"].includes(op ?? "") || (redir.N && fields(redir.N).Value !== "0")) return unknown
+  return heredocText(redirs[0], source).replace(/\n+$/, "")
+}
+
+function heredocText(redir: Fields, source: Buffer) {
+  const op = operator(redir, source)
+  if ((op !== "<<" && op !== "<<-") || (redir.N && fields(redir.N).Value !== "0")) return unknown
   const parts = nodes(isObject(redir.Hdoc) ? redir.Hdoc.Parts : undefined)
   if (parts.some(part => part.Type !== "Lit")) return unknown
   const body = parts.map(part => literal(part.Value)).join("")
@@ -210,13 +228,150 @@ function literalSubstitution(part: Fields, { source, functions }: Context): stri
       (part.Type === "Lit" && literal(part.Value).includes("\\")),
   )
   if (!quoted && /[$`\\]/.test(body)) return unknown
-  return (op === "<<-" ? body.replace(/^\t+/gm, "") : body).replace(/\n+$/, "")
+  return op === "<<-" ? body.replace(/^\t+/gm, "") : body
+}
+
+function messagePath(dir: string, path: string | undefined) {
+  if (!path || path.includes(unknown) || (!isAbsolute(path) && dir.includes(unknown))) return
+  const absolute = isAbsolute(path) ? path : `${dir}/${path}`
+  try {
+    const real = realpathSync(absolute)
+    const stat = statSync(real, { bigint: true })
+    if (stat.isFile()) return { key: `inode:${stat.dev}:${stat.ino}`, path: real, exists: true }
+  } catch (error) {
+    if (!isObject(error) || error.code !== "ENOENT") return
+    try {
+      if (lstatSync(absolute, { throwIfNoEntry: false })) return
+      const real = join(realpathSync(dirname(absolute)), basename(absolute))
+      return { key: real, path: real, exists: false }
+    } catch {
+      return
+    }
+  }
+}
+
+function messageVersions(file: NonNullable<ReturnType<typeof messagePath>>, context: Context) {
+  if (context.concurrentFiles) return [unknown]
+  const versions = context.files.get(file.key)
+  if (versions) return versions
+  if (context.opaqueFiles) return [unknown]
+  return file.exists ? [fileText("", file.path)] : []
+}
+
+function containsTerm(value: string, terms: string[]) {
+  const lower = value.toLowerCase()
+  return terms.some(term => lower.includes(term))
+}
+
+function messageText(dir: string, path: string | undefined, context: Context) {
+  const file = messagePath(dir, path)
+  const versions = file ? messageVersions(file, context) : []
+  const match = versions.find(value => containsTerm(value, context.terms))
+  const unverifiable = !versions.length || versions.includes(unknown)
+  return unverifiable ? (match ?? "") + unknown : (match ?? versions[0])
+}
+
+function opaqueFiles(context: Context) {
+  context.files = new Map()
+  context.opaqueFiles = true
+}
+
+function staticWord(word: Fields, context: Context) {
+  const parts = nodes(word.Parts)
+  if (parts.some(part => part.Type === "Lit" && /[?*[\]{}]/.test(literal(part.Value).replace(/\\./gs, ""))))
+    return unknown
+  const first = parts[0]
+  const value = text(parts, context)
+  if (first?.Type === "Lit" && literal(first.Value).startsWith("~")) {
+    return value.startsWith("~/") && !context.shellChanged
+      ? (context.variables.get("HOME") ?? homedir()) + value.slice(1)
+      : unknown
+  }
+  return value
+}
+
+function stdoutText(tool: string, args: string[], redirs: Fields[], context: Context) {
+  if (tool === "cat" && !args.length && redirs.length === 1) return heredocText(redirs[0], context.source)
+  if (redirs.length || args.some(arg => arg.includes(unknown))) return unknown
+  if (tool === "echo" && !args[0]?.startsWith("-") && args.every(arg => !arg.includes("\\"))) {
+    return args.join(" ") + "\n"
+  }
+  if (tool === "printf") {
+    const [format, ...values] = args
+    if (!format || format.startsWith("-") || /%(?![%s])|\\(?![nrt\\])/.test(format)) return unknown
+    let i = 0
+    const rendered = format.replace(/%[%s]|\\[nrt\\]/g, token => {
+      if (token === "%s") return values[i++] ?? ""
+      return { "%%": "%", "\\n": "\n", "\\r": "\r", "\\t": "\t", "\\\\": "\\" }[token] ?? ""
+    })
+    return i === values.length ? rendered : unknown
+  }
+  return unknown
+}
+
+function appendVersions(previous: string[], body: string) {
+  if (previous.includes(unknown)) return [unknown]
+  if (!previous.length) return [body]
+  if (previous.length === 1) return previous[0].length + body.length <= maxFileSize ? [previous[0] + body] : [unknown]
+  // A failed prior write can leave any prefix. Bound the number and size of the candidates.
+  const prefixes = previous.reduce((count, value) => count + value.length + 1, 0)
+  if (prefixes > 256 || prefixes * (prefixes + body.length) > maxFileSize) return [unknown]
+  const versions = new Set<string>()
+  for (const value of previous) {
+    for (let length = 0; length <= value.length; length++) versions.add(value.slice(0, length) + body)
+  }
+  return [...versions]
+}
+
+function rememberFileWrites(
+  redirs: Fields[],
+  dir: string,
+  context: Context,
+  contents: (inputs: Fields[]) => string,
+  succeeded: boolean,
+) {
+  const writes = redirs.filter(redir =>
+    [">", ">>", ">|", "&>", "&>>", "<>", ">&"].includes(operator(redir, context.source) ?? ""),
+  )
+  for (const redir of writes) {
+    const path = staticWord(fields(redir.Word), context)
+    const op = operator(redir, context.source)
+    if (path === "/dev/null" || (op === ">&" && /^(?:\d+-?|-)$/.test(path))) continue
+    const file = messagePath(dir, path)
+    if (!file) {
+      opaqueFiles(context)
+      continue
+    }
+    if (!file.exists) {
+      const folded = file.key.normalize("NFD").toLowerCase()
+      const ambiguous = [...context.files.keys()].filter(
+        key => key !== file.key && key.normalize("NFD").toLowerCase() === folded,
+      )
+      if (ambiguous.length) {
+        for (const key of [...ambiguous, file.key]) context.files.set(key, [unknown])
+        continue
+      }
+    }
+    const previous = messageVersions(file, context)
+    const body =
+      writes.length === 1 && (!redir.N || fields(redir.N).Value === "1") && (op === ">" || op === ">>")
+        ? contents(redirs.filter(input => input !== redir))
+        : unknown
+    if (body.includes(unknown)) {
+      context.files.set(file.key, [unknown])
+    } else if (op === ">>") {
+      const versions = appendVersions(previous, body)
+      context.files.set(file.key, succeeded ? versions : [...versions, ...previous, ""])
+    } else {
+      context.files.set(file.key, succeeded ? [body] : [body, ...previous, ""])
+    }
+  }
 }
 
 function stdinText(redirs: Fields[], dir: string, pipeInput: string | undefined, context: Context) {
   for (const redir of [...redirs].reverse()) {
     const op = operator(redir, context.source)
-    if (op === "<") return fileText(dir, text(fields(redir.Word).Parts, context))
+    if (op === "<") return messageText(dir, staticWord(fields(redir.Word), context), context)
     if (op === "<<<" || op === "<<" || op === "<<-") return text(fields(redir.Hdoc ?? redir.Word).Parts, context, true)
   }
   return pipeInput ?? unknown
@@ -273,14 +428,14 @@ function payload(value: string | undefined, subject: string, action = staticText
   return { value, reason: value.includes(unknown) ? `${subject}を確認できません。${action}` : undefined }
 }
 
-function filePayload(dir: string, path: string | undefined, stdin: () => string, subject: string) {
+function filePayload(dir: string, path: string | undefined, stdin: () => string, subject: string, context: Context) {
   if (path === "-") {
     return payload(stdin(), `${subject}の標準入力`, "読み取れる本文ファイルを指定してから再実行してください。")
   }
   return payload(
-    fileText(dir, path),
+    messageText(dir, path, context),
     `${subject}のファイル`,
-    "本文ファイルを先に作成し、読み取れるパスを指定してから再実行してください。",
+    "本文ファイルの作成・更新を別の呼び出しで済ませ、読み取れるパスを指定してから再実行してください。",
   )
 }
 
@@ -304,7 +459,7 @@ function gitInvocation(args: string[], dir: string, assignments: Map<string, str
       } else {
         directories.push(option, value)
       }
-      if (value) dir = resolve(dir, value)
+      if (value) dir = isAbsolute(value) ? value : `${dir}/${value}`
     }
     if (key === "--git-dir" || key === "--work-tree") {
       location.push(option)
@@ -474,7 +629,8 @@ function commitDiffs(
   ]
 }
 
-function gitPayloads(git: Git, stdin: () => string, pendingIndex: PendingIndex) {
+function gitPayloads(git: Git, stdin: () => string, context: Context) {
+  const { pendingIndex } = context
   const { args, sub, dir, read, push, changedInspection } = git
   if (["add", "update-index"].includes(sub)) rememberStaging(git, pendingIndex)
   if (sub === "commit") {
@@ -482,7 +638,7 @@ function gitPayloads(git: Git, stdin: () => string, pendingIndex: PendingIndex) 
     if (flags.has("--dry-run") || flags.has("--help")) return []
     // Git opens -F/-t relative to the last -C.
     const messages = values.map(([key, value]) => {
-      if (commitFiles.has(key)) return filePayload(dir, value, stdin, "コミットメッセージ")
+      if (commitFiles.has(key)) return filePayload(dir, value, stdin, "コミットメッセージ", context)
       if (commitRefs.has(key)) {
         const ref = value?.replace(/^(amend|reword):/, "")
         const message = ref && !ref.startsWith("-") ? read("show", "-s", "--format=%B", ref, "--") : unknown
@@ -654,7 +810,7 @@ function ghRepoAllowed(
 
 function checkPayloads(payloads: Payload[], context: Context, exempt: (allowed: Set<string>) => boolean) {
   const { terms, repoSelectionChanged } = context
-  const matching = payloads.some(({ value }) => terms.some(term => value.toLowerCase().includes(term)))
+  const matching = payloads.some(({ value }) => containsTerm(value, terms))
   if (matching) {
     const allowed = context.allowedRepos()
     if (repoSelectionChanged || !allowed.size || !exempt(allowed)) throw blocked
@@ -663,50 +819,134 @@ function checkPayloads(payloads: Payload[], context: Context, exempt: (allowed: 
   if (reason) throw reason
 }
 
-function checkTree(node: unknown, dir: string, context: Context, pipeInput?: string): string {
+function hasUnknownExpansion(node: unknown, context: Context): boolean {
+  if (!node || typeof node !== "object") return false
+  if (isObject(node)) {
+    if (node.Type === "CmdSubst") return literalSubstitution(node, context).includes(unknown)
+    if (node.Type === "ProcSubst" || node.Type === "ArithmExp" || (node.Type === "ParamExp" && node.Exp)) return true
+  }
+  return Object.values(node).some(value => hasUnknownExpansion(value, context))
+}
+
+function checkTree(node: unknown, dir: string, context: Context, pipeInput?: string, succeeded = false): string {
   if (!node || typeof node !== "object") return dir
   if (Array.isArray(node)) {
-    for (const item of node) dir = checkTree(item, dir, context)
+    for (const [index, item] of node.entries())
+      dir = checkTree(item, dir, context, undefined, succeeded && index === node.length - 1)
     return dir
   }
   if (!isObject(node)) return dir
   const cmd = isObject(node.Cmd) ? node.Cmd : undefined
   const redirs = nodes(node.Redirs)
+  if (node.Background || node.Coprocess) {
+    context.concurrentFiles = true
+    context.variables.clear()
+  }
+  if (node.Negated) succeeded = false
   if (cmd?.Type === "BinaryCmd") {
     const op = operator(cmd, context.source)
-    const leftDir = checkTree(cmd.X, dir, context)
-    const piped = ["|", "|&"].includes(op ?? "")
-    const leftCmd = fields(cmd.X).Cmd
-    const left = nodes(isObject(leftCmd) ? leftCmd.Args : undefined).map(arg => text(arg.Parts, context))
-    const fromCat = piped && left[0] === "cat" && left.length === 2 ? fileText(dir, left[1]) : undefined
-    const rightDir = checkTree(cmd.Y, op === "&&" ? leftDir : dir, context, fromCat)
-    return op === "&&" ? rightDir : dir
+    if (op === "&&") {
+      const files = new Map(context.files)
+      const variables = new Map(context.variables)
+      const leftDir = checkTree(cmd.X, dir, context, undefined, true)
+      const rightDir = checkTree(cmd.Y, leftDir, context, undefined, succeeded)
+      if (!succeeded) {
+        for (const [key, versions] of context.files) {
+          if (files.get(key) !== versions) context.files.set(key, [unknown])
+        }
+        for (const [key, value] of context.variables) {
+          if (variables.get(key) !== value) context.variables.delete(key)
+        }
+      }
+      return rightDir === dir || succeeded ? rightDir : unknown
+    }
+    const piped = op === "|" || op === "|&"
+    const left = fields(cmd.X)
+    const leftCmd = isObject(left.Cmd) ? left.Cmd : undefined
+    const words = nodes(leftCmd?.Args).map(word => staticWord(word, context))
+    const catPipe =
+      piped &&
+      words[0] === "cat" &&
+      words.length === 2 &&
+      !words[1].startsWith("-") &&
+      !nodes(leftCmd?.Assigns).length &&
+      !nodes(left.Redirs).length &&
+      !context.functions.has("cat") &&
+      !context.shellChanged
+    if (catPipe) {
+      checkTree(cmd.X, dir, context)
+      checkTree(cmd.Y, dir, context, messageText(dir, words[1], context))
+    } else {
+      const concurrent = context.concurrentFiles
+      if (piped) context.concurrentFiles = true
+      opaqueFiles(context)
+      context.variables.clear()
+      const leftDir = checkTree(cmd.X, dir, context)
+      opaqueFiles(context)
+      context.variables.clear()
+      const rightDir = checkTree(cmd.Y, piped ? dir : leftDir, context)
+      opaqueFiles(context)
+      context.variables.clear()
+      if (piped) context.concurrentFiles = concurrent
+      if (!piped && (leftDir !== dir || rightDir !== dir)) return unknown
+    }
+    return dir
   }
-  if (cmd?.Type === "Block") return checkTree(cmd.Stmts, dir, context)
-  if (cmd?.Type === "CallExpr") {
+  if (cmd?.Type === "Block" || cmd?.Type === "Subshell") {
+    if (redirs.length) rememberFileWrites(redirs, dir, context, () => unknown, false)
+    const variables = cmd.Type === "Subshell" ? new Map(context.variables) : undefined
+    const shellChanged = context.shellChanged
+    const result = checkTree(cmd.Stmts, dir, context, undefined, succeeded && !redirs.length)
+    if (!variables) return result
+    context.variables = variables
+    context.shellChanged = shellChanged
+    return dir
+  }
+  if (cmd?.Type === "CallExpr" || (!cmd && redirs.length)) {
+    const assignmentNodes = nodes(cmd?.Assigns)
     const assignments = new Map(
-      nodes(cmd.Assigns).map(assign => [
+      assignmentNodes.map(assign => [
         literal(fields(assign.Name).Value),
-        text(isObject(assign.Value) ? assign.Value.Parts : undefined, context),
+        assign.Append || assign.Index || assign.Array
+          ? unknown
+          : staticWord(isObject(assign.Value) ? assign.Value : {}, context),
       ]),
     )
-    const args = commandArgs(
-      nodes(cmd.Args).map(arg => text(arg.Parts, context)),
-      assignments,
-    )
+    const words = nodes(cmd?.Args).map(word => staticWord(word, context))
+    for (const value of [...nodes(cmd?.Args), ...assignmentNodes, ...redirs]) {
+      if (hasUnknownExpansion(value, context)) {
+        opaqueFiles(context)
+        break
+      }
+    }
+    const args = commandArgs([...words], assignments)
     let tool = basename(args.shift() ?? "")
+    const standard =
+      !context.shellChanged && !context.functions.has(tool) && words[0] === tool && !assignmentNodes.length
+    const writes = (input: Fields[]) => (standard ? stdoutText(tool, args, input, context) : unknown)
+    rememberFileWrites(redirs, dir, context, writes, succeeded && !node.Background)
     if (!tool || tool === "export" || tool === "unset") {
       const names = [...assignments.keys(), ...args.map(arg => arg.split("=", 1)[0])]
       if (names.some(name => name === "GH_REPO" || name === "GH_HOST" || gitInspectionEnv.test(name))) {
         context.repoSelectionChanged = true
       }
     }
-    if (tool === "cd" && args.length === 1 && !args[0].startsWith("-")) return resolve(dir, args[0])
+    if (!tool && !words.length) {
+      for (const [key, value] of assignments) {
+        if (key === "PATH" || key === "IFS" || key === "CDPATH") context.shellChanged = true
+        if (value.includes(unknown) || context.shellChanged) context.variables.delete(key)
+        else context.variables.set(key, value)
+      }
+    }
+    if (tool === "cd" && args.length === 1 && !args[0].startsWith("-") && standard) {
+      if (!succeeded || env.CDPATH || args[0].includes(unknown)) return unknown
+      return resolve(dir, args[0])
+    }
     if (["bash", "sh"].includes(tool) && args[0] && !args[0].startsWith("-")) tool = basename(args.shift() ?? "")
     const stdin = () => stdinText(redirs, dir, pipeInput, context)
     if (tool === "git") {
       const git = gitInvocation(args, dir, assignments)
-      checkPayloads(gitPayloads(git, stdin, context.pendingIndex), context, allowed => gitRepoAllowed(git, allowed))
+      checkPayloads(gitPayloads(git, stdin, context), context, allowed => gitRepoAllowed(git, allowed))
       // A following command may use a branch or remote that PreToolUse cannot inspect yet.
       if (
         ["config", "checkout", "switch"].includes(git.sub) ||
@@ -724,13 +964,58 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       if (gh) {
         const payloads = gh.content.map(([key, value]) => {
           const subject = ["--title", "-t"].includes(key) ? "GitHub のタイトル" : "GitHub の本文"
-          return ghFiles.has(key) ? filePayload(dir, value, stdin, subject) : payload(value, subject)
+          return ghFiles.has(key) ? filePayload(dir, value, stdin, subject, context) : payload(value, subject)
         })
         checkPayloads(payloads, context, allowed => ghRepoAllowed(gh, dir, assignments, allowed))
       }
     }
+    const shellFlags = tool === "set" && (/^-[eu]+$/.test(args.join(" ")) || /^-[eu]*o pipefail$/.test(args.join(" ")))
+    const printfOutput = tool === "printf" && !args[0]?.startsWith("-") && !args[0]?.includes(unknown)
+    if (tool && !(standard && (shellFlags || printfOutput || ["cat", "echo", "true", "false", ":"].includes(tool)))) {
+      opaqueFiles(context)
+      const shellScript =
+        context.functions.has(tool) || ["eval", ".", "source"].includes(tool) || tool.includes(unknown)
+      if (
+        shellScript ||
+        [
+          "alias",
+          "enable",
+          "set",
+          "shopt",
+          "unset",
+          "read",
+          "export",
+          "getopts",
+          "mapfile",
+          "readarray",
+          "trap",
+        ].includes(tool) ||
+        tool === "printf"
+      ) {
+        context.variables.clear()
+        context.shellChanged = true
+      }
+      if (shellScript || ["cd", "pushd", "popd"].includes(tool)) return unknown
+    }
+  } else if (cmd) {
+    // Unsupported control flow can run nested statements zero or multiple times.
+    for (const value of Object.values(node)) {
+      checkTree(value, dir, { ...context, files: new Map(), variables: new Map(), concurrentFiles: true })
+    }
+    if (cmd.Type === "FuncDecl") return dir
+    opaqueFiles(context)
+    context.variables.clear()
+    if (cmd.Type === "DeclClause" || cmd.Type === "LetClause") {
+      context.shellChanged = true
+      return dir
+    }
+    return unknown
   }
-  for (const value of Object.values(node)) checkTree(value, dir, context)
+  if (node.Type === "File") return checkTree(node.Stmts, dir, context)
+
+  for (const value of Object.values(node)) {
+    checkTree(value, dir, { ...context, files: new Map(context.files), variables: new Map(context.variables) })
+  }
   return dir
 }
 
@@ -777,6 +1062,8 @@ function check() {
     terms,
     allowedRepos: () => (allowed ??= new Set(readLines("blocked-terms-allowed-repos", true))),
     pendingIndex: new Map(),
+    files: new Map(),
+    variables: new Map(),
     source,
     functions: shellFunctions(tree),
   })
