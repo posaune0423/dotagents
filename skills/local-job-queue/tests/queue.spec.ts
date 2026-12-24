@@ -46,6 +46,7 @@ function startControlled(state: string, body: string, ...args: string[]) {
 type Status = {
   id: string
   phase: string
+  started: number | null
   result: { kind: string; exitCode: number; durationMs: number; detail?: string } | null
   delivery: { delivery: string; attempts: number } | null
 }
@@ -931,6 +932,151 @@ test("a measurement behind a resource-blocked job still drains the queue", async
     }
     await measurement.release()
     expect((await f.wait(small.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("jobs that must end before the running ones use the gap ahead of a waiting measurement", async () => {
+  const f = await fixture()
+  try {
+    const running = async (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const holder = f.gate("holder", ["--class", "browser", "--timeout", "20"])
+    const measurement = f.gate("measurement", ["--class", "measurement", "--timeout", "20"])
+    const long = f.gate("long", ["--resource", "port:1", "--timeout", "25"])
+    const short = f.gate("short", ["--timeout", "8"])
+    const holderJob = await f.submit(holder.args)
+    const { started } = await running(holderJob.id)
+    const measurementJob = await f.submit(measurement.args)
+    const longJob = await f.submit(long.args)
+    // It fits the gap but shares a resource with the earlier long job, so it keeps its place.
+    const behindLong = await f.submit(["--resource", "port:1", "--timeout", "1", "--", "/bin/echo", "behind"])
+    const shortJob = await f.submit(short.args)
+    const gap = await running(shortJob.id)
+    expect(gap.started! + 8_000).toBeLessThanOrEqual(started! + 20_000)
+    for (const job of [measurementJob, longJob, behindLong]) expect((await f.status(job.id)).phase).toBe("queued")
+
+    await holder.release()
+    await f.wait(holderJob.id)
+    expect((await f.status(measurementJob.id)).phase).toBe("queued")
+    await short.release()
+    const measured = await running(measurementJob.id)
+    expect(measured.started!).toBeLessThanOrEqual(started! + 20_000)
+    const late = await f.submit(["--timeout", "1", "--", "/bin/echo", "late"])
+    expect((await f.snapshot()).jobs.filter(job => job.phase === "running").map(job => job.id)).toEqual([
+      measurementJob.id,
+    ])
+    await measurement.release()
+    await running(longJob.id)
+    await long.release()
+    for (const job of [behindLong, late]) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a job waiting for memory holds the line in the gap ahead of a measurement", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["configure", "--cpu", "6", "--memory-mib", "4096"])
+    const running = async (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const holder = f.gate("holder", ["--class", "browser", "--timeout", "25"])
+    const light = f.gate("light", ["--timeout", "25"])
+    const browser = f.gate("browser", ["--class", "browser", "--timeout", "10"])
+    const small = f.gate("small", ["--timeout", "10"])
+    for (const gate of [holder, light]) await running((await f.submit(gate.args)).id)
+    const measurementJob = await f.submit(["--class", "measurement", "--", "/bin/echo", "measured"])
+    const browserJob = await f.submit(browser.args)
+    const smallJob = await f.submit(small.args)
+    // The small job fits the free 1024 MiB, but starting it would keep the earlier browser job out.
+    expect((await f.status(smallJob.id)).phase).toBe("queued")
+    await light.release()
+    await running(browserJob.id)
+    expect((await f.status(smallJob.id)).phase).toBe("queued")
+    await browser.release()
+    await running(smallJob.id)
+    await small.release()
+    await holder.release()
+    expect((await f.wait(measurementJob.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a gap job whose launch was too slow returns to the queue without running", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["status"])
+    const db = new Database(join(f.state, "queue.sqlite"))
+    db.run("INSERT INTO settings VALUES ('launchd', '1')")
+    const job = await f.submit(["--timeout", "5", "--", "/bin/echo", "ran once"])
+    db.run("UPDATE jobs SET phase = 'starting', token = 'test', started = ? WHERE id = ?", [Date.now(), job.id])
+    db.close()
+    const supervisor = startControlled(
+      f.state,
+      'await supervise(queue, process.argv[1], "test", Date.now() + 4_999)',
+      job.id,
+    )
+    expect(await supervisor.exited).toBe(0)
+    expect(await f.status(job.id)).toMatchObject({ phase: "queued", started: null, result: null })
+    expect(await f.output(["log", job.id])).toBe("")
+    const runner = startControlledRunner(f.state, "")
+    expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+    expect(await f.output(["log", job.id])).toBe("ran once\n")
+    expect(await runner.exited).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("one drain serves the measurements already waiting, and later ones wait their turn", async () => {
+  const f = await fixture()
+  try {
+    const running = async (id: string) => {
+      await f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+      return (await f.snapshot()).jobs.filter(job => job.phase === "running").map(job => job.id)
+    }
+    const measure = (name: string) => f.gate(name, ["--class", "measurement", "--timeout", "25"])
+    const holder = f.gate("holder", ["--timeout", "20"])
+    const [first, second, later] = ["first", "second", "later"].map(measure)
+    const normal = f.gate("normal", ["--timeout", "25"])
+    const holderJob = await f.submit(holder.args)
+    await running(holderJob.id)
+    const firstJob = await f.submit(first.args)
+    const normalJob = await f.submit(normal.args)
+    const secondJob = await f.submit(second.args)
+    await holder.release()
+    expect(await running(firstJob.id)).toEqual([firstJob.id])
+    const laterJob = await f.submit(later.args)
+
+    // The set of waiting measurements must survive a runner crash.
+    const original = (await f.snapshot()).runner!
+    process.kill(original, "SIGKILL")
+    await f.until(
+      () => isLive(original),
+      live => !live,
+    )
+    await f.output(["recover"])
+    await first.release()
+    expect(await running(secondJob.id)).toEqual([secondJob.id])
+    await second.release()
+    expect(await running(normalJob.id)).toEqual([normalJob.id])
+    expect((await f.status(laterJob.id)).phase).toBe("queued")
+    await normal.release()
+    expect(await running(laterJob.id)).toEqual([laterJob.id])
+    await later.release()
+    await f.wait(laterJob.id)
   } finally {
     await f.cleanup()
   }
