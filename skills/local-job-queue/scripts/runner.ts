@@ -346,11 +346,11 @@ export async function runQueue(queue: Queue) {
             (grant.exclusive && usedCpu > 0) ||
             usedCpu + grant.cpu > cpu ||
             usedMemory + grant.memory > memory
-          if (noCapacity && endBy === undefined) {
+          if (noCapacity) {
             // Hold the line for capacity so younger small jobs cannot starve this job.
             if (exclusive || !grant.exclusive) break
             // Jobs that must end by then cannot make the measurement wait longer than it already might.
-            endBy = latestEnd
+            endBy ??= latestEnd
           }
           const tooLong = endBy !== undefined && now + spec.timeoutMs > endBy
           if (noCapacity || tooLong || spec.resources.some(name => resources.has(name))) {

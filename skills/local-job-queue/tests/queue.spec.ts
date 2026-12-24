@@ -874,6 +874,38 @@ test("jobs that must end before the running ones use the gap ahead of a waiting 
   }
 })
 
+test("a job waiting for memory holds the line in the gap ahead of a measurement", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["configure", "--cpu", "6", "--memory-mib", "4096"])
+    const running = async (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const holder = f.gate("holder", ["--class", "browser", "--timeout", "25"])
+    const light = f.gate("light", ["--timeout", "25"])
+    const browser = f.gate("browser", ["--class", "browser", "--timeout", "10"])
+    const small = f.gate("small", ["--timeout", "10"])
+    for (const gate of [holder, light]) await running((await f.submit(gate.args)).id)
+    const measurementJob = await f.submit(["--class", "measurement", "--", "/bin/echo", "measured"])
+    const browserJob = await f.submit(browser.args)
+    const smallJob = await f.submit(small.args)
+    // The small job fits the free 1024 MiB, but starting it would keep the earlier browser job out.
+    expect((await f.status(smallJob.id)).phase).toBe("queued")
+    await light.release()
+    await running(browserJob.id)
+    expect((await f.status(smallJob.id)).phase).toBe("queued")
+    await browser.release()
+    await running(smallJob.id)
+    await small.release()
+    await holder.release()
+    expect((await f.wait(measurementJob.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test("a gap job whose launch was too slow returns to the queue without running", async () => {
   const f = await fixture()
   try {
