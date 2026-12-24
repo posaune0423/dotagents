@@ -777,13 +777,19 @@ test("the documented command replaces a live runner without losing or repeating 
       )
     const queued = await Promise.all([1, 2, 3].map(index => f.submit(["--", "/bin/echo", `once ${index}`])))
     const original = (await f.snapshot()).runner!
-    const shell = Bun.spawnSync(["/bin/bash", "-c", replace], {
-      env: {
-        HOME: process.env.HOME,
-        PATH: `${join(import.meta.dir, "../bin")}:${process.env.PATH}`,
-        LOCAL_JOB_QUEUE_STATE: f.state,
-      },
-    })
+    const run = (state: string) =>
+      Bun.spawnSync(["/bin/bash", "-c", replace], {
+        env: {
+          HOME: process.env.HOME,
+          PATH: `${join(import.meta.dir, "../bin")}:${process.env.PATH}`,
+          LOCAL_JOB_QUEUE_STATE: state,
+        },
+      })
+    const unreadable = run("not-an-absolute-path")
+    expect(unreadable.exitCode).toBe(1)
+    expect(unreadable.stderr.toString()).toContain("runnerの交代を中止しました")
+    expect(isLive(original)).toBe(true)
+    const shell = run(f.state)
     expect(shell.stderr.toString()).toBe("")
     expect(shell.exitCode).toBe(0)
     expect(isLive(original)).toBe(false)

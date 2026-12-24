@@ -94,17 +94,23 @@ runnerは起動時のコードで動き続け、キューが空になると終�
 
 ```bash
 # runnerを交代する
-runner="$(local-job-queue status | jq -r '.runner // empty')"
-if [ -n "$runner" ] && ps -o command= -p "$runner" | grep -q ' _runner$'; then
-  # 送信中の結果通知(最長15秒)を待つ
-  while pgrep -P "$runner" -f 'orchestration send' >/dev/null; do sleep 1; done
-  kill "$runner"
-  while kill -0 "$runner" 2>/dev/null; do sleep 0.1; done
-fi
-local-job-queue recover
+(
+  if ! runner="$(set -o pipefail; local-job-queue status | bun -e 'console.log((await Bun.stdin.json()).runner ?? "")')"; then
+    echo 'キューの状態を読めないため、runnerの交代を中止しました。' >&2
+    exit 1
+  fi
+  if [ -n "$runner" ] && ps -o command= -p "$runner" | grep -q ' _runner$'; then
+    # 送信中の結果通知を合計で最長20秒待つ
+    deadline=$((SECONDS + 20))
+    while [ "$SECONDS" -lt "$deadline" ] && pgrep -P "$runner" -f 'orchestration send' >/dev/null; do sleep 1; done
+    kill "$runner"
+    while kill -0 "$runner" 2>/dev/null; do sleep 0.1; done
+  fi
+  local-job-queue recover
+)
 ```
 
-`local-job-queue status`の`runner`が新しいPIDになれば交代は完了。待機の確認から停止までのごく短い間に通知が始まった場合、ジョブの結果は残り、その配信は`unknown`になる。
+`local-job-queue status`の`runner`が新しいPIDになれば交代は完了。停止の瞬間に通知を送信していた場合(通知が20秒以上続いた場合を含む)、ジョブの結果は残り、その配信は`unknown`になる。
 
 Orcaへの結果通知は終了コード、所要時間、ログパス、ログ末尾12行を含む。明示的な送信エラーは最大3回試す。応答が消失して送信済みか判定できない場合、結果は保持し、配信を`unknown`とする。`status <id>`で元の呼び出しの配信状態を確認できる。
 
