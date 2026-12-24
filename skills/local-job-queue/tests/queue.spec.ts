@@ -1,6 +1,17 @@
 import { expect, test } from "bun:test"
 import { Database } from "bun:sqlite"
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, openSync, closeSync, constants } from "node:fs"
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { birthOf, bootId } from "../scripts/process.ts"
@@ -503,6 +514,63 @@ test("timeout kills a detached descendant and only the last owning request can c
     await f.cleanup()
   }
 })
+
+// mise runs a tool when it is invoked through a link with that tool's name.
+const mise = Bun.which("mise")
+function miseShim(dir: string) {
+  mkdirSync(dir)
+  symlinkSync(mise!, join(dir, "bun"))
+  return `${dir}:/usr/bin:/bin:/usr/sbin:/sbin`
+}
+function miseSkipReason() {
+  if (!mise) return "mise is not installed"
+  const tmp = mkdtempSync(join(tmpdir(), "local-job-queue-mise-"))
+  try {
+    const env = { HOME: process.env.HOME, PATH: miseShim(join(tmp, "shims")) }
+    const probe = Bun.spawnSync(["/usr/bin/env", "bun", "--version"], { cwd: "/", env })
+    return probe.exitCode === 0 ? "" : "mise does not provide bun outside a project"
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+const skipMise = miseSkipReason()
+
+test.skipIf(Boolean(skipMise))(
+  `the entry point starts in a directory with an untrusted mise.toml${skipMise && ` (skipped: ${skipMise})`}`,
+  async () => {
+    const f = await fixture()
+    try {
+      writeFileSync(join(f.cwd, "mise.toml"), '[env]\nFROM_PROJECT = "loaded"\n')
+      const env = {
+        HOME: process.env.HOME,
+        PATH: miseShim(join(f.tmp, "shims")),
+        LOCAL_JOB_QUEUE_STATE: f.state,
+        // Keeps trust granted below out of the user's own mise state.
+        MISE_STATE_DIR: join(f.tmp, "mise-state"),
+      }
+      const run = (...command: string[]) => {
+        const entry = join(import.meta.dir, "../bin/local-job-queue")
+        const child = Bun.spawnSync([entry, "run", "--env", "FROM_PROJECT", "--", ...command], { cwd: f.cwd, env })
+        return { code: child.exitCode, stdout: child.stdout.toString(), stderr: child.stderr.toString() }
+      }
+      const print = ["/bin/sh", "-c", 'echo "$PATH|${FROM_PROJECT-unset}|$1"; exit 7', "job", "two  words"]
+
+      // The project config stays unloaded and the command receives the caller's own PATH.
+      expect(run(...print)).toEqual({ code: 7, stdout: `${env.PATH}|unset|two  words\n`, stderr: "" })
+      // The queued command still meets mise's own trust check.
+      const queued = run("bun", "--version")
+      expect(queued.code).not.toBe(0)
+      expect(queued.stdout).toContain("not trusted")
+
+      expect(Bun.spawnSync([mise!, "trust", join(f.cwd, "mise.toml")], { cwd: "/", env }).exitCode).toBe(0)
+      const trusted = run(...print)
+      expect(trusted.code).toBe(7)
+      expect(trusted.stdout).toEndWith("|loaded|two  words\n")
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
 
 test("the default task entry queues locally and runs the same command directly in CI", async () => {
   const f = await fixture()

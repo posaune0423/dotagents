@@ -1,1 +1,10 @@
-../scripts/cli.ts
+#!/bin/sh
+set -eu
+cli="$(dirname "$(realpath "$0")")/../scripts/cli.ts"
+bun=bun
+# A mise shim reads the caller's project config and fails when that config is not trusted.
+# Find the Bun executable from / then, so the queue starts without loading or trusting it.
+if ! bun --version </dev/null >/dev/null 2>&1; then
+  bun="$(cd / && bun -e 'console.log(process.execPath)' </dev/null)"
+fi
+exec "$bun" "$cli" "$@"
