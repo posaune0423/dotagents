@@ -2,7 +2,7 @@
 name: create-pr
 description: >-
   Create or update a PR from the current branch to main with a reviewer-first
-  body that follows the repo's PR template, then watch CI and address feedback.
+  body that follows the repo's PR template, then hand off pending CI and review.
   Review threads go through skills/resolve-review-comments/SKILL.md; failing
   checks are fixed from logs and CI config.
 ---
@@ -59,14 +59,19 @@ Write the body to a temp file, then:
 - Creation and metadata sync always add `@me` (the authenticated GitHub user). `CREATE_PR_ASSIGNEES` in `pr-defaults.env` adds other assignees; leaving it empty cannot disable self-assignment. Labels still use `CREATE_PR_LABELS` / `CREATE_PR_NO_LABEL=1`; without an explicit label, one GitHub stock label is inferred from the branch prefix and must exist on the repo.
 - The helpers read back the saved body and assignees. A verification failure is not success: fix the existing PR at the reported URL and rerun verification with `pr-verify.sh <pr-url> <body-file>`. Never retry creation for a PR that already exists. Report the selected template path and verified assignees.
 
-## 4. CI and review feedback
+## 4. Check CI once and hand off the wait
 
-Failing checks and review feedback are two tracks. Green CI is not done while review threads stay open.
+After pushing, run the CI handoff command from the PR's checkout:
 
-1. `poll-pr.sh --triage-on-change --exit-when-green` (15 s × 10 min). On a failure: `gh run view <run-id> --log-failed`, fix the root cause, commit, push, poll again.
-2. `git fetch origin main && git merge origin/main`; resolve conflicts, commit, push.
-3. Once CI is green, mark a draft ready for review with `gh pr ready`.
-4. For any review comment, bot suggestion, or reviewer request, run `skills/resolve-review-comments/SKILL.md` end to end, once per new batch. `triage-pr.sh` gives a one-shot snapshot.
+```bash
+bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts"
+```
+
+The command reads checks once, prints the PR URL and head, and tells you what to do next. In an Orca worker, report pending CI or review to the coordinator with `worker_done` and end the turn. The coordinator runs the same command with `--bot <name> --pr <url>` to register one `orca automations watch-pr` wake-up. It fires on the first CI result, review, comment, conflict, merge, or close, or at its 2-hour deadline, and answers in the chat that registered it. Add `--dispatch <id>` to route a needed fix back to the assigned worker. When checks are complete and only a review is pending, run `watch-pr` directly with the prompt in `orca skills get orca-cli --reference automations`.
+
+When a repo lacks connector coverage, an interactive Claude Code session with task completion notifications can run the printed `gh pr checks <pr> --watch` command once with Bash's `run_in_background: true`. End the turn and resume on the notification. Other sessions report the snapshot and end. Report any pending review separately.
+
+Read failed run logs with `gh run view <run-id> --log-failed`. Fix the cause, push, and run the handoff command for the new head. Resolve known conflicts against the base branch. Address new feedback with [resolve-review-comments](../resolve-review-comments/SKILL.md). If CI is green and the PR is a draft, mark it ready with `gh pr ready`.
 
 Keep `gh` non-interactive; CI needs `GH_TOKEN` or `GITHUB_TOKEN`.
 

@@ -2,8 +2,8 @@
 name: update-pr
 description: >-
   Update an existing PR or respond to review feedback. For review threads, follow
-  skills/resolve-review-comments/SKILL.md; for failing CI, follow the CI/poll
-  steps below.
+  skills/resolve-review-comments/SKILL.md; for failing CI, follow the CI
+  handoff steps below.
 ---
 
 # Update Pull Request
@@ -12,7 +12,7 @@ Start with `git status --short`, `git branch --show-current`, and `gh pr view --
 
 Set `CREATE_PR_SKILL_DIR` to the absolute directory of the sibling `create-pr` skill (adjacent to the loaded copy of this `SKILL.md`), keeping the working directory in the target repository. Do not assume the repository has `.agents/skills/`.
 
-**Review comments:** Use **`skills/resolve-review-comments/SKILL.md`** as the dedicated playbook for triaging and implementing reviewer/bot feedback. Use **Phase 3** below mainly for **CI failures, merge conflicts, and polling**—do not collapse “update PR” into CI-only fixes.
+**Review comments:** Use [resolve-review-comments](../resolve-review-comments/SKILL.md) to triage and implement reviewer and bot feedback. Use Phase 3 for CI failures, merge conflicts, and handing off pending checks.
 
 ## Phase 1: Identify the PR
 
@@ -26,7 +26,7 @@ gh pr view <PR_NUMBER>
 
 ## Phase 2: Fetch context & address feedback
 
-1. Open **`skills/resolve-review-comments/SKILL.md`** and run its workflow (collect comments, triage, implement, verify, resolve threads, confirm CI).
+1. Open **`skills/resolve-review-comments/SKILL.md`**. When updating in this workflow, use its review steps and use Phase 3 below for the single CI read and handoff.
 
 2. Quick context (still useful before or during that skill):
 
@@ -68,25 +68,11 @@ After pushing, if the PR should match `$CREATE_PR_SKILL_DIR/pr-defaults.env`:
 bash "$CREATE_PR_SKILL_DIR/scripts/pr-meta-sync.sh"
 ```
 
-## Phase 3: Monitor CI and address issues
+## Phase 3: Check CI once and hand off the wait
 
 Note: Keep commands CI-safe and avoid interactive `gh` prompts. Ensure `GH_TOKEN` or `GITHUB_TOKEN` is set in CI.
 
-1. Watch CI status and feedback using the polling script (instead of running `gh` in a loop):
-
-- Run `bash "$CREATE_PR_SKILL_DIR/scripts/poll-pr.sh" --triage-on-change --exit-when-green` (polls every 15s for 10 mins).
-- If checks fail, find the failing run ID with `gh pr checks` or `gh run list`, inspect `gh run view <run-id> --log-failed`, fix the root cause, commit, push, and poll again.
-
-2. Check for merge conflicts:
-
-- Run `git fetch origin main && git merge origin/main`.
-- If conflicts exist, resolve them, commit, push, and re-run polling if CI re-ran.
-
-3. Use the polling script output to notice new reviews and comments (avoid direct polling via `gh`):
-
-- If you need a full snapshot, run `bash "$CREATE_PR_SKILL_DIR/scripts/triage-pr.sh"` once.
-- When new review items appear, return to **Phase 2** and **`skills/resolve-review-comments/SKILL.md`** before assuming the PR is done.
-- Alternate **resolve-review-comments** passes with CI polling until checks are green **and** actionable review threads are cleared (or explicitly deferred with the user).
+Resolve known conflicts against the base branch and push. Follow [create-pr's CI check and handoff](../create-pr/SKILL.md#4-check-ci-once-and-hand-off-the-wait) after pushing. Fix any failure already reported, then take one snapshot for the new head. For pending CI or review, hand off to the Orca coordinator or use the documented fallback and end the turn. On a new review event, return to Phase 2.
 
 ## Phase 4: Merge and cleanup (if the user wants to merge)
 
@@ -122,7 +108,7 @@ git push --force-with-lease
 Report to the user:
 
 - PR URL
-- CI status (passed / still failing / merged)
+- CI status (passed / failing / pending) and who owns any outstanding wait
 - Assignees and labels if you ran `pr-meta-sync.sh`
 - Any unresolved review comments that need user attention
 - Cleanup status (worktree removed or branch switched) if you merged

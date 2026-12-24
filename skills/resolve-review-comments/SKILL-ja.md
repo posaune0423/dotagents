@@ -99,12 +99,15 @@ query($owner:String!,$name:String!,$number:Int!){
 --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
 ```
 
-### 7) CIを確認する
+### 7) CIを1回確認して待機を引き継ぐ
+
+push後、`CREATE_PR_SKILL_DIR`に隣の`create-pr`スキルの絶対パスを設定し、手順1で決めたPRに対して[CIの引き継ぎコマンド](../create-pr/SKILL.md#4-check-ci-once-and-hand-off-the-wait)を実行する。
 
 ```bash
-gh pr checks "$PR"
-gh pr checks "$PR" --watch --interval 25
+bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts" --pr "$PR"
 ```
+
+CIやレビューの結果が未着なら、出力に従って引き継ぎ、ターンを終える。update-prから呼ばれた場合は、その手順側でこの確認を1回行う。
 
 ## 注意点
 
