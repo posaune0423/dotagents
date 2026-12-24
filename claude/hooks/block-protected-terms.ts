@@ -924,7 +924,14 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
           if (variables.get(key) !== value) context.variables.delete(key)
         }
       }
-      const directCd = leftDir !== unknown && fields(cmd.X).Cmd && fields(fields(cmd.X).Cmd).Type === "CallExpr"
+      const left = fields(cmd.X)
+      const leftCmd = fields(left.Cmd)
+      const statements = nodes(leftCmd.Stmts)
+      const singleStatementBlock =
+        leftCmd.Type === "Block" && !left.Negated && !nodes(left.Redirs).length && statements.length === 1
+      const cd = singleStatementBlock ? statements[0] : left
+      const directCd =
+        leftDir !== unknown && fields(cd.Cmd).Type === "CallExpr" && !cd.Negated && !nodes(cd.Redirs).length
       return rightDir === dir || succeeded || (directCd && rightDir === leftDir) ? rightDir : unknown
     }
     const piped = op === "|" || op === "|&"
@@ -1014,7 +1021,7 @@ function checkTree(node: unknown, dir: string, context: Context, pipeInput?: str
       for (const assign of assignmentNodes) rememberAssignment(assign, context)
     }
     if (tool === "cd" && args.length === 1 && !args[0].startsWith("-") && standard) {
-      return checkedDirectory(dir, staticArgs[1])
+      return redirs.length && !succeeded ? unknown : checkedDirectory(dir, staticArgs[1])
     }
     if (["bash", "sh"].includes(tool) && args[0] && !args[0].startsWith("-")) tool = basename(args.shift() ?? "")
     const stdin = () => stdinText(redirs, dir, pipeInput, context)

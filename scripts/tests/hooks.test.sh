@@ -339,6 +339,13 @@ EOF"
 	assert_allowed 'git rev-parse --show-toplevel && git commit -F "notes/clean body.md"'
 	assert_allowed 'cd notes; git commit -F "clean body.md"'
 	assert_allowed 'cd notes && true; gh pr edit 1 -F "clean body.md"'
+	assert_allowed '{ cd notes; } && true; gh pr edit 1 -F "clean body.md"'
+	cp "${hook_cwd}/notes/message body.md" "${hook_cwd}/other-body.md"
+	cp "${hook_cwd}/notes/clean body.md" "${hook_cwd}/notes/other-body.md"
+	assert_denied '{ cd notes </dev/null/missing; } && true; gh pr edit 1 -F other-body.md'
+	assert_denied '{ cd notes </dev/null/missing; true; } && true; gh pr edit 1 -F other-body.md'
+	assert_denied '{ cd notes </dev/null/missing; true; } && gh pr edit 1 -F other-body.md'
+	rm "${hook_cwd}/other-body.md" "${hook_cwd}/notes/other-body.md"
 	assert_allowed 'git commit -m Fix[1]'
 	assert_allowed 'git branch feature/[1]'
 	assert_allowed "export FOO=bar; git commit -m \"\$(printf '%s' 'fix: docs')\""
