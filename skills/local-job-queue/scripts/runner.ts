@@ -1,5 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs"
-import { birthOf, bootId, commandEnv, fingerprint, killTree, spawnInternal } from "./process.ts"
+import { birthOf, bootId, commandEnv, describeSurvivors, fingerprint, killTree, spawnInternal } from "./process.ts"
 import { classes, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
 
 const maxAttempts = 3
@@ -72,10 +72,17 @@ export async function supervise(queue: Queue, id: string, token: string) {
       }
 
       let forced: "cancelled" | "timed-out" | undefined
+      const refused: ReturnType<typeof killTree> = []
+      const abandoned = Promise.withResolvers<number>()
       const stop = (kind: typeof forced) => {
         if (forced) return
         forced = kind
-        killTree(child.pid, birth)
+        refused.push(...killTree(child.pid, birth))
+        // A command that refuses the kill never reports its exit in time. Finish and name it in the result.
+        if (refused.some(row => row.pid === child.pid)) {
+          child.unref()
+          abandoned.resolve(125)
+        }
       }
       const checkCancel = () => {
         if (queue.write(() => queue.job(id)?.cancelled)) stop("cancelled")
@@ -87,11 +94,12 @@ export async function supervise(queue: Queue, id: string, token: string) {
         checkCancel()
         if (!forced) child.stdin.write("go\n")
         child.stdin.end()
-        const exit = await child.exited
-        killTree(child.pid, birth)
-        if (forced === "timed-out") finish(forced, 124)
-        else if (forced === "cancelled") finish(forced, 130)
-        else finish("exited", exit)
+        const exit = await Promise.race([child.exited, abandoned.promise])
+        refused.push(...killTree(child.pid, birth))
+        const survivors = describeSurvivors(refused)
+        if (forced === "timed-out") finish(forced, 124, survivors)
+        else if (forced === "cancelled") finish(forced, 130, survivors)
+        else finish("exited", exit, survivors)
       } finally {
         clearTimeout(timer)
         watch.close()
@@ -267,13 +275,17 @@ export async function runQueue(queue: Queue) {
                   queue.db.run("UPDATE jobs SET phase = 'queued', started = NULL, token = NULL WHERE id = ?", [job.id])
                 }
               } else {
-                if (job.boot === boot && job.pgid && job.birth) killTree(job.pgid, job.birth)
+                const refused = job.boot === boot && job.pgid && job.birth ? killTree(job.pgid, job.birth) : []
                 queue.finish(job.id, {
                   kind: "interrupted",
                   exitCode: 125,
                   durationMs: Math.max(0, now - job.started!),
-                  detail:
+                  detail: [
                     "The supervisor stopped after the start was recorded. Check side effects before submitting again.",
+                    describeSurvivors(refused),
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
                 })
               }
             } finally {

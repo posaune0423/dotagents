@@ -3,17 +3,21 @@ import { Database } from "bun:sqlite"
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, openSync, closeSync, constants } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { birthOf, bootId } from "../scripts/process.ts"
 
 const cli = join(import.meta.dir, "../scripts/cli.ts")
 
 function startControlledRunner(state: string, setup: string, ...args: string[]) {
+  return startControlled(state, `${setup}\n    await runQueue(queue)`, ...args)
+}
+
+function startControlled(state: string, body: string, ...args: string[]) {
   const script = `
     import { writeFileSync } from "node:fs"
     import { Queue } from ${JSON.stringify(join(import.meta.dir, "../scripts/state.ts"))}
-    import { runQueue } from ${JSON.stringify(join(import.meta.dir, "../scripts/runner.ts"))}
+    import { runQueue, supervise } from ${JSON.stringify(join(import.meta.dir, "../scripts/runner.ts"))}
     const queue = new Queue()
-    ${setup}
-    await runQueue(queue)
+    ${body}
     queue.close()
   `
   return Bun.spawn([process.execPath, "-e", script, ...args], {
@@ -26,7 +30,7 @@ function startControlledRunner(state: string, setup: string, ...args: string[]) 
 type Status = {
   id: string
   phase: string
-  result: { kind: string; exitCode: number; durationMs: number } | null
+  result: { kind: string; exitCode: number; durationMs: number; detail?: string } | null
   delivery: { delivery: string; attempts: number } | null
 }
 type Receipt = { id: string; disposition: string }
@@ -558,4 +562,111 @@ console.log(JSON.stringify({ ok: true }))
   } finally {
     await f.cleanup()
   }
+})
+
+// Another user's process cannot be created without root, so the kernel's refusal is simulated for one PID.
+const refuseSignals = (pidExpression: string) => `
+  const kill = process.kill.bind(process)
+  process.kill = (pid, value) => {
+    if (pid === ${pidExpression}) throw Object.assign(Error("kill EPERM"), { code: "EPERM" })
+    return kill(pid, value)
+  }`
+
+const spawnTwo = [
+  process.execPath,
+  "-e",
+  `const children = [1, 2].map(() => Bun.spawn(["/bin/sleep", "30"], { detached: true }))
+  await Bun.write(process.argv[1], children.map(child => child.pid).join(" "))
+  await Bun.sleep(30_000)`,
+]
+
+for (const target of ["descendant", "command"] as const) {
+  test(`a ${target} that refuses signals is named in the result and the rest is killed`, async () => {
+    const f = await fixture()
+    let survivor = 0
+    try {
+      await f.output(["status"])
+      const db = new Database(join(f.state, "queue.sqlite"))
+      db.run("INSERT INTO settings VALUES ('launchd', '1')")
+      const pidPath = join(f.tmp, "pids")
+      const job = await f.submit(["--timeout", "3", "--", ...spawnTwo, pidPath])
+      db.run("UPDATE jobs SET phase = 'starting', token = 'test', started = ? WHERE id = ?", [Date.now(), job.id])
+      const refusedPid =
+        target === "command" ? "queue.job(id).pgid" : 'Number(readFileSync(pidPath, "utf8").split(" ")[0])'
+      const supervisor = startControlled(
+        f.state,
+        `const { readFileSync } = await import("node:fs")
+        const [id, pidPath] = process.argv.slice(1)
+        ${refuseSignals(refusedPid)}
+        await supervise(queue, id, "test")`,
+        job.id,
+        pidPath,
+      )
+      expect(await supervisor.exited).toBe(0)
+      const pids = readFileSync(pidPath, "utf8").split(" ").map(Number)
+      const leader = db.query<{ pgid: number }, [string]>("SELECT pgid FROM jobs WHERE id = ?").get(job.id)!.pgid
+      db.close()
+      survivor = target === "command" ? leader : pids[0]
+      const { result } = await f.status(job.id)
+      expect(result).toMatchObject({ kind: "timed-out", exitCode: 124 })
+      expect(result?.detail).toContain(`${survivor} (`)
+      expect(isLive(survivor)).toBe(true)
+      for (const pid of [leader, ...pids].filter(pid => pid !== survivor)) {
+        expect(result?.detail).not.toContain(`${pid} (`)
+        await f.until(
+          () => isLive(pid),
+          live => !live,
+        )
+      }
+    } finally {
+      if (survivor) process.kill(survivor, "SIGKILL")
+      await f.cleanup()
+    }
+  })
+}
+
+test("recovery finishes a job whose descendant refuses signals", async () => {
+  const f = await fixture()
+  let survivor = 0
+  try {
+    const pidPath = join(f.tmp, "pids")
+    const job = await f.submit(["--timeout", "20", "--", ...spawnTwo, pidPath])
+    const pids = await f.until(
+      async () =>
+        (
+          await Bun.file(pidPath)
+            .text()
+            .catch(() => "")
+        )
+          .split(" ")
+          .map(Number),
+      pids => pids.length === 2,
+    )
+    survivor = pids[0]
+    process.kill((await f.snapshot()).runner!, "SIGKILL")
+    const rows = Bun.spawnSync(["/bin/ps", "-axo", "pid=,command="]).stdout.toString().split("\n")
+    const supervisor = rows.find(row => row.includes(`_job ${job.id} `))!
+    process.kill(Number(supervisor.trim().split(/\s+/)[0]), "SIGKILL")
+    const runner = startControlledRunner(f.state, refuseSignals(String(survivor)))
+    expect(await runner.exited).toBe(0)
+    const { result } = await f.status(job.id)
+    expect(result).toMatchObject({ kind: "interrupted", exitCode: 125 })
+    expect(result?.detail).toContain(`${survivor} (`)
+    await f.until(
+      () => isLive(pids[1]),
+      live => !live,
+    )
+  } finally {
+    if (survivor) process.kill(survivor, "SIGKILL")
+    await f.cleanup()
+  }
+})
+
+test("process and boot identities do not depend on the timezone or the wall clock", async () => {
+  const utc = Bun.spawnSync(["/bin/ps", "-p", String(process.pid), "-o", "lstart="], {
+    env: { LC_ALL: "C", TZ: "UTC0" },
+  })
+  expect(birthOf(process.pid)).toBe(utc.stdout.toString().trim().split(/\s+/).join(" "))
+  // A wall-clock step cannot be made in a test. A UUID rules out the adjustable boot time.
+  expect((await bootId()).trim()).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)
 })

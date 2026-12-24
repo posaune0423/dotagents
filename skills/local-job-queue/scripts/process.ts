@@ -69,10 +69,13 @@ export function commandEnv(spec: Spec, slots: number) {
   }
 }
 
-type Process = { pid: number; parent: number; group: number; birth: string; state: string }
+type Process = { pid: number; parent: number; group: number; birth: string; state: string; command: string }
 
 function processes(): Process[] {
-  const result = Bun.spawnSync(["/bin/ps", "-axo", "pid=,ppid=,pgid=,lstart=,stat="], { env: { LC_ALL: "C" } })
+  // lstart is rendered in local time. A fixed zone keeps birth stable when the host timezone changes.
+  const result = Bun.spawnSync(["/bin/ps", "-axo", "pid=,ppid=,pgid=,lstart=,stat=,comm="], {
+    env: { LC_ALL: "C", TZ: "UTC0" },
+  })
   if (result.exitCode !== 0) throw Error("Could not inspect job processes")
   return result.stdout
     .toString()
@@ -86,13 +89,15 @@ function processes(): Process[] {
         group: Number(group),
         birth: rest.slice(0, 5).join(" "),
         state: rest[5],
+        command: rest.slice(6).join(" "),
       }
     })
 }
 
 export function bootId() {
   if (process.platform === "linux") return Bun.file("/proc/sys/kernel/random/boot_id").text()
-  const result = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.boottime"])
+  // kern.boottime moves when the wall clock is stepped; the boot session UUID does not.
+  const result = Bun.spawnSync(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"])
   if (result.exitCode !== 0) throw Error("Could not determine the boot identity")
   return Promise.resolve(result.stdout.toString().trim())
 }
@@ -103,25 +108,31 @@ export function birthOf(pid: number) {
   return row.birth
 }
 
+/** Returns false when the process belongs to another user and cannot be signalled. */
 function signal(pid: number, value: NodeJS.Signals) {
   try {
     process.kill(pid, value)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error
+    const { code } = error as NodeJS.ErrnoException
+    if (code === "EPERM") return false
+    if (code !== "ESRCH") throw error
   }
+  return true
 }
 
-export function killTree(group: number, birth: string) {
+/** Kills the job's processes and returns those that refused the signal. */
+export function killTree(group: number, birth: string): Process[] {
   // Stop the original group first, then find and stop descendants that changed groups.
   // Verify the original leader's birth if its PID currently exists.
-  const stopped = new Map<number, string>()
+  const seen = new Map<number, string>()
+  const refused: Process[] = []
   for (;;) {
     const rows = processes()
     const leader = rows.find(row => row.pid === group)
     if (leader && (leader.group !== group || leader.birth !== birth)) break
     const tree = new Set(
       rows
-        .filter(row => row.group === group || sessionOf(row.pid) === group || stopped.get(row.pid) === row.birth)
+        .filter(row => row.group === group || sessionOf(row.pid) === group || seen.get(row.pid) === row.birth)
         .map(row => row.pid),
     )
     let size: number
@@ -129,18 +140,28 @@ export function killTree(group: number, birth: string) {
       size = tree.size
       for (const row of rows) if (tree.has(row.parent)) tree.add(row.pid)
     } while (tree.size !== size)
-    const live = rows.filter(row => tree.has(row.pid) && !row.state.startsWith("Z"))
-    const fresh = live.filter(row => stopped.get(row.pid) !== row.birth)
-    if (fresh.length === 0) {
-      for (const row of live) signal(row.pid, "SIGKILL")
-      return
-    }
+    const fresh = rows.filter(row => tree.has(row.pid) && !row.state.startsWith("Z") && seen.get(row.pid) !== row.birth)
+    let stopped = false
     for (const row of fresh) {
-      signal(row.pid, "SIGSTOP")
-      stopped.set(row.pid, row.birth)
+      seen.set(row.pid, row.birth)
+      if (signal(row.pid, "SIGSTOP")) stopped = true
+      else refused.push(row)
     }
+    // A process that refuses SIGSTOP can keep forking, so only newly stopped ones justify another scan.
+    if (!stopped) break
   }
-  for (const row of processes()) if (stopped.get(row.pid) === row.birth) signal(row.pid, "SIGKILL")
+  for (const row of processes()) if (seen.get(row.pid) === row.birth) signal(row.pid, "SIGKILL")
+  return refused
+}
+
+/** Describes the refused processes that are still running, for the job result. */
+export function describeSurvivors(refused: Process[]) {
+  if (refused.length === 0) return
+  const births = new Map(refused.map(row => [row.pid, row.birth]))
+  const alive = processes().filter(row => births.get(row.pid) === row.birth && !row.state.startsWith("Z"))
+  if (alive.length === 0) return
+  const names = alive.map(row => `${row.pid} (${row.command})`).join(", ")
+  return `Could not stop these processes because permission was denied; they are still running: ${names}`
 }
 
 const libc = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
