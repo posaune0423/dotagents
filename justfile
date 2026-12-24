@@ -56,6 +56,7 @@ test-cleanup:
 test-hooks:
     bun run tsc -p claude/hooks/tsconfig.json
     ./scripts/tests/hooks.test.sh
+    bun test scripts/tests/redirect-foreground-waits.test.ts
 
 # Integration tests for the account resolver used by the dotfiles fish hook
 test-agent-account:
