@@ -1,0 +1,367 @@
+import { closeSync, openSync, readSync } from "node:fs"
+import { birthOf, bootId, commandEnv, fingerprint, killTree, spawnInternal } from "./process.ts"
+import { classes, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
+
+const maxAttempts = 3
+const agingMs = 60_000
+
+export async function supervise(queue: Queue, id: string, token: string) {
+  const unlock = queue.lock(id)
+  if (!unlock) return
+  try {
+    const job = queue.job(id)
+    if (!job || job.phase !== "starting" || job.token !== token) return
+    let started = Date.now()
+    const finish = (kind: Result["kind"], exitCode: number, detail?: string) =>
+      queue.write(() => queue.finish(id, { kind, exitCode, durationMs: Date.now() - started, detail }))
+    const spec = JSON.parse(job.spec) as Spec
+    if (job.cancelled) {
+      finish("cancelled", 130)
+      return
+    }
+    try {
+      if (fingerprint(spec.cwd) !== spec.content) {
+        finish("changed", 125, "The checkout changed before start. Submit again after confirming the inputs.")
+        return
+      }
+      const boot = await bootId()
+      const fd = openSync(queue.log(id), "a", 0o600)
+      const slots = classes[spec.class].exclusive ? queue.budget().cpu : classes[spec.class].cpu
+      let child
+      try {
+        // The launcher cannot execute the command until its process group is durably recorded.
+        child = Bun.spawn(
+          ["/bin/sh", "-c", 'IFS= read -r gate && [ "$gate" = go ] && exec "$@" </dev/null', "heavy-job", ...spec.argv],
+          {
+            cwd: spec.cwd,
+            env: commandEnv(spec, slots),
+            detached: true,
+            stdin: "pipe",
+            stdout: fd,
+            stderr: fd,
+          },
+        )
+      } finally {
+        closeSync(fd)
+      }
+      let birth
+      try {
+        birth = birthOf(child.pid)
+        started = Date.now()
+        queue.write(() => {
+          queue.db.run("UPDATE jobs SET phase = 'running', started = ?, pgid = ?, birth = ?, boot = ? WHERE id = ?", [
+            started,
+            child.pid,
+            birth!,
+            boot,
+            id,
+          ])
+          queue.notify()
+        })
+      } catch (error) {
+        child.stdin.end()
+        await child.exited
+        throw error
+      }
+
+      let forced: "cancelled" | "timed-out" | undefined
+      const stop = (kind: typeof forced) => {
+        if (forced) return
+        forced = kind
+        killTree(child.pid, birth)
+      }
+      const checkCancel = () => {
+        if (queue.write(() => queue.job(id)?.cancelled)) stop("cancelled")
+      }
+      const watch = queue.listen(checkCancel)
+      const timer = setTimeout(() => stop("timed-out"), spec.timeoutMs)
+      try {
+        // Establish the watcher before opening the start gate or inspecting cancellation.
+        checkCancel()
+        if (!forced) child.stdin.write("go\n")
+        child.stdin.end()
+        const exit = await child.exited
+        killTree(child.pid, birth)
+        if (forced === "timed-out") finish(forced, 124)
+        else if (forced === "cancelled") finish(forced, 130)
+        else finish("exited", exit)
+      } finally {
+        clearTimeout(timer)
+        watch.close()
+      }
+    } catch (error) {
+      finish("failed", 125, String(error))
+    }
+  } finally {
+    unlock()
+  }
+}
+
+function tail(queue: Queue, id: string) {
+  const log = Bun.file(queue.log(id))
+  if (!log.size) return ""
+  const fd = openSync(log.name!, "r")
+  try {
+    const buffer = Buffer.alloc(Math.min(4096, log.size))
+    const count = readSync(fd, buffer, 0, buffer.length, log.size - buffer.length)
+    const lines = Array.from(buffer.subarray(0, count).toString()).filter(char => {
+      const code = char.charCodeAt(0)
+      return code === 9 || code === 10 || (code >= 32 && code !== 127)
+    })
+    return lines.join("").trimEnd().split("\n").slice(-12).join("\n")
+  } finally {
+    closeSync(fd)
+  }
+}
+
+async function send(queue: Queue, delivery: Delivery) {
+  const target = JSON.parse(delivery.wake) as Wake
+  const job = queue.job(delivery.job)!
+  const result = JSON.parse(job.result!) as Result
+  const body = [
+    `Heavy job ${job.id}: ${result.kind}, exit ${result.exitCode}, ${result.durationMs} ms`,
+    `Log: ${queue.log(job.id)}`,
+    result.detail ?? "",
+    "Last lines from the job log:",
+    tail(queue, job.id),
+  ].join("\n")
+  const args = [
+    "orchestration",
+    "send",
+    "--environment",
+    "local",
+    "--from",
+    target.from,
+    "--to",
+    target.to,
+    "--type",
+    "handoff",
+    "--subject",
+    `Heavy job ${job.id} finished`,
+    "--body-file",
+    "-",
+    "--json",
+  ]
+  if (target.chat) args.push("--chat", target.chat)
+  if (delivery.receipt) args.push("--retry-request", delivery.receipt)
+  let state: "delivered" | "pending" | "failed" | "unknown"
+  let error = ""
+  let receipt = delivery.receipt
+  try {
+    const child = Bun.spawn([target.executable, ...args], {
+      stdin: Buffer.from(body),
+      stdout: "pipe",
+      stderr: "ignore",
+      timeout: 15_000,
+      killSignal: "SIGKILL",
+    })
+    const [stdout, exit] = await Promise.all([new Response(child.stdout).text(), child.exited])
+    const response = JSON.parse(stdout) as {
+      ok: boolean
+      error?: { code?: string; message?: string; data?: { orchestrationRequestId?: string } }
+    }
+    if (exit === 0 && response.ok) {
+      state = "delivered"
+    } else if (response.ok === false) {
+      error = response.error?.message?.slice(0, 512) ?? "Orca refused delivery"
+      receipt = response.error?.data?.orchestrationRequestId ?? receipt
+      state = delivery.attempts >= maxAttempts ? "failed" : "pending"
+    } else {
+      state = "unknown"
+      error = "Orca did not confirm whether it delivered the result"
+    }
+  } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT")
+      state = delivery.attempts >= maxAttempts ? "failed" : "pending"
+    else state = "unknown"
+    error = String(cause).slice(0, 512)
+  }
+  queue.write(() => {
+    queue.db.run("UPDATE requests SET delivery = ?, receipt = ?, error = ?, next = ? WHERE job = ? AND owner = ?", [
+      state,
+      receipt,
+      error,
+      Date.now() + 500 * 2 ** delivery.attempts,
+      delivery.job,
+      delivery.owner,
+    ])
+    queue.notify()
+  })
+}
+
+export async function runQueue(queue: Queue) {
+  // Lock acquisition and release are serialized with submit. If a submit races the
+  // idle decision, its own detached runner sees the released lock or the live watcher.
+  const unlock = queue.write(() => queue.lock("runner"))
+  if (!unlock) return
+  let locked = true
+  const boot = await bootId()
+  const children = new Set<string>()
+  let mailing = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let wake: (() => void) | undefined
+  let pending = true
+  function changed() {
+    pending = true
+    wake?.()
+  }
+  const watcher = queue.listen(changed)
+  try {
+    queue.write(() => {
+      queue.db.run("INSERT OR REPLACE INTO settings VALUES ('runner', ?)", [String(process.pid)])
+      queue.db.run(
+        "UPDATE requests SET delivery = 'unknown', error = 'Runner exited during delivery' WHERE delivery = 'sending'",
+      )
+    })
+
+    for (;;) {
+      if (!pending)
+        await new Promise<void>(resolve => {
+          wake = resolve
+        })
+      pending = false
+      wake = undefined
+      clearTimeout(timer)
+      const next = queue.write(() => {
+        const now = Date.now()
+        let deadline = Infinity
+        const { cpu, memory } = queue.budget()
+        let usedCpu = 0
+        let usedMemory = 0
+        let exclusive = false
+        const resources = new Set<string>()
+
+        const active = queue.db.query<Job, []>("SELECT * FROM jobs WHERE phase IN ('starting','running')").all()
+        for (const job of active) {
+          const spec = JSON.parse(job.spec) as Spec
+          const until = job.started! + spec.timeoutMs
+          const lease = children.has(job.id) ? undefined : queue.lock(job.id)
+          if (lease) {
+            try {
+              if (job.phase === "starting") {
+                if (job.starts >= 3) {
+                  queue.finish(job.id, {
+                    kind: "failed",
+                    exitCode: 125,
+                    durationMs: 0,
+                    detail: "The supervisor exited three times before starting the command.",
+                  })
+                } else {
+                  queue.db.run("UPDATE jobs SET phase = 'queued', started = NULL, token = NULL WHERE id = ?", [job.id])
+                }
+              } else {
+                if (job.boot === boot && job.pgid && job.birth) killTree(job.pgid, job.birth)
+                queue.finish(job.id, {
+                  kind: "interrupted",
+                  exitCode: 125,
+                  durationMs: Math.max(0, now - job.started!),
+                  detail:
+                    "The supervisor stopped after the start was recorded. Check side effects before submitting again.",
+                })
+              }
+            } finally {
+              lease()
+            }
+            continue
+          }
+          if (until > now) deadline = Math.min(deadline, until)
+          const grant = classes[spec.class]
+          usedCpu += grant.cpu
+          usedMemory += grant.memory
+          exclusive ||= grant.exclusive
+          for (const name of spec.resources) resources.add(name)
+        }
+
+        const queued = queue.db
+          .query<Job, []>("SELECT * FROM jobs WHERE phase = 'queued' ORDER BY submitted, rowid")
+          .all()
+        // An old request acquires priority even against a steady stream of high-priority work.
+        queued.sort((a, b) => {
+          const score = (job: Job) => job.priority + Math.floor((now - job.submitted) / agingMs)
+          return score(b) - score(a)
+        })
+        for (const job of queued) {
+          if (!job.cancelled) continue
+          queue.finish(job.id, { kind: "cancelled", exitCode: 130, durationMs: 0 })
+        }
+        let queuedCount = 0
+        for (const job of queued.filter(job => !job.cancelled)) {
+          queuedCount++
+          const spec = JSON.parse(job.spec) as Spec
+          const grant = classes[spec.class]
+          // Hold the head when blocked so younger small jobs cannot starve it or a measurement.
+          if (
+            exclusive ||
+            (grant.exclusive && usedCpu > 0) ||
+            usedCpu + grant.cpu > cpu ||
+            usedMemory + grant.memory > memory ||
+            spec.resources.some(name => resources.has(name))
+          )
+            break
+          const token = crypto.randomUUID()
+          queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ?, starts = starts + 1 WHERE id = ?", [
+            token,
+            now,
+            job.id,
+          ])
+          const child = spawnInternal(["_job", job.id, token], queue.path)
+          child.unref()
+          children.add(job.id)
+          void child.exited.finally(() => {
+            children.delete(job.id)
+            changed()
+          })
+          usedCpu += grant.cpu
+          usedMemory += grant.memory
+          exclusive ||= grant.exclusive
+          for (const name of spec.resources) resources.add(name)
+          deadline = Math.min(deadline, now + spec.timeoutMs)
+        }
+
+        const mail = queue.db
+          .query<Delivery, []>(
+            `
+          SELECT requests.job, owner, wake, attempts, next, receipt FROM requests
+          JOIN jobs ON jobs.id = requests.job
+          WHERE jobs.phase = 'done' AND requests.wake IS NOT NULL
+            AND requests.delivery = 'pending' AND requests.cancelled = 0
+          ORDER BY next, jobs.submitted LIMIT 1`,
+          )
+          .get()
+        if (mail && !mailing) {
+          if (mail.next <= now) {
+            mailing = true
+            queue.db.run(
+              "UPDATE requests SET attempts = attempts + 1, delivery = 'sending' WHERE job = ? AND owner = ?",
+              [mail.job, mail.owner],
+            )
+            // Start only after the attempt is durably claimed.
+            queueMicrotask(() => {
+              void send(queue, { ...mail, attempts: mail.attempts + 1 }).finally(() => {
+                mailing = false
+                changed()
+              })
+            })
+          } else {
+            deadline = Math.min(deadline, mail.next)
+          }
+        }
+
+        if (!usedCpu && !queuedCount && !mail && !mailing) {
+          queue.db.run("DELETE FROM settings WHERE key = 'runner'")
+          queue.markIdle()
+          unlock()
+          locked = false
+          return null
+        }
+        return deadline
+      })
+      if (next === null) return
+      if (Number.isFinite(next)) timer = setTimeout(changed, Math.max(1, next - Date.now()))
+    }
+  } finally {
+    clearTimeout(timer)
+    watcher.close()
+    if (locked) unlock()
+  }
+}

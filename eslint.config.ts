@@ -25,6 +25,7 @@ export default defineConfig([
       "skills/**/scripts/**/*.ts",
       "!skills/browser-account-check/scripts/**/*.ts",
       "!skills/bot-self-improve/scripts/**/*.ts",
+      "!skills/heavy-job-queue/scripts/**/*.ts",
       // Third-party skill kept byte-identical to upstream (see .prettierignore).
       "skills/extract-taste/**",
     ],
@@ -34,7 +35,7 @@ export default defineConfig([
     ...js.configs.recommended,
   },
   {
-    files: ["bots/**/*.ts", "skills/bot-self-improve/**/*.ts"],
+    files: ["bots/**/*.ts", "skills/bot-self-improve/**/*.ts", "skills/heavy-job-queue/**/*.ts"],
     extends: [tseslint.configs.recommended],
   },
   { files: ["claude/hooks/*.ts"], extends: [tseslint.configs.recommended] },
