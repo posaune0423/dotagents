@@ -55,6 +55,16 @@
 - **ルール**: Claude Codeは`~/.claude/rules/`または`<project>/.claude/rules/`内の`.md`を、`paths:`に一致するファイルを操作すると読み込む。Cursorの`.mdc`は同じ本文の参照先と対象globだけを持つ。Cursorの全セッション向けUser RulesはCustomize → Rulesで管理する。Codexのexecpolicyは`.rules`を使う。
 - **コミット規約**: [commit-style](skills/commit-style/SKILL.md)をコミットやPRタイトルの作成時に読み込む。規約本文を起動時から常駐させる設定は不要。
 
+## タスク分配の流れ
+
+オーナーがBotのHome Chatに依頼すると、Botは話題ごとのTopic tabに振り分けて並列に進めます。
+各Topic tabはプロジェクトのWorkerを起動し、Workerは必要に応じてsubagentに作業を分担します。
+Botは成果物を評価してオーナーまたは依頼元のBotに返します。Bot同士の依頼やWorker同士の連携もあります。
+
+[![Home Chatから並列のTopic tabとWorkerへタスクを振り分け、Botが成果物を評価して返す流れ](./docs/task-flow.png)](./docs/task-flow.png)
+
+[編集用の図(.drawio)](./docs/task-flow.drawio)
+
 ## 外部スキルの管理
 
 ### pstack-orca
