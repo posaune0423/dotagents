@@ -329,9 +329,7 @@ async function main([action, ...args]: string[]) {
                 Number(
                   queue.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'runner'").get()?.value,
                 ) || null,
-              heldFor:
-                queue.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'held'").get()?.value ??
-                null,
+              heldFor: queue.heldFor(),
               jobs: queue.db
                 .query<Job, []>("SELECT * FROM jobs ORDER BY phase = 'done', rowid DESC LIMIT 100")
                 .all()

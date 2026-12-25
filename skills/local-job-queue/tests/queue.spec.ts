@@ -284,6 +284,56 @@ test("critical memory pressure lets one job run at a time until the level drops"
   }
 })
 
+test("status reports no memory hold after the holding runner was killed", async () => {
+  const f = await fixture()
+  try {
+    writeFileSync(f.pressure, "4")
+    const gate = f.gate("active", ["--timeout", "60"])
+    const active = await f.submit(gate.args)
+    const waiting = await f.submit(["--", "/bin/echo", "held"])
+    const held = await f.until(f.snapshot, value => value.heldFor === "memory")
+    process.kill(held.runner!, "SIGKILL")
+    await f.until(
+      () => isLive(held.runner!),
+      live => !live,
+    )
+    expect((await f.snapshot()).heldFor).toBe(null)
+
+    // A new runner sees the same pressure and holds again.
+    await f.output(["recover"])
+    await f.until(f.snapshot, value => value.heldFor === "memory")
+    await gate.release()
+    await f.wait(active.id)
+    expect((await f.wait(waiting.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a running measurement keeps its slots when the budget is lowered", async () => {
+  const f = await fixture()
+  try {
+    const gate = f.gate("measurement")
+    // The slots come from the budget, and the command reports them only after the budget has changed.
+    const command = ["/bin/sh", "-c", 'read -r gate < "$1"; echo "$LOCAL_JOB_QUEUE_SLOTS"', "job", gate.args.at(-1)!]
+    const options = ["--class", "measurement", "--timeout", "60", "--"]
+    const before = await f.submit([...options, ...command])
+    await f.until(
+      () => f.status(before.id),
+      value => value.phase === "running",
+    )
+    await f.output(["configure", "--cpu", "2", "--memory-mib", "2048"])
+    await gate.release()
+    await f.wait(before.id)
+    expect(await f.output(["log", before.id])).toBe("4\n")
+    const after = await f.submit([...options, "/bin/sh", "-c", 'echo "$LOCAL_JOB_QUEUE_SLOTS"'])
+    await f.wait(after.id)
+    expect(await f.output(["log", after.id])).toBe("2\n")
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test("the budget can change while jobs run; they keep their slots and new starts obey it", async () => {
   const f = await fixture()
   try {

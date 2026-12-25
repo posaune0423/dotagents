@@ -172,21 +172,30 @@ const sessionOf = libc.symbols.getsid
 // Tests name a file that holds the level instead of depending on the host.
 const pressureFile = process.env.LOCAL_JOB_QUEUE_PRESSURE_FILE
 
-/** Whether macOS reports critical memory pressure. A failed read or another OS counts as normal. */
-export function memoryIsCritical() {
+// Opened once and apart from libc, because Linux has no sysctlbyname and dlopen would fail there.
+const sysctlbyname = (() => {
+  if (process.platform !== "darwin") return
   try {
-    if (pressureFile) return Number(readFileSync(pressureFile, "utf8")) === 4
-    if (process.platform !== "darwin") return false
-    const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
+    return dlopen("/usr/lib/libSystem.B.dylib", {
       sysctlbyname: {
         args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64],
         returns: FFIType.i32,
       },
-    })
+    }).symbols.sysctlbyname
+  } catch {
+    return
+  }
+})()
+const pressureLevel = Buffer.from("kern.memorystatus_vm_pressure_level\0")
+
+/** Whether macOS reports critical memory pressure. A failed read or another OS counts as normal. */
+export function memoryIsCritical() {
+  try {
+    if (pressureFile) return Number(readFileSync(pressureFile, "utf8")) === 4
+    if (!sysctlbyname) return false
     const level = new Int32Array(1)
     const size = new BigUint64Array([BigInt(level.byteLength)])
-    const name = Buffer.from("kern.memorystatus_vm_pressure_level\0")
-    return symbols.sysctlbyname(ptr(name), ptr(level), ptr(size), null, 0) === 0 && level[0] === 4
+    return sysctlbyname(ptr(pressureLevel), ptr(level), ptr(size), null, 0) === 0 && level[0] === 4
   } catch {
     return false
   }

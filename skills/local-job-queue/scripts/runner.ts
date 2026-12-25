@@ -453,7 +453,11 @@ export async function runQueue(queue: Queue) {
     watcher.close()
     if (locked) {
       locked = false
-      unlock()
+      try {
+        queue.write(() => queue.db.run("DELETE FROM settings WHERE key = 'held'"))
+      } finally {
+        unlock()
+      }
     }
   }
 }
