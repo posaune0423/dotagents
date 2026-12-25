@@ -6,7 +6,8 @@ const passableMs = 20 * 60_000
 
 /**
  * The order in which waiting jobs are offered free capacity.
- * Short jobs go ahead of longer ones until the longer job has waited 20 minutes.
+ * Short jobs go ahead of longer ones until the longer job has waited 20 minutes. After that, no job passes it for
+ * being short. Priority still counts, so a later job with a higher score can go first at any time.
  */
 export function startOrder<T extends Pick<Job, "id" | "priority" | "submitted" | "spec">>(
   waiting: T[],
