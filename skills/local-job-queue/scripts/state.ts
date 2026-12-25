@@ -9,6 +9,8 @@ export const classes = {
   browser: { cpu: 2, memory: 2048, exclusive: false },
   measurement: { cpu: 1, memory: 0, exclusive: true },
 } as const
+/** The longest time a job may run. It bounds how long a measurement waits for running jobs. */
+export const maxTimeoutMs = 45 * 60_000
 export type JobClass = keyof typeof classes
 export type Budget = { cpu: number; memory: number }
 export type Wake = { to: string; from: string; chat?: string; executable: string }

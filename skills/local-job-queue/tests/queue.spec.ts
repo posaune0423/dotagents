@@ -320,6 +320,67 @@ for (const jobClass of ["light", "measurement"]) {
   })
 }
 
+test("a timeout above 45 minutes is accepted, lowered and explained on stderr", async () => {
+  const f = await fixture()
+  try {
+    const limit = (id: string) => {
+      const db = new Database(join(f.state, "queue.sqlite"))
+      const { spec } = db.query<{ spec: string }, [string]>("SELECT spec FROM jobs WHERE id = ?").get(id)!
+      db.close()
+      return (JSON.parse(spec) as { timeoutMs: number }).timeoutMs
+    }
+    for (const jobClass of ["light", "browser", "measurement"]) {
+      const lowered = await f.command(["submit", "--class", jobClass, "--timeout", "7200", "--", "/bin/echo", "long"])
+      expect(lowered.code).toBe(0)
+      expect(lowered.stderr.trim().split("\n")).toHaveLength(1)
+      expect(lowered.stderr).toContain("2700")
+      expect(limit((JSON.parse(lowered.stdout) as Receipt).id)).toBe(2_700_000)
+    }
+    const unchanged = await f.command(["submit", "--timeout", "2700", "--", "/bin/echo", "at the cap"])
+    expect(unchanged.stderr).toBe("")
+    const run = await f.command(["run", "--timeout", "7200", "--", "/bin/sh", "-c", "echo out; exit 7"])
+    expect(run).toMatchObject({ code: 7, stdout: "out\n" })
+    expect(run.stderr).toContain("2700")
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a job queued with a larger limit is capped when it starts and a running job keeps its limit", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["configure", "--cpu", "2", "--memory-mib", "2048"])
+    const running = async (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const [holder, queued] = ["holder", "queued"].map(name => f.gate(name, ["--timeout", "90"]))
+    const holderJob = await f.submit(holder.args)
+    await running(holderJob.id)
+    const queuedJob = await f.submit(queued.args)
+    // Both jobs look as if they had been submitted before the cap existed.
+    const db = new Database(join(f.state, "queue.sqlite"))
+    db.run("UPDATE jobs SET spec = json_set(spec, '$.timeoutMs', 7200000)")
+    const limit = (id: string) =>
+      db
+        .query<
+          { limit: number },
+          [string]
+        >("SELECT json_extract(spec, '$.timeoutMs') AS 'limit' FROM jobs WHERE id = ?")
+        .get(id)!.limit
+    await holder.release()
+    await running(queuedJob.id)
+    expect(limit(holderJob.id)).toBe(7_200_000)
+    expect(limit(queuedJob.id)).toBe(2_700_000)
+    db.close()
+    await queued.release()
+    expect((await f.wait(queuedJob.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test("status reports no memory hold after the holding runner was killed", async () => {
   const f = await fixture()
   try {

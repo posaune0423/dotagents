@@ -10,7 +10,7 @@ import {
   memoryIsCritical,
   spawnInternal,
 } from "./process.ts"
-import { classes, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
+import { classes, maxTimeoutMs, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
 
 const maxAttempts = 3
 const inheritedLeaseCheckMs = 1000
@@ -349,6 +349,8 @@ export async function runQueue(queue: Queue) {
         let endBy: number | undefined
         for (const job of waiting) {
           const spec = JSON.parse(job.spec) as Spec
+          // A job submitted before the cap existed gets it here. A running job keeps its recorded limit.
+          spec.timeoutMs = Math.min(spec.timeoutMs, maxTimeoutMs)
           const grant = classes[spec.class]
           const noCapacity =
             exclusive ||
@@ -374,7 +376,12 @@ export async function runQueue(queue: Queue) {
             break
           }
           const token = crypto.randomUUID()
-          queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ? WHERE id = ?", [token, now, job.id])
+          queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ?, spec = ? WHERE id = ?", [
+            token,
+            now,
+            JSON.stringify(spec),
+            job.id,
+          ])
           starts.push({ id: job.id, token, endBy })
           if (grant.exclusive && !batch.includes(job.id)) {
             // Fix the set now, so measurements submitted later cannot keep other jobs waiting.

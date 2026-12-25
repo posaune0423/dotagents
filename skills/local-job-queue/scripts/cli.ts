@@ -3,7 +3,7 @@ import { openSync, closeSync, realpathSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { baseEnv, cli, fingerprint, spawnInternal } from "./process.ts"
 import { runQueue, supervise } from "./runner.ts"
-import { classes, Queue, type Job, type JobClass, type Result, type Spec, type Wake } from "./state.ts"
+import { classes, maxTimeoutMs, Queue, type Job, type JobClass, type Result, type Spec, type Wake } from "./state.ts"
 
 const help = `local-job-queue submit [options] -- command [args...]
 local-job-queue run [options] -- command [args...]
@@ -17,7 +17,10 @@ local-job-queue launchd-plist
 Options: --class light|browser|measurement, --timeout SECONDS, --priority 0..2,
   --resource NAME, --input KEY=VALUE, --env NAME (repeatable),
   --non-interruptible (requires --timeout), --legacy-exit-75 (run only),
-  --reuse, --wake-dispatch ID, --wake-bot bot:ID --chat ID`
+  --reuse, --wake-dispatch ID, --wake-bot bot:ID --chat ID
+
+A job runs for up to 2700 seconds (45 minutes). A larger --timeout is lowered to 2700.
+Split longer work into several jobs, such as one per test shard or build target.`
 
 const owner = process.env.ORCA_AGENT_SESSION_ID ?? `local:${process.getuid?.()}`
 const workerSession = process.env.ORCA_TERMINAL_HANDLE?.startsWith("structworker_")
@@ -99,6 +102,12 @@ function submit(queue: Queue, args: string[], asynchronous: boolean) {
     wake = { to, from, executable, chat: values.chat }
   }
 
+  const timeoutMs = integer(values.timeout ?? "1200", 1, 86400, "--timeout") * 1000
+  if (timeoutMs > maxTimeoutMs) {
+    console.error(
+      `--timeout ${values.timeout} was lowered to ${maxTimeoutMs / 1000} seconds. Split longer work into several jobs, such as one per test shard or build target.`,
+    )
+  }
   const cwd = realpathSync(process.cwd())
   const spec: Spec = {
     argv: args.slice(separator + 1),
@@ -107,7 +116,7 @@ function submit(queue: Queue, args: string[], asynchronous: boolean) {
     class: values.class as JobClass,
     resources,
     env: Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))),
-    timeoutMs: integer(values.timeout ?? "1200", 1, 86400, "--timeout") * 1000,
+    timeoutMs: Math.min(timeoutMs, maxTimeoutMs),
     nonInterruptible: values["non-interruptible"] || undefined,
   }
   const priority = integer(values.priority, 0, 2, "--priority")
