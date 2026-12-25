@@ -284,6 +284,42 @@ test("critical memory pressure lets one job run at a time until the level drops"
   }
 })
 
+for (const jobClass of ["light", "measurement"]) {
+  test(`short jobs start ahead of a long ${jobClass} job until it has waited 20 minutes`, async () => {
+    const f = await fixture()
+    try {
+      await f.output(["configure", "--cpu", "2", "--memory-mib", "2048"])
+      const running = async (id: string) =>
+        f.until(
+          () => f.status(id),
+          value => value.phase === "running",
+        )
+      const [holder, first, second] = ["holder", "first", "second"].map(name => f.gate(name, ["--timeout", "60"]))
+      const long = f.gate("long", ["--class", jobClass, "--timeout", "600"])
+      await running((await f.submit(holder.args)).id)
+      const longJob = await f.submit(long.args)
+      const firstJob = await f.submit(first.args)
+      const secondJob = await f.submit(second.args)
+      await holder.release()
+      await running(firstJob.id)
+      expect((await f.status(longJob.id)).phase).toBe("queued")
+
+      const db = new Database(join(f.state, "queue.sqlite"))
+      db.run("UPDATE jobs SET submitted = submitted - 1200000 WHERE id = ?", [longJob.id])
+      db.close()
+      await first.release()
+      await running(longJob.id)
+      expect((await f.status(secondJob.id)).phase).toBe("queued")
+      await long.release()
+      await running(secondJob.id)
+      await second.release()
+      await f.wait(secondJob.id)
+    } finally {
+      await f.cleanup()
+    }
+  })
+}
+
 test("status reports no memory hold after the holding runner was killed", async () => {
   const f = await fixture()
   try {
@@ -905,13 +941,13 @@ test("a job waiting only for a named resource steps aside, keeps its turn, and i
         value => value.phase === "running",
       )
     const phases = async (ids: string[]) => Promise.all(ids.map(async id => (await f.status(id)).phase))
-    const port = ["--resource", "port:5184", "--timeout", "20"]
+    const port = ["--resource", "port:5184", "--timeout", "90"]
     const holder = f.gate("holder", port)
     const first = f.gate("first", port)
     // The second job also needs a free resource, which the later job must not take ahead of it.
     const second = f.gate("second", [...port, "--resource", "db"])
-    const third = f.gate("third", ["--resource", "db", "--timeout", "20"])
-    const unrelated = f.gate("unrelated", ["--timeout", "20"])
+    const third = f.gate("third", ["--resource", "db", "--timeout", "90"])
+    const unrelated = f.gate("unrelated", ["--timeout", "90"])
 
     const holderJob = await f.submit(holder.args)
     await running(holderJob.id)
@@ -927,7 +963,7 @@ test("a job waiting only for a named resource steps aside, keeps its turn, and i
     const small = await Promise.all(
       Array.from({ length: 4 }, (_, index) => f.submit(["--", "/bin/echo", String(index)])),
     )
-    const late = f.gate("late", ["--timeout", "20"])
+    const late = f.gate("late", ["--timeout", "90"])
     const lateJob = await f.submit(late.args)
     expect(await phases(waiting)).toEqual(["queued", "queued", "queued"])
     await holder.release()
@@ -995,19 +1031,19 @@ test("jobs that must end before the running ones use the gap ahead of a waiting 
         () => f.status(id),
         value => value.phase === "running",
       )
-    const holder = f.gate("holder", ["--class", "browser", "--timeout", "20"])
+    const holder = f.gate("holder", ["--class", "browser", "--timeout", "200"])
     const measurement = f.gate("measurement", ["--class", "measurement", "--timeout", "20"])
-    const long = f.gate("long", ["--resource", "port:1", "--timeout", "25"])
-    const short = f.gate("short", ["--timeout", "8"])
+    const long = f.gate("long", ["--resource", "port:1", "--timeout", "250"])
+    const short = f.gate("short", ["--timeout", "80"])
     const holderJob = await f.submit(holder.args)
     const { started } = await running(holderJob.id)
     const measurementJob = await f.submit(measurement.args)
     const longJob = await f.submit(long.args)
     // It fits the gap but shares a resource with the earlier long job, so it keeps its place.
-    const behindLong = await f.submit(["--resource", "port:1", "--timeout", "1", "--", "/bin/echo", "behind"])
+    const behindLong = await f.submit(["--resource", "port:1", "--timeout", "61", "--", "/bin/echo", "behind"])
     const shortJob = await f.submit(short.args)
     const gap = await running(shortJob.id)
-    expect(gap.started! + 8_000).toBeLessThanOrEqual(started! + 20_000)
+    expect(gap.started! + 80_000).toBeLessThanOrEqual(started! + 200_000)
     for (const job of [measurementJob, longJob, behindLong]) expect((await f.status(job.id)).phase).toBe("queued")
 
     await holder.release()
@@ -1015,7 +1051,7 @@ test("jobs that must end before the running ones use the gap ahead of a waiting 
     expect((await f.status(measurementJob.id)).phase).toBe("queued")
     await short.release()
     const measured = await running(measurementJob.id)
-    expect(measured.started!).toBeLessThanOrEqual(started! + 20_000)
+    expect(measured.started!).toBeLessThanOrEqual(started! + 200_000)
     const late = await f.submit(["--timeout", "1", "--", "/bin/echo", "late"])
     expect((await f.snapshot()).jobs.filter(job => job.phase === "running").map(job => job.id)).toEqual([
       measurementJob.id,
@@ -1038,10 +1074,10 @@ test("a job waiting for memory holds the line in the gap ahead of a measurement"
         () => f.status(id),
         value => value.phase === "running",
       )
-    const holder = f.gate("holder", ["--class", "browser", "--timeout", "25"])
-    const light = f.gate("light", ["--timeout", "25"])
-    const browser = f.gate("browser", ["--class", "browser", "--timeout", "10"])
-    const small = f.gate("small", ["--timeout", "10"])
+    const holder = f.gate("holder", ["--class", "browser", "--timeout", "250"])
+    const light = f.gate("light", ["--timeout", "250"])
+    const browser = f.gate("browser", ["--class", "browser", "--timeout", "80"])
+    const small = f.gate("small", ["--timeout", "80"])
     for (const gate of [holder, light]) await running((await f.submit(gate.args)).id)
     const measurementJob = await f.submit(["--class", "measurement", "--", "/bin/echo", "measured"])
     const browserJob = await f.submit(browser.args)
@@ -1097,10 +1133,10 @@ test("one drain serves the measurements already waiting, and later ones wait the
       )
       return (await f.snapshot()).jobs.filter(job => job.phase === "running").map(job => job.id)
     }
-    const measure = (name: string) => f.gate(name, ["--class", "measurement", "--timeout", "25"])
-    const holder = f.gate("holder", ["--timeout", "20"])
+    const measure = (name: string) => f.gate(name, ["--class", "measurement", "--timeout", "90"])
+    const holder = f.gate("holder", ["--timeout", "80"])
     const [first, second, later] = ["first", "second", "later"].map(measure)
-    const normal = f.gate("normal", ["--timeout", "25"])
+    const normal = f.gate("normal", ["--timeout", "90"])
     const holderJob = await f.submit(holder.args)
     await running(holderJob.id)
     const firstJob = await f.submit(first.args)

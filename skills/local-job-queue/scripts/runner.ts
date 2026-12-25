@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs"
+import { startOrder } from "./order.ts"
 import {
   birthOf,
   bootId,
@@ -12,7 +13,6 @@ import {
 import { classes, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
 
 const maxAttempts = 3
-const agingMs = 60_000
 const inheritedLeaseCheckMs = 1000
 const memoryCheckMs = 2000
 
@@ -334,18 +334,16 @@ export async function runQueue(queue: Queue) {
         const queued = queue.db
           .query<Job, []>("SELECT * FROM jobs WHERE phase = 'queued' ORDER BY submitted, rowid")
           .all()
-        // Measurements that shared one drain run back to back, before any other job.
         const batch = queue.measurementBatch()
-        // An old request acquires priority even against a steady stream of high-priority work.
-        queued.sort((a, b) => {
-          const score = (job: Job) => job.priority + Math.floor((now - job.submitted) / agingMs)
-          return Number(batch.includes(b.id)) - Number(batch.includes(a.id)) || score(b) - score(a)
-        })
         for (const job of queued) {
           if (!job.cancelled) continue
           queue.finish(job.id, { kind: "cancelled", exitCode: 130, durationMs: 0 })
         }
-        const waiting = queued.filter(job => !job.cancelled)
+        const waiting = startOrder(
+          queued.filter(job => !job.cancelled),
+          batch,
+          now,
+        )
         const queuedCount = waiting.length
         // Set while a measurement waits for running jobs: the latest time it could have to wait for them.
         let endBy: number | undefined
