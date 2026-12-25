@@ -173,6 +173,16 @@ export class Queue {
     this.db.run("INSERT OR REPLACE INTO settings VALUES ('measurements', ?)", [JSON.stringify(ids)])
   }
 
+  /** Why the live runner holds jobs back. A runner that was killed leaves its reason behind, so check the lease. */
+  heldFor() {
+    const unlock = this.lock("runner")
+    if (unlock) {
+      unlock()
+      return null
+    }
+    return this.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'held'").get()?.value ?? null
+  }
+
   finish(id: string, result: Result) {
     this.db.run("UPDATE jobs SET phase = 'done', result = ?, token = NULL WHERE id = ?", [JSON.stringify(result), id])
     this.notify()

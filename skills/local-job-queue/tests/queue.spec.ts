@@ -32,7 +32,12 @@ function startControlled(state: string, body: string, ...args: string[]) {
     queue.close()
   `
   return Bun.spawn([process.execPath, "-e", script, ...args], {
-    env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCAL_JOB_QUEUE_STATE: state },
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      LOCAL_JOB_QUEUE_STATE: state,
+      LOCAL_JOB_QUEUE_PRESSURE_FILE: join(state, "../pressure"),
+    },
     stdout: "ignore",
     stderr: "inherit",
   })
@@ -51,6 +56,9 @@ async function fixture() {
   const tmp = mkdtempSync(join(tmpdir(), "local-job-queue-test-"))
   const cwd = join(tmp, "repo")
   const state = join(tmp, "state")
+  // Tests set the memory pressure level themselves, so the host's real level cannot change their result.
+  const pressure = join(tmp, "pressure")
+  writeFileSync(pressure, "1")
   await Bun.write(join(cwd, "tracked"), "fixture")
   expect(Bun.spawnSync(["git", "init", "-q", cwd]).exitCode).toBe(0)
   expect(Bun.spawnSync(["git", "-C", cwd, "add", "tracked"]).exitCode).toBe(0)
@@ -58,7 +66,13 @@ async function fixture() {
   async function command(args: string[], extra: Record<string, string> = {}, workdir = cwd) {
     const child = Bun.spawn([process.execPath, cli, ...args], {
       cwd: workdir,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, LOCAL_JOB_QUEUE_STATE: state, ...extra },
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+        LOCAL_JOB_QUEUE_STATE: state,
+        LOCAL_JOB_QUEUE_PRESSURE_FILE: pressure,
+        ...extra,
+      },
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -83,7 +97,7 @@ async function fixture() {
     return JSON.parse(await output(["status", id])) as Status
   }
   async function snapshot() {
-    return JSON.parse(await output(["status"])) as { runner: number | null; jobs: Status[] }
+    return JSON.parse(await output(["status"])) as { runner: number | null; heldFor: string | null; jobs: Status[] }
   }
   async function wait(id: string) {
     return JSON.parse(await output(["wait", id])) as Status
@@ -137,7 +151,7 @@ async function fixture() {
     }
     rmSync(tmp, { recursive: true, force: true })
   }
-  return { tmp, cwd, state, command, output, submit, status, snapshot, wait, until, cleanup, gate }
+  return { tmp, cwd, state, pressure, command, output, submit, status, snapshot, wait, until, cleanup, gate }
 }
 
 function isLive(pid: number) {
@@ -221,6 +235,147 @@ test("12 independent submissions leave no waiting processes; memory, CPU and exc
     console.log(
       "observed: 12 submitters exited, 11 queued jobs had zero supervisors, grants 2:2/4:4, one measurement alone, port conflict serialized",
     )
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("critical memory pressure lets one job run at a time until the level drops", async () => {
+  const f = await fixture()
+  try {
+    const gates = ["a", "b", "c"].map(name => f.gate(name, ["--timeout", "60"]))
+    const runningIds = (value: { jobs: Status[] }) =>
+      value.jobs.filter(job => job.phase === "running").map(job => job.id)
+    writeFileSync(f.pressure, "4")
+    const [a, b, c] = [await f.submit(gates[0].args), await f.submit(gates[1].args), await f.submit(gates[2].args)]
+    // With nothing running, one job still starts.
+    await f.until(
+      () => f.status(a.id),
+      value => value.phase === "running",
+    )
+    const held = await f.until(f.snapshot, value => value.heldFor === "memory")
+    expect(runningIds(held)).toEqual([a.id])
+    await gates[0].release()
+    await f.until(
+      () => f.status(b.id),
+      value => value.phase === "running",
+    )
+    expect(runningIds(await f.snapshot())).toEqual([b.id])
+
+    // Nothing else changes in the queue here, so only the runner's own check can notice the drop.
+    writeFileSync(f.pressure, "2")
+    await f.until(
+      () => f.status(c.id),
+      value => value.phase === "running",
+    )
+    expect((await f.snapshot()).heldFor).toBe(null)
+
+    // An unreadable level counts as normal.
+    rmSync(f.pressure)
+    await gates[1].release()
+    await f.wait(b.id)
+    const last = await f.submit(["--", "/bin/echo", "beside c"])
+    expect((await f.wait(last.id)).result?.exitCode).toBe(0)
+    expect(runningIds(await f.snapshot())).toEqual([c.id])
+    await gates[2].release()
+    await f.wait(c.id)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("status reports no memory hold after the holding runner was killed", async () => {
+  const f = await fixture()
+  try {
+    writeFileSync(f.pressure, "4")
+    const gate = f.gate("active", ["--timeout", "60"])
+    const active = await f.submit(gate.args)
+    const waiting = await f.submit(["--", "/bin/echo", "held"])
+    const held = await f.until(f.snapshot, value => value.heldFor === "memory")
+    process.kill(held.runner!, "SIGKILL")
+    await f.until(
+      () => isLive(held.runner!),
+      live => !live,
+    )
+    expect((await f.snapshot()).heldFor).toBe(null)
+
+    // A new runner sees the same pressure and holds again.
+    await f.output(["recover"])
+    await f.until(f.snapshot, value => value.heldFor === "memory")
+    await gate.release()
+    await f.wait(active.id)
+    expect((await f.wait(waiting.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a running measurement keeps its slots when the budget is lowered", async () => {
+  const f = await fixture()
+  try {
+    const gate = f.gate("measurement")
+    // The slots come from the budget, and the command reports them only after the budget has changed.
+    const command = ["/bin/sh", "-c", 'read -r gate < "$1"; echo "$LOCAL_JOB_QUEUE_SLOTS"', "job", gate.args.at(-1)!]
+    const options = ["--class", "measurement", "--timeout", "60", "--"]
+    const before = await f.submit([...options, ...command])
+    await f.until(
+      () => f.status(before.id),
+      value => value.phase === "running",
+    )
+    await f.output(["configure", "--cpu", "2", "--memory-mib", "2048"])
+    await gate.release()
+    await f.wait(before.id)
+    expect(await f.output(["log", before.id])).toBe("4\n")
+    const after = await f.submit([...options, "/bin/sh", "-c", 'echo "$LOCAL_JOB_QUEUE_SLOTS"'])
+    await f.wait(after.id)
+    expect(await f.output(["log", after.id])).toBe("2\n")
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("the budget can change while jobs run; they keep their slots and new starts obey it", async () => {
+  const f = await fixture()
+  try {
+    const running = async (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const [a, b, c, d] = ["a", "b", "c", "d"].map(name => f.gate(name, ["--timeout", "60"]))
+    const jobA = await f.submit(a.args)
+    const jobB = await f.submit(b.args)
+    await running(jobA.id)
+    await running(jobB.id)
+    const jobC = await f.submit(c.args)
+    const jobD = await f.submit(d.args)
+    await f.output(["configure", "--cpu", "2", "--memory-mib", "2048"])
+    expect((await f.status(jobA.id)).phase).toBe("running")
+    await a.release()
+    await f.wait(jobA.id)
+    // One light job still fills the new budget of two slots.
+    expect((await f.status(jobC.id)).phase).toBe("queued")
+    await b.release()
+    await running(jobC.id)
+    expect(await f.output(["log", jobB.id])).toBe("2:2\nb\n")
+    expect((await f.status(jobD.id)).phase).toBe("queued")
+    // Raising it takes effect without waiting for another queue event.
+    await f.output(["configure", "--cpu", "4", "--memory-mib", "4096"])
+    await running(jobD.id)
+
+    const tooSmall = await f.command(["configure", "--cpu", "2", "--memory-mib", "1024"])
+    expect(tooSmall.stderr).toContain("--memory-mib must be an integer between 2048")
+    const db = new Database(join(f.state, "queue.sqlite"))
+    db.run("INSERT INTO settings VALUES ('launchd', '1')")
+    const startMode = await f.command(["configure", "--cpu", "4", "--memory-mib", "4096"])
+    db.run("DELETE FROM settings WHERE key = 'launchd'")
+    db.close()
+    expect(startMode.code).toBe(1)
+    expect(startMode.stderr).toContain("--launchd")
+    await c.release()
+    await d.release()
+    await f.wait(jobC.id)
+    await f.wait(jobD.id)
   } finally {
     await f.cleanup()
   }
@@ -997,6 +1152,7 @@ test("the documented command replaces a live runner without losing or repeating 
           HOME: process.env.HOME,
           PATH: `${join(import.meta.dir, "../bin")}:${process.env.PATH}`,
           LOCAL_JOB_QUEUE_STATE: state,
+          LOCAL_JOB_QUEUE_PRESSURE_FILE: f.pressure,
         },
       })
     const unreadable = run("not-an-absolute-path")
