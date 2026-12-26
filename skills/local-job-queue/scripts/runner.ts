@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs"
+import { batteryStage, hasCharged, notifyBattery, readPower, stageWithoutReading, type Power } from "./battery.ts"
 import { startOrder } from "./order.ts"
 import {
   birthOf,
@@ -25,7 +26,9 @@ import {
 
 const maxAttempts = 3
 const inheritedLeaseCheckMs = 1000
-const memoryCheckMs = 2000
+const heldCheckMs = 2000
+// Finds a low battery while a long job runs and nothing else wakes the runner.
+const batteryCheckMs = 60_000
 // Measured on a 48GB Mac in 2026-12. Single browser runs left at most 0.2GB allocated, and the driver held 7.8GB after
 // quiet hours. Under parallel browser jobs it grew from 75GB to 157GB in 30 minutes, and at about 400GB macOS killed
 // WindowServer. Closing at 60GB is above the physical memory and below every value seen while it grew.
@@ -42,6 +45,16 @@ function gpuMemoryIsHigh(queue: Queue) {
   const high = closed ? bytes >= gpuReopenBytes : bytes > gpuCloseBytes
   queue.setGpuGateClosed(high)
   return high
+}
+
+/** Saves the stage of this reading. Returns the charge when the owner must be told about a new stage. */
+function updateBattery(queue: Queue, power: Power) {
+  const stage = batteryStage(power)
+  queue.setBatteryStage("battery-gate", stage)
+  const notified = hasCharged(power) ? undefined : queue.batteryStage("battery-notified")
+  const entered = stage !== undefined && stage !== notified && notified !== "critical"
+  queue.setBatteryStage("battery-notified", entered ? stage : notified)
+  return entered && power.onBattery ? power.percent : undefined
 }
 
 /** `endBy` is the latest allowed end of a job admitted ahead of a waiting measurement. */
@@ -268,6 +281,7 @@ export async function runQueue(queue: Queue) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let wake: (() => void) | undefined
   let pending = true
+  let powerReadAt = performance.now()
   function changed() {
     pending = true
     wake?.()
@@ -298,9 +312,15 @@ export async function runQueue(queue: Queue) {
       wake = undefined
       clearTimeout(timer)
       const starts: { id: string; token: string; endBy?: number }[] = []
+      let lowCharge: number | undefined
+      // Read before the transaction, so that a slow pmset does not hold the database.
+      const power = readPower()
+      if (power) powerReadAt = performance.now()
       const next = queue.write(() => {
         const now = Date.now()
-        let deadline = Infinity
+        let deadline = now + batteryCheckMs
+        if (power) lowCharge = updateBattery(queue, power)
+        const battery = stageWithoutReading(queue.batteryStage("battery-gate"), performance.now() - powerReadAt)
         let heldFor: HeldFor | undefined
         const { cpu, memory } = queue.budget()
         let usedCpu = 0
@@ -397,14 +417,16 @@ export async function runQueue(queue: Queue) {
             for (const name of spec.resources) resources.add(name)
             continue
           }
-          // One job may still run, so the queue always advances.
-          if (usedCpu > 0) {
-            if (memoryIsCritical()) heldFor = "memory"
+          if (battery === "critical") heldFor = "battery"
+          // In every other case one job may still run, so the queue always advances.
+          else if (usedCpu > 0) {
+            if (battery) heldFor = "battery"
+            else if (memoryIsCritical()) heldFor = "memory"
             else if (gpuMemoryIsHigh(queue)) heldFor = "gpu-memory"
-            if (heldFor) {
-              deadline = Math.min(deadline, now + memoryCheckMs)
-              break
-            }
+          }
+          if (heldFor) {
+            deadline = Math.min(deadline, now + heldCheckMs)
+            break
           }
           const token = crypto.randomUUID()
           queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ?, spec = ? WHERE id = ?", [
@@ -469,6 +491,8 @@ export async function runQueue(queue: Queue) {
         }
         return deadline
       })
+      // The stage is saved by now, so a runner that dies here loses the notification instead of repeating it.
+      if (lowCharge !== undefined) notifyBattery(lowCharge)
       if (next === null) return
       // The supervisor uses a separate connection and needs the committed token.
       // If the runner exits first, recovery can requeue this unleased reservation.

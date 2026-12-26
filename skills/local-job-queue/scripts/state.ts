@@ -3,6 +3,7 @@ import { dlopen, FFIType } from "bun:ffi"
 import { closeSync, constants, lstatSync, mkdirSync, openSync, rmSync, watch, writeSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
+import type { BatteryStage } from "./battery.ts"
 
 export const classes = {
   light: { cpu: 2, memory: 1024, exclusive: false },
@@ -15,8 +16,8 @@ export type JobClass = keyof typeof classes
 export type Budget = { cpu: number; memory: number }
 export type Wake = { to: string; from: string; chat?: string; executable: string }
 
-/** Critical memory pressure reported by macOS, or too much system memory allocated by the GPU driver. */
-export type HeldFor = "memory" | "gpu-memory"
+/** Critical memory pressure reported by macOS, too much system memory allocated by the GPU driver, or a low battery. */
+export type HeldFor = "memory" | "gpu-memory" | "battery"
 
 export type Spec = {
   argv: string[]
@@ -196,6 +197,20 @@ export class Queue {
   setGpuGateClosed(closed: boolean) {
     if (closed) this.db.run("INSERT OR REPLACE INTO settings VALUES ('gpu-gate', 'closed')")
     else this.db.run("DELETE FROM settings WHERE key = 'gpu-gate'")
+  }
+
+  /**
+   * `battery-gate` is the stage of the last successful read and `battery-notified` the last stage the owner was told.
+   * They are kept in the database so that the next runner neither opens the gate nor repeats a notification.
+   */
+  batteryStage(key: "battery-gate" | "battery-notified") {
+    return this.db.query<{ value: BatteryStage }, [string]>("SELECT value FROM settings WHERE key = ?").get(key)?.value
+  }
+
+  setBatteryStage(key: "battery-gate" | "battery-notified", stage: BatteryStage | undefined) {
+    if (stage === this.batteryStage(key)) return
+    if (stage) this.db.run("INSERT OR REPLACE INTO settings VALUES (?, ?)", [key, stage])
+    else this.db.run("DELETE FROM settings WHERE key = ?", [key])
   }
 
   finish(id: string, result: Result) {
