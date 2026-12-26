@@ -201,6 +201,46 @@ export function memoryIsCritical() {
   }
 }
 
+/** Calls `read` at most once per interval and returns its last result, even a failed one, in between. */
+export function limitRate<T>(read: () => T, intervalMs: number, now = () => performance.now()) {
+  let last: { at: number; value: T } | undefined
+  return () => {
+    if (!last || now() - last.at >= intervalMs) last = { at: now(), value: read() }
+    return last.value
+  }
+}
+
+// Tests name a file that holds the ioreg output instead of depending on the host.
+const gpuFile = process.env.LOCAL_JOB_QUEUE_GPU_FILE
+// One read takes about 17 ms. At the fastest growth measured, the allocation rises by about 0.5GB in this time.
+const gpuReadMs = 10_000
+// The queue's write transaction is open during the read, so a stuck ioreg must not hold it for long.
+const gpuReadTimeoutMs = 1000
+
+function readGpuAllocation() {
+  try {
+    let text: string
+    if (gpuFile) {
+      text = readFileSync(gpuFile, "utf8")
+    } else {
+      if (process.platform !== "darwin") return
+      const result = Bun.spawnSync(["/usr/sbin/ioreg", "-r", "-c", "IOAccelerator", "-d", "1"], {
+        timeout: gpuReadTimeoutMs,
+        killSignal: "SIGKILL",
+      })
+      if (result.exitCode !== 0) return
+      text = result.stdout.toString()
+    }
+    const bytes = /"Alloc system memory"=(\d+)/.exec(text)?.[1]
+    return bytes === undefined ? undefined : Number(bytes)
+  } catch {
+    return
+  }
+}
+
+/** Bytes of system memory the GPU driver has allocated, or undefined when that cannot be read. */
+export const gpuAllocation = gpuFile ? readGpuAllocation : limitRate(readGpuAllocation, gpuReadMs)
+
 export function spawnInternal(args: string[], state: string) {
   return Bun.spawn([process.execPath, cli, ...args], {
     cwd: "/",
@@ -208,6 +248,7 @@ export function spawnInternal(args: string[], state: string) {
       ...baseEnv,
       LOCAL_JOB_QUEUE_STATE: state,
       ...(pressureFile && { LOCAL_JOB_QUEUE_PRESSURE_FILE: pressureFile }),
+      ...(gpuFile && { LOCAL_JOB_QUEUE_GPU_FILE: gpuFile }),
     },
     stdin: "ignore",
     stdout: "ignore",

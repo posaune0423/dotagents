@@ -235,6 +235,20 @@ just verify-global
 just verify-project /path/to/your-project
 ```
 
+## 通信が切れたときの再試行(Claude Code)
+
+`claude/settings.template.json`の`env`にある次の4つを、使っている各プロファイルの`settings.json`へ追加すると、通信が切れてもターンが終わらず、復旧後に自動で続きます。起動中のセッションにも反映されます。設定前に止まったターンは再開しません。
+
+| 変数                                                 | 値       | 役割                                                                                                      |
+| ---------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_RETRY_WATCHDOG`                         | `1`      | `CLAUDE_CODE_MAX_RETRIES`の上限15回を外す                                                                 |
+| `CLAUDE_CODE_MAX_RETRIES`                            | `1000`   | 既定の10回は約3分で尽きる。間隔は最長約40秒なので、1000回で約10時間待てる                                 |
+| `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`             | `180000` | 混雑(429 / 529)の待機を、watchdogなしの既定と同程度の3分に抑える                                          |
+| `CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS` | `60000`  | リセットまで1分を超える利用上限では、これまでどおりすぐに止める。未設定だとリセットまでターンが開いたまま |
+
+接続できない間もターンは開いたままですが、リクエストがAPIに届かないためトークンは使いません。待つのをやめるときはチャットを中断します。5xxやタイムアウトなど、接続以外の一時的なエラーも同じ回数まで再試行します。
+仕様は[Tune retry behavior](https://code.claude.com/docs/en/errors#tune-retry-behavior)を参照してください。
+
 ## Hook（Claude Code / Codex）
 
 `claude/hooks/`に置き、`just link-global`で`~/.claude/hooks`にsymlinkします。登録は
