@@ -52,7 +52,7 @@
 - **Subagent**: 形式がツールごとに異なる(Claude Codeは`claude/agents/*.md`、Codexは`codex/agents/*.toml`)ため`~/.agents`では共有せず、それぞれのhome標準パスへlinkする
 - **プロジェクト固有のsubagent**: 必要な場合は`<project>/.claude/agents/`に直接置く(`<project>/.agents`経由では配布しない)
 - **Hook**: hook scriptは`claude/hooks/`と`codex/hooks/`でGit管理し、`just link-global`で`~/.claude/hooks`と`~/.codex/hooks`へsymlinkする。hookの登録先(`~/.claude/settings.json`の`hooks`、`codex/hooks.json`)は起動側の設定なので、Claude側はhome固有設定として扱う
-- **ルール**: Claude Codeは`~/.claude/rules/`または`<project>/.claude/rules/`内の`.md`を、`paths:`に一致するファイルを操作すると読み込む。Cursorの`.mdc`は同じ本文の参照先と対象globだけを持つ。Cursorの全セッション向けUser RulesはCustomize → Rulesで管理する。Codexのexecpolicyは`.rules`を使う。
+- **ルール**: Claude Codeは`~/.claude/rules/`または`<project>/.claude/rules/`内の`.md`を読み込む。`paths:`のないルールはセッション開始時に読み込む。`paths:`のあるルールは対象ファイルの読み取りやEdit、Writeで読み込む。Cursorの`.mdc`は同じ本文の参照先と対象globだけを持つ。Cursorの全セッション向けUser RulesはCustomize → Rulesで管理する。Codexのexecpolicyは`.rules`を使う。
 - **コミット規約**: [commit-style](skills/commit-style/SKILL.md)をコミットやPRタイトルの作成時に読み込む。規約本文を起動時から常駐させる設定は不要。
 
 ## タスク分配の流れ
@@ -151,7 +151,7 @@ just link-global
 
 Codexの`git-safety.rules`は、`~/.codex/rules`から`~/.agents/rules`を参照するリンクで読み込まれます。このリンクは`just link-global`の管理対象外です。`~/.codex/rules`を実ディレクトリとして運用している場合は、その中に`rules/git-safety.rules`をコピーしてCodexを再起動します。
 
-プロジェクト単位で使う場合は、`rules/rust.md`、`rules/typescript.md`、`rules/three.md`を`<project>/.claude/rules/`に、`skills/commit-style/SKILL.md`を`<project>/.claude/skills/commit-style/`に実ファイルとしてコピーします。`just link-project`が取り込むルールはプロジェクト外へのリンクです。Claude Codeは外部リンクからは`paths:`のないルールだけを承認後に読み込みます。[Claude Code のルール共有仕様](https://code.claude.com/docs/en/memory#share-rules-across-projects-with-symlinks)
+プロジェクト単位で使う場合は、`rules/rust.md`、`rules/typescript.md`、`rules/three.md`を`<project>/.claude/rules/`に、`skills/commit-style/SKILL.md`を`<project>/.claude/skills/commit-style/`に実ファイルとしてコピーします。`typescript.md`は、シェルで`.ts`や`.tsx`に書き込む場合にも最初の書き込みに間に合うよう、セッション開始時に読み込みます。`just link-project`が取り込むルールはプロジェクト外へのリンクです。Claude Codeは外部リンクからは`paths:`のないルールだけを承認後に読み込みます。[Claude Code のルール共有仕様](https://code.claude.com/docs/en/memory#share-rules-across-projects-with-symlinks)
 
 - **Codex固有**(`~/.codex/commands`を削除し、`~/.codex/prompts`を`~/.agents/commands`にsymlink):
 
