@@ -57,6 +57,14 @@ test("a job with a higher priority goes ahead of measurements that have waited l
   expect(order(21 * minute)).toBe("m1 m2 same urgent urgent2")
 })
 
+test("an urgent job does not wait behind a job with the same resource that a measurement holds back", () => {
+  const waiting = [measurement("m", 0), job("held", minute, 2100, ["port:1"])]
+  const urgent = { ...job("urgent", 5 * minute, 2100, ["port:1"]), priority: 2 }
+  expect(ids(startOrder([...waiting, urgent], [], 10 * minute))).toBe("urgent m held")
+  // Without a measurement in the way, the earlier job keeps its turn.
+  expect(ids(startOrder([waiting[1], urgent], [], 10 * minute))).toBe("held urgent")
+})
+
 test("a job does not pass a measurement of the same or a higher priority", () => {
   const waiting = [
     { ...measurement("m", 0), priority: 1 },

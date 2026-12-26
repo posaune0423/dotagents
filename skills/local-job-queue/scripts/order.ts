@@ -10,14 +10,18 @@ type Waiting = Pick<Job, "id" | "priority" | "submitted" | "spec">
  * Moves each job ahead of the waiting measurements that have a lower priority, so that the drain for them does not
  * hold it back. This compares the submitted priorities, because a score lets a measurement catch up by waiting two
  * minutes. A measurement that has waited 20 minutes is not passed, so urgent jobs cannot put it off forever.
+ * The job also passes what waits behind the measurement, even when they share a resource. Otherwise it would wait for
+ * a job that the measurement holds back.
  */
 function passMeasurements<T extends Waiting>(order: T[], now: number) {
+  const measurements = new Set(order.filter(job => (JSON.parse(job.spec) as Spec).class === "measurement"))
+  if (measurements.size === 0) return order
   const result: T[] = []
   for (const job of order) {
     let position = result.length
     for (let index = result.length - 1; index >= 0; index--) {
       const ahead = result[index]
-      if ((JSON.parse(ahead.spec) as Spec).class !== "measurement") continue
+      if (!measurements.has(ahead)) continue
       if (ahead.priority >= job.priority || now - ahead.submitted >= passableMs) break
       position = index
     }
