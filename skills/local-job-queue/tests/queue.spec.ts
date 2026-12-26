@@ -584,11 +584,10 @@ test("each battery stage is notified once across runners until the power is conn
     f.setBattery(8, "AC")
     await f.wait(waiting.id)
     await f.until(f.snapshot, value => value.runner === null)
-    // Going straight below 10% needs one notification, not two.
     f.setBattery(7)
     const again = await f.submit(["--", "/bin/echo", "again"])
     await f.until(f.notices, value => value.length > 2)
-    f.setBattery(12)
+    f.setBattery(10)
     await f.wait(again.id)
     await f.until(f.snapshot, value => value.runner === null)
     // The power was connected while no runner was alive to see it. Only charging explains the higher value.
@@ -598,6 +597,47 @@ test("each battery stage is notified once across runners until the power is conn
     await runOnce()
     await f.until(f.notices, value => value.length > 3)
     expect(await f.notices()).toEqual(["29", "9", "7", "29"])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a battery hold is reported while the running jobs fill the capacity", async () => {
+  const f = await fixture()
+  try {
+    const gates = ["a", "b"].map(name => f.gate(name, ["--timeout", "60"]))
+    const jobs = [await f.submit(gates[0].args), await f.submit(gates[1].args)]
+    await f.until(f.snapshot, value => runningIds(value).length === 2)
+    f.setBattery(29)
+    jobs.push(await f.submit(["--", "/bin/echo", "waiting"]))
+    const held = await f.until(f.snapshot, value => value.heldFor === "battery")
+    expect(runningIds(held)).toHaveLength(2)
+    for (const gate of gates) await gate.release()
+    for (const job of jobs) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a new runner continues the 10 minutes after which an unreadable battery stops blocking the queue", async () => {
+  const f = await fixture()
+  try {
+    f.setBattery(9)
+    const jobs = [await f.submit(["--", "/bin/echo", "1"]), await f.submit(["--", "/bin/echo", "2"])]
+    const held = await f.until(f.snapshot, value => value.heldFor === "battery")
+    process.kill(held.runner!, "SIGKILL")
+    await f.until(
+      () => isLive(held.runner!),
+      live => !live,
+    )
+    rmSync(f.battery)
+    const db = openDatabase(f.state)
+    db.run(
+      "UPDATE settings SET value = json_set(value, '$.readAt', json_extract(value, '$.readAt') - 600000) WHERE key = 'battery'",
+    )
+    db.close()
+    await f.output(["recover"])
+    for (const job of jobs) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
   } finally {
     await f.cleanup()
   }

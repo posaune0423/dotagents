@@ -1,5 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs"
-import { batteryStage, hasCharged, notifyBattery, readPower, stageWithoutReading, type Power } from "./battery.ts"
+import { batteryHold, notifyBattery, readPower, updateBattery } from "./battery.ts"
 import { startOrder } from "./order.ts"
 import {
   birthOf,
@@ -45,16 +45,6 @@ function gpuMemoryIsHigh(queue: Queue) {
   const high = closed ? bytes >= gpuReopenBytes : bytes > gpuCloseBytes
   queue.setGpuGateClosed(high)
   return high
-}
-
-/** Saves the stage of this reading. Returns the charge when the owner must be told about a new stage. */
-function updateBattery(queue: Queue, power: Power) {
-  const stage = batteryStage(power)
-  queue.setBatteryStage("battery-gate", stage)
-  const notified = hasCharged(power) ? undefined : queue.batteryStage("battery-notified")
-  const entered = stage !== undefined && stage !== notified && notified !== "critical"
-  queue.setBatteryStage("battery-notified", entered ? stage : notified)
-  return entered && power.onBattery ? power.percent : undefined
 }
 
 /** `endBy` is the latest allowed end of a job admitted ahead of a waiting measurement. */
@@ -281,7 +271,6 @@ export async function runQueue(queue: Queue) {
   let timer: ReturnType<typeof setTimeout> | undefined
   let wake: (() => void) | undefined
   let pending = true
-  let powerReadAt = performance.now()
   function changed() {
     pending = true
     wake?.()
@@ -315,12 +304,14 @@ export async function runQueue(queue: Queue) {
       let lowCharge: number | undefined
       // Read before the transaction, so that a slow pmset does not hold the database.
       const power = readPower()
-      if (power) powerReadAt = performance.now()
       const next = queue.write(() => {
         const now = Date.now()
         let deadline = now + batteryCheckMs
-        if (power) lowCharge = updateBattery(queue, power)
-        const battery = stageWithoutReading(queue.batteryStage("battery-gate"), performance.now() - powerReadAt)
+        const last = queue.batteryRecord()
+        const { record, notify } = updateBattery(last, power, now)
+        if (!Bun.deepEquals(record, last)) queue.setBatteryRecord(record)
+        lowCharge = notify
+        const battery = batteryHold(record, now)
         let heldFor: HeldFor | undefined
         const { cpu, memory } = queue.budget()
         let usedCpu = 0
@@ -396,6 +387,12 @@ export async function runQueue(queue: Queue) {
         // Set while a measurement waits for running jobs: the latest time it could have to wait for them.
         let endBy: number | undefined
         for (const job of waiting) {
+          // Below 10% nothing starts. Below 30% one job may still run.
+          if (battery === "critical" || (battery && usedCpu > 0)) {
+            heldFor = "battery"
+            deadline = Math.min(deadline, now + heldCheckMs)
+            break
+          }
           const spec = JSON.parse(job.spec) as Spec
           // A job submitted before the cap existed gets it here. A running job keeps its recorded limit.
           spec.timeoutMs = Math.min(spec.timeoutMs, maxTimeoutMs)
@@ -417,16 +414,14 @@ export async function runQueue(queue: Queue) {
             for (const name of spec.resources) resources.add(name)
             continue
           }
-          if (battery === "critical") heldFor = "battery"
-          // In every other case one job may still run, so the queue always advances.
-          else if (usedCpu > 0) {
-            if (battery) heldFor = "battery"
-            else if (memoryIsCritical()) heldFor = "memory"
+          // One job may still run, so the queue always advances.
+          if (usedCpu > 0) {
+            if (memoryIsCritical()) heldFor = "memory"
             else if (gpuMemoryIsHigh(queue)) heldFor = "gpu-memory"
-          }
-          if (heldFor) {
-            deadline = Math.min(deadline, now + heldCheckMs)
-            break
+            if (heldFor) {
+              deadline = Math.min(deadline, now + heldCheckMs)
+              break
+            }
           }
           const token = crypto.randomUUID()
           queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ?, spec = ? WHERE id = ?", [
@@ -491,7 +486,7 @@ export async function runQueue(queue: Queue) {
         }
         return deadline
       })
-      // The stage is saved by now, so a runner that dies here loses the notification instead of repeating it.
+      // The record is saved by now, so a runner that dies here loses the notification instead of repeating it.
       if (lowCharge !== undefined) notifyBattery(lowCharge)
       if (next === null) return
       // The supervisor uses a separate connection and needs the committed token.

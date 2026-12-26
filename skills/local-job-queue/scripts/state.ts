@@ -3,7 +3,7 @@ import { dlopen, FFIType } from "bun:ffi"
 import { closeSync, constants, lstatSync, mkdirSync, openSync, rmSync, watch, writeSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import type { BatteryStage } from "./battery.ts"
+import type { BatteryRecord } from "./battery.ts"
 
 export const classes = {
   light: { cpu: 2, memory: 1024, exclusive: false },
@@ -199,18 +199,14 @@ export class Queue {
     else this.db.run("DELETE FROM settings WHERE key = 'gpu-gate'")
   }
 
-  /**
-   * `battery-gate` is the stage of the last successful read and `battery-notified` the last stage the owner was told.
-   * They are kept in the database so that the next runner neither opens the gate nor repeats a notification.
-   */
-  batteryStage(key: "battery-gate" | "battery-notified") {
-    return this.db.query<{ value: BatteryStage }, [string]>("SELECT value FROM settings WHERE key = ?").get(key)?.value
+  batteryRecord() {
+    const row = this.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'battery'").get()
+    return row ? (JSON.parse(row.value) as BatteryRecord) : undefined
   }
 
-  setBatteryStage(key: "battery-gate" | "battery-notified", stage: BatteryStage | undefined) {
-    if (stage === this.batteryStage(key)) return
-    if (stage) this.db.run("INSERT OR REPLACE INTO settings VALUES (?, ?)", [key, stage])
-    else this.db.run("DELETE FROM settings WHERE key = ?", [key])
+  setBatteryRecord(record: BatteryRecord | undefined) {
+    if (record) this.db.run("INSERT OR REPLACE INTO settings VALUES ('battery', ?)", [JSON.stringify(record)])
+    else this.db.run("DELETE FROM settings WHERE key = 'battery'")
   }
 
   finish(id: string, result: Result) {

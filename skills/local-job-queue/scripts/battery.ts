@@ -7,6 +7,8 @@ export type BatteryStage = "low" | "critical"
 
 const lowPercent = 30
 const criticalPercent = 10
+// The estimate can rise by a little on battery.
+const chargedPercent = 5
 // A critical stage starts no job, so a read that never succeeds again must not keep it for ever.
 const criticalWithoutReadingMs = 10 * 60_000
 
@@ -24,15 +26,41 @@ export function batteryStage(power: Power): BatteryStage | undefined {
   return power.percent < criticalPercent ? "critical" : "low"
 }
 
-/** The stage to use while the battery cannot be read. `unreadMs` is the time since the last successful read. */
-export function stageWithoutReading(last: BatteryStage | undefined, unreadMs: number) {
-  return last === "critical" && unreadMs >= criticalWithoutReadingMs ? "low" : last
+/** What the next runner must know to keep the gate as it is and not to repeat a notification. */
+export type BatteryRecord = {
+  /** The stage of the last successful read, and the minute of that read. */
+  stage?: BatteryStage
+  readAt: number
+  /** The last stage the owner was told about, and the lowest charge read since. */
+  notified?: { stage: BatteryStage; lowest: number }
 }
 
-/** Whether the power must have been connected since a notification, even if no runner was alive to see it. */
-export function hasCharged(power: Power) {
-  // The estimate can rise by a little on battery, but not from below 30% to 40%.
-  return !power.onBattery || power.percent >= lowPercent + 10
+/** Applies a reading. `notify` is the charge to show when the owner must be told about a new stage. */
+export function updateBattery(
+  last: BatteryRecord | undefined,
+  power: Power | undefined,
+  now: number,
+): { record?: BatteryRecord; notify?: number } {
+  if (!power) return { record: last }
+  if (!power.onBattery) return {}
+  const { percent } = power
+  const stage = batteryStage(power)
+  // The power can be connected while the queue is empty and no runner sees it. Only charging explains such a rise.
+  const told = last?.notified && percent < last.notified.lowest + chargedPercent ? last.notified : undefined
+  const entered = stage !== undefined && stage !== told?.stage && told?.stage !== "critical"
+  const notified = entered
+    ? { stage, lowest: percent }
+    : told && { stage: told.stage, lowest: Math.min(told.lowest, percent) }
+  if (!stage && !notified) return {}
+  // Whole minutes, so that an unchanged battery is saved at most once a minute.
+  const record = { stage, readAt: Math.floor(now / 60_000) * 60_000, notified }
+  return entered ? { record, notify: percent } : { record }
+}
+
+/** The stage that limits the starts now. Without a new reading it is the last one. */
+export function batteryHold(record: BatteryRecord | undefined, now: number) {
+  if (record?.stage === "critical" && now - record.readAt >= criticalWithoutReadingMs) return "low"
+  return record?.stage
 }
 
 // Tests name a file that holds the pmset output instead of depending on the host.
