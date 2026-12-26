@@ -14,7 +14,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { birthOf, bootId } from "../scripts/process.ts"
+import { birthOf, bootId, limitRate } from "../scripts/process.ts"
 
 const cli = join(import.meta.dir, "../scripts/cli.ts")
 
@@ -37,6 +37,7 @@ function startControlled(state: string, body: string, ...args: string[]) {
       HOME: process.env.HOME,
       LOCAL_JOB_QUEUE_STATE: state,
       LOCAL_JOB_QUEUE_PRESSURE_FILE: join(state, "../pressure"),
+      LOCAL_JOB_QUEUE_GPU_FILE: join(state, "../gpu"),
     },
     stdout: "ignore",
     stderr: "inherit",
@@ -56,9 +57,14 @@ async function fixture() {
   const tmp = mkdtempSync(join(tmpdir(), "local-job-queue-test-"))
   const cwd = join(tmp, "repo")
   const state = join(tmp, "state")
-  // Tests set the memory pressure level themselves, so the host's real level cannot change their result.
+  // Tests set the memory pressure level and the GPU allocation themselves, so the host cannot change their result.
   const pressure = join(tmp, "pressure")
   writeFileSync(pressure, "1")
+  const gpu = join(tmp, "gpu")
+  /** Writes what ioreg would print for this allocation. */
+  const setGpu = (gb: number) =>
+    writeFileSync(gpu, `"PerformanceStatistics" = {"Alloc system memory"=${gb * 1e9},"In use system memory"=1}`)
+  setGpu(1)
   await Bun.write(join(cwd, "tracked"), "fixture")
   expect(Bun.spawnSync(["git", "init", "-q", cwd]).exitCode).toBe(0)
   expect(Bun.spawnSync(["git", "-C", cwd, "add", "tracked"]).exitCode).toBe(0)
@@ -71,6 +77,7 @@ async function fixture() {
         HOME: process.env.HOME,
         LOCAL_JOB_QUEUE_STATE: state,
         LOCAL_JOB_QUEUE_PRESSURE_FILE: pressure,
+        LOCAL_JOB_QUEUE_GPU_FILE: gpu,
         ...extra,
       },
       stdout: "pipe",
@@ -151,7 +158,23 @@ async function fixture() {
     }
     rmSync(tmp, { recursive: true, force: true })
   }
-  return { tmp, cwd, state, pressure, command, output, submit, status, snapshot, wait, until, cleanup, gate }
+  return {
+    tmp,
+    cwd,
+    state,
+    pressure,
+    gpu,
+    setGpu,
+    command,
+    output,
+    submit,
+    status,
+    snapshot,
+    wait,
+    until,
+    cleanup,
+    gate,
+  }
 }
 
 function isLive(pid: number) {
@@ -160,6 +183,8 @@ function isLive(pid: number) {
     .trim()
   return status !== "" && !status.startsWith("Z")
 }
+
+const runningIds = (value: { jobs: Status[] }) => value.jobs.filter(job => job.phase === "running").map(job => job.id)
 
 test("12 independent submissions leave no waiting processes; memory, CPU and exclusivity are enforced", async () => {
   const f = await fixture()
@@ -244,8 +269,6 @@ test("critical memory pressure lets one job run at a time until the level drops"
   const f = await fixture()
   try {
     const gates = ["a", "b", "c"].map(name => f.gate(name, ["--timeout", "60"]))
-    const runningIds = (value: { jobs: Status[] }) =>
-      value.jobs.filter(job => job.phase === "running").map(job => job.id)
     writeFileSync(f.pressure, "4")
     const [a, b, c] = [await f.submit(gates[0].args), await f.submit(gates[1].args), await f.submit(gates[2].args)]
     // With nothing running, one job still starts.
@@ -282,6 +305,111 @@ test("critical memory pressure lets one job run at a time until the level drops"
   } finally {
     await f.cleanup()
   }
+})
+
+test("a large GPU allocation holds jobs until it falls below the lower threshold", async () => {
+  const f = await fixture()
+  try {
+    const gates = ["a", "b", "c", "d"].map(name => f.gate(name, ["--timeout", "60"]))
+    const running = (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    f.setGpu(61)
+    const [a, b, c] = [await f.submit(gates[0].args), await f.submit(gates[1].args), await f.submit(gates[2].args)]
+    await running(a.id)
+    expect(runningIds(await f.until(f.snapshot, value => value.heldFor === "gpu-memory"))).toEqual([a.id])
+
+    // Between the thresholds the gate stays closed. Starting b makes the runner decide about c again.
+    f.setGpu(45)
+    await gates[0].release()
+    await running(b.id)
+    const between = await f.snapshot()
+    expect(between.heldFor).toBe("gpu-memory")
+    expect(runningIds(between)).toEqual([b.id])
+
+    // The runner exits whenever the queue empties, so a new one has to keep the gate closed too.
+    process.kill(between.runner!, "SIGKILL")
+    await f.until(
+      () => isLive(between.runner!),
+      live => !live,
+    )
+    await f.output(["recover"])
+    expect(runningIds(await f.until(f.snapshot, value => value.heldFor === "gpu-memory"))).toEqual([b.id])
+
+    f.setGpu(29)
+    await running(c.id)
+    expect((await f.snapshot()).heldFor).toBe(null)
+
+    // Once open, the same value between the thresholds does not close it.
+    f.setGpu(45)
+    await gates[1].release()
+    await f.wait(b.id)
+    const d = await f.submit(gates[3].args)
+    await running(d.id)
+    expect(runningIds(await f.snapshot()).sort()).toEqual([c.id, d.id].sort())
+    await gates[2].release()
+    await gates[3].release()
+    await f.wait(c.id)
+    await f.wait(d.id)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+for (const [name, spoil] of [
+  ["missing field", (path: string) => writeFileSync(path, '"PerformanceStatistics" = {}')],
+  ["failed read", (path: string) => rmSync(path)],
+] as const) {
+  test(`a GPU reading with a ${name} counts as normal`, async () => {
+    const f = await fixture()
+    try {
+      const gate = f.gate("active", ["--timeout", "60"])
+      f.setGpu(157)
+      const active = await f.submit(gate.args)
+      const held = await f.submit(["--", "/bin/echo", "held"])
+      await f.until(f.snapshot, value => value.heldFor === "gpu-memory")
+      spoil(f.gpu)
+      expect((await f.wait(held.id)).result?.exitCode).toBe(0)
+      expect(runningIds(await f.snapshot())).toEqual([active.id])
+      await gate.release()
+      await f.wait(active.id)
+    } finally {
+      await f.cleanup()
+    }
+  })
+}
+
+test("a GPU allocation that never falls still lets every job run, one at a time", async () => {
+  const f = await fixture()
+  try {
+    f.setGpu(400)
+    const log = join(f.tmp, "order")
+    const script = 'echo start >> "$1"; sleep 0.2; echo end >> "$1"'
+    const jobs = []
+    for (const index of [1, 2, 3, 4]) jobs.push(await f.submit(["--", "/bin/sh", "-c", script, `job-${index}`, log]))
+    for (const job of jobs) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+    expect(readFileSync(log, "utf8")).toBe("start\nend\n".repeat(4))
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a rate-limited read keeps its last value, including a failed one, until the interval has passed", () => {
+  let now = 5
+  let reads = 0
+  const read = limitRate(
+    () => (++reads === 1 ? undefined : reads),
+    1000,
+    () => now,
+  )
+  expect([read(), read()]).toEqual([undefined, undefined])
+  now += 999
+  expect(read()).toBe(undefined)
+  expect(reads).toBe(1)
+  now += 1
+  expect([read(), read()]).toEqual([2, 2])
 })
 
 for (const jobClass of ["light", "measurement"]) {
@@ -1250,6 +1378,7 @@ test("the documented command replaces a live runner without losing or repeating 
           PATH: `${join(import.meta.dir, "../bin")}:${process.env.PATH}`,
           LOCAL_JOB_QUEUE_STATE: state,
           LOCAL_JOB_QUEUE_PRESSURE_FILE: f.pressure,
+          LOCAL_JOB_QUEUE_GPU_FILE: f.gpu,
         },
       })
     const unreadable = run("not-an-absolute-path")

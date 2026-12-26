@@ -6,15 +6,40 @@ import {
   commandEnv,
   describeSurvivors,
   fingerprint,
+  gpuAllocation,
   killTree,
   memoryIsCritical,
   spawnInternal,
 } from "./process.ts"
-import { classes, maxTimeoutMs, Queue, type Delivery, type Job, type Result, type Spec, type Wake } from "./state.ts"
+import {
+  classes,
+  maxTimeoutMs,
+  Queue,
+  type Delivery,
+  type HeldFor,
+  type Job,
+  type Result,
+  type Spec,
+  type Wake,
+} from "./state.ts"
 
 const maxAttempts = 3
 const inheritedLeaseCheckMs = 1000
 const memoryCheckMs = 2000
+// Measured on a 48GB Mac in 2026-12. Single browser runs left at most 0.2GB allocated, and the driver held 7.8GB after
+// quiet hours. Under parallel browser jobs it grew from 75GB to 157GB in 30 minutes, and at about 400GB macOS killed
+// WindowServer. Closing at 60GB is above the physical memory and below every value seen while it grew.
+const gpuCloseBytes = 60e9
+// Half of that, so a small dip does not reopen the gate, and well above the quiet level, so a real release does.
+const gpuReopenBytes = 30e9
+
+/** Whether too much GPU memory is allocated to start jobs side by side. */
+function gpuMemoryIsHigh(queue: Queue) {
+  const bytes = gpuAllocation()
+  const high = bytes !== undefined && (queue.gpuGateClosed() ? bytes >= gpuReopenBytes : bytes > gpuCloseBytes)
+  queue.setGpuGateClosed(high)
+  return high
+}
 
 /** `endBy` is the latest allowed end of a job admitted ahead of a waiting measurement. */
 export async function supervise(queue: Queue, id: string, token: string, endBy = Infinity) {
@@ -273,7 +298,7 @@ export async function runQueue(queue: Queue) {
       const next = queue.write(() => {
         const now = Date.now()
         let deadline = Infinity
-        let heldForMemory = false
+        let heldFor: HeldFor | undefined
         const { cpu, memory } = queue.budget()
         let usedCpu = 0
         let usedMemory = 0
@@ -370,10 +395,13 @@ export async function runQueue(queue: Queue) {
             continue
           }
           // One job may still run, so the queue always advances.
-          if (usedCpu > 0 && memoryIsCritical()) {
-            heldForMemory = true
-            deadline = Math.min(deadline, now + memoryCheckMs)
-            break
+          if (usedCpu > 0) {
+            if (memoryIsCritical()) heldFor = "memory"
+            else if (gpuMemoryIsHigh(queue)) heldFor = "gpu-memory"
+            if (heldFor) {
+              deadline = Math.min(deadline, now + memoryCheckMs)
+              break
+            }
           }
           const token = crypto.randomUUID()
           queue.db.run("UPDATE jobs SET phase = 'starting', token = ?, started = ?, spec = ? WHERE id = ?", [
@@ -397,7 +425,7 @@ export async function runQueue(queue: Queue) {
           deadline = Math.min(deadline, now + spec.timeoutMs)
         }
 
-        if (heldForMemory) queue.db.run("INSERT OR REPLACE INTO settings VALUES ('held', 'memory')")
+        if (heldFor) queue.db.run("INSERT OR REPLACE INTO settings VALUES ('held', ?)", [heldFor])
         else queue.db.run("DELETE FROM settings WHERE key = 'held'")
 
         const mail = queue.db
