@@ -488,6 +488,52 @@ for (const jobClass of ["light", "measurement"]) {
   })
 }
 
+test("an urgent long job starts before a waiting measurement but not during one", async () => {
+  const f = await fixture()
+  try {
+    await f.output(["configure", "--cpu", "6", "--memory-mib", "6144"])
+    const running = (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    const holder = f.gate("holder", ["--timeout", "60"])
+    const sole = f.gate("sole", ["--class", "measurement", "--timeout", "60"])
+    const urgent = f.gate("urgent", ["--class", "browser", "--priority", "2", "--timeout", "2100"])
+    const late = f.gate("late", ["--priority", "2", "--timeout", "2100"])
+    await running((await f.submit(holder.args)).id)
+    const measurement = await f.submit(sole.args)
+    // The time already waited raises the measurement's score above the urgent job's.
+    const db = openDatabase(f.state)
+    db.run("UPDATE jobs SET submitted = submitted - 180000 WHERE id = ?", [measurement.id])
+    db.close()
+    const same = await f.submit(["--timeout", "2100", "--", "/bin/echo", "same priority"])
+    const urgentJob = await f.submit(urgent.args)
+    await running(urgentJob.id)
+    const before = await f.snapshot()
+    expect(before.jobs.filter(job => job.phase === "queued").map(job => job.id)).toContain(measurement.id)
+    await holder.release()
+    await urgent.release()
+    await running(measurement.id)
+
+    const lateJob = await f.submit(late.args)
+    // A cancelled job proves that the runner has looked at the queue since the late job arrived.
+    const probe = await f.submit(["--", "/bin/echo", "probe"])
+    await f.output(["cancel", probe.id])
+    await f.until(
+      () => f.status(probe.id),
+      value => value.phase === "done",
+    )
+    expect(runningIds(await f.snapshot())).toEqual([measurement.id])
+    await sole.release()
+    await running(lateJob.id)
+    await late.release()
+    for (const job of [same, lateJob]) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test("a timeout above 45 minutes is accepted, lowered and explained on stderr", async () => {
   const f = await fixture()
   try {
