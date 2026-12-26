@@ -3,6 +3,7 @@ import { dlopen, FFIType } from "bun:ffi"
 import { closeSync, constants, lstatSync, mkdirSync, openSync, rmSync, watch, writeSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
+import type { BatteryRecord } from "./battery.ts"
 
 export const classes = {
   light: { cpu: 2, memory: 1024, exclusive: false },
@@ -15,8 +16,8 @@ export type JobClass = keyof typeof classes
 export type Budget = { cpu: number; memory: number }
 export type Wake = { to: string; from: string; chat?: string; executable: string }
 
-/** Critical memory pressure reported by macOS, or too much system memory allocated by the GPU driver. */
-export type HeldFor = "memory" | "gpu-memory"
+/** Critical memory pressure reported by macOS, too much system memory allocated by the GPU driver, or a low battery. */
+export type HeldFor = "memory" | "gpu-memory" | "battery"
 
 export type Spec = {
   argv: string[]
@@ -196,6 +197,16 @@ export class Queue {
   setGpuGateClosed(closed: boolean) {
     if (closed) this.db.run("INSERT OR REPLACE INTO settings VALUES ('gpu-gate', 'closed')")
     else this.db.run("DELETE FROM settings WHERE key = 'gpu-gate'")
+  }
+
+  batteryRecord() {
+    const row = this.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'battery'").get()
+    return row ? (JSON.parse(row.value) as BatteryRecord) : undefined
+  }
+
+  setBatteryRecord(record: BatteryRecord | undefined) {
+    if (record) this.db.run("INSERT OR REPLACE INTO settings VALUES ('battery', ?)", [JSON.stringify(record)])
+    else this.db.run("DELETE FROM settings WHERE key = 'battery'")
   }
 
   finish(id: string, result: Result) {

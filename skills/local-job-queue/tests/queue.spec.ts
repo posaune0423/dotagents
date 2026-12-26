@@ -38,6 +38,8 @@ function startControlled(state: string, body: string, ...args: string[]) {
       LOCAL_JOB_QUEUE_STATE: state,
       LOCAL_JOB_QUEUE_PRESSURE_FILE: join(state, "../pressure"),
       LOCAL_JOB_QUEUE_GPU_FILE: join(state, "../gpu"),
+      LOCAL_JOB_QUEUE_BATTERY_FILE: join(state, "../battery"),
+      LOCAL_JOB_QUEUE_OSASCRIPT: join(state, "../osascript"),
     },
     stdout: "ignore",
     stderr: "inherit",
@@ -64,7 +66,7 @@ async function fixture() {
   const tmp = mkdtempSync(join(tmpdir(), "local-job-queue-test-"))
   const cwd = join(tmp, "repo")
   const state = join(tmp, "state")
-  // Tests set the memory pressure level and the GPU allocation themselves, so the host cannot change their result.
+  // Tests set the memory pressure, the GPU allocation and the battery themselves, so the host cannot change their result.
   const pressure = join(tmp, "pressure")
   writeFileSync(pressure, "1")
   const gpu = join(tmp, "gpu")
@@ -72,6 +74,23 @@ async function fixture() {
   const setGpu = (gb: number) =>
     writeFileSync(gpu, `"PerformanceStatistics" = {"Alloc system memory"=${gb * 1e9},"In use system memory"=1}`)
   setGpu(1)
+  const battery = join(tmp, "battery")
+  /** Writes what pmset would print for this charge. */
+  const setBattery = (percent: number, source: "Battery" | "AC" = "Battery") =>
+    writeFileSync(
+      battery,
+      `Now drawing from '${source} Power'\n -InternalBattery-0 (id=1)\t${percent}%; discharging; 1:15 remaining present: true\n`,
+    )
+  setBattery(80, "AC")
+  const osascript = join(tmp, "osascript")
+  writeFileSync(osascript, `#!/bin/sh\necho "$*" >> '${join(tmp, "notices")}'\n`, { mode: 0o700 })
+  /** The charge named in each notification so far. */
+  const notices = async () => {
+    const file = Bun.file(join(tmp, "notices"))
+    return (await file.exists())
+      ? [...(await file.text()).matchAll(/(\d+)%です。電源をつないでください/g)].map(match => match[1])
+      : []
+  }
   await Bun.write(join(cwd, "tracked"), "fixture")
   expect(Bun.spawnSync(["git", "init", "-q", cwd]).exitCode).toBe(0)
   expect(Bun.spawnSync(["git", "-C", cwd, "add", "tracked"]).exitCode).toBe(0)
@@ -85,6 +104,8 @@ async function fixture() {
         LOCAL_JOB_QUEUE_STATE: state,
         LOCAL_JOB_QUEUE_PRESSURE_FILE: pressure,
         LOCAL_JOB_QUEUE_GPU_FILE: gpu,
+        LOCAL_JOB_QUEUE_BATTERY_FILE: battery,
+        LOCAL_JOB_QUEUE_OSASCRIPT: osascript,
         ...extra,
       },
       stdout: "pipe",
@@ -172,6 +193,10 @@ async function fixture() {
     pressure,
     gpu,
     setGpu,
+    battery,
+    setBattery,
+    osascript,
+    notices,
     command,
     output,
     submit,
@@ -450,6 +475,263 @@ test("a rate-limited read keeps its last value, including a failed one, until th
   expect(reads).toBe(1)
   now += 1
   expect([read(), read()]).toEqual([2, 2])
+})
+
+test("below 30% on battery one job runs at a time in priority order until the power is connected", async () => {
+  const f = await fixture()
+  try {
+    const [a, b, urgent] = ["a", "b", "urgent"].map(name => f.gate(name, ["--timeout", "60"]))
+    const running = (id: string) =>
+      f.until(
+        () => f.status(id),
+        value => value.phase === "running",
+      )
+    // At 30% nothing is held.
+    f.setBattery(30)
+    const first = await f.submit(a.args)
+    const beside = await f.submit(["--", "/bin/echo", "beside a"])
+    expect((await f.wait(beside.id)).result?.exitCode).toBe(0)
+    expect(await f.notices()).toEqual([])
+
+    f.setBattery(29)
+    const second = await f.submit(b.args)
+    const third = await f.submit(["--priority", "2", ...urgent.args])
+    expect(runningIds(await f.until(f.snapshot, value => value.heldFor === "battery"))).toEqual([first.id])
+    await a.release()
+    await running(third.id)
+    const held = await f.snapshot()
+    expect(held.heldFor).toBe("battery")
+    expect(runningIds(held)).toEqual([third.id])
+
+    // The charge is still low and nothing else changes in the queue, so only the runner's own check can notice this.
+    f.setBattery(29, "AC")
+    await running(second.id)
+    expect((await f.snapshot()).heldFor).toBe(null)
+    await b.release()
+    await urgent.release()
+    for (const job of [first, second, third]) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("below 10% on battery no job starts, a running one finishes, and the power starts the rest", async () => {
+  const f = await fixture()
+  try {
+    f.setBattery(10)
+    const gate = f.gate("active", ["--timeout", "60"])
+    const active = await f.submit(gate.args)
+    await f.until(
+      () => f.status(active.id),
+      value => value.phase === "running",
+    )
+    f.setBattery(9)
+    const jobs = [await f.submit(["--", "/bin/echo", "1"]), await f.submit(["--priority", "2", "--", "/bin/echo", "2"])]
+    await f.until(f.snapshot, value => value.heldFor === "battery")
+    await gate.release()
+    expect((await f.wait(active.id)).result).toMatchObject({ kind: "exited", exitCode: 0 })
+    // The runner decides again after the active job ended. A cancelled job shows that it has done so.
+    const probe = await f.submit(["--", "/bin/echo", "probe"])
+    await f.output(["cancel", probe.id])
+    await f.until(
+      () => f.status(probe.id),
+      value => value.phase === "done",
+    )
+    const held = await f.snapshot()
+    expect(held.heldFor).toBe("battery")
+    expect(
+      held.jobs
+        .filter(job => job.phase === "queued")
+        .map(job => job.id)
+        .sort(),
+    ).toEqual(jobs.map(job => job.id).sort())
+    f.setBattery(3, "AC")
+    for (const job of jobs) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("each battery stage is notified once across runners until the power is connected", async () => {
+  const f = await fixture()
+  try {
+    const runOnce = async () => {
+      await f.output(["run", "--", "/bin/echo", "once"])
+      await f.until(f.snapshot, value => value.runner === null)
+    }
+    f.setBattery(29)
+    await runOnce()
+    await f.until(f.notices, value => value.length > 0)
+    // A small rise and another runner do not repeat it.
+    for (const percent of [28, 31, 29]) {
+      f.setBattery(percent)
+      await runOnce()
+    }
+    f.setBattery(9)
+    const waiting = await f.submit(["--", "/bin/echo", "waiting"])
+    const held = await f.until(f.snapshot, value => value.heldFor === "battery")
+    await f.until(f.notices, value => value.length > 1)
+    process.kill(held.runner!, "SIGKILL")
+    await f.until(
+      () => isLive(held.runner!),
+      live => !live,
+    )
+    f.setBattery(8)
+    await f.output(["recover"])
+    await f.until(f.snapshot, value => value.heldFor === "battery")
+    expect(await f.notices()).toEqual(["29", "9"])
+
+    f.setBattery(8, "AC")
+    await f.wait(waiting.id)
+    await f.until(f.snapshot, value => value.runner === null)
+    f.setBattery(7)
+    const again = await f.submit(["--", "/bin/echo", "again"])
+    await f.until(f.notices, value => value.length > 2)
+    f.setBattery(10)
+    await f.wait(again.id)
+    await f.until(f.snapshot, value => value.runner === null)
+    // The power was connected while no runner was alive to see it. Only charging explains the higher value.
+    f.setBattery(80)
+    await runOnce()
+    f.setBattery(29)
+    await runOnce()
+    await f.until(f.notices, value => value.length > 3)
+    expect(await f.notices()).toEqual(["29", "9", "7", "29"])
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a battery hold is reported while the running jobs fill the capacity", async () => {
+  const f = await fixture()
+  try {
+    const gates = ["a", "b"].map(name => f.gate(name, ["--timeout", "60"]))
+    const jobs = [await f.submit(gates[0].args), await f.submit(gates[1].args)]
+    await f.until(f.snapshot, value => runningIds(value).length === 2)
+    f.setBattery(29)
+    jobs.push(await f.submit(["--", "/bin/echo", "waiting"]))
+    const held = await f.until(f.snapshot, value => value.heldFor === "battery")
+    expect(runningIds(held)).toHaveLength(2)
+    for (const gate of gates) await gate.release()
+    for (const job of jobs) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a new runner continues the 10 minutes after which an unreadable battery stops blocking the queue", async () => {
+  const f = await fixture()
+  try {
+    f.setBattery(9)
+    const jobs = [await f.submit(["--", "/bin/echo", "1"]), await f.submit(["--", "/bin/echo", "2"])]
+    const held = await f.until(f.snapshot, value => value.heldFor === "battery")
+    process.kill(held.runner!, "SIGKILL")
+    await f.until(
+      () => isLive(held.runner!),
+      live => !live,
+    )
+    rmSync(f.battery)
+    const db = openDatabase(f.state)
+    db.run(
+      "UPDATE settings SET value = json_set(value, '$.readAt', json_extract(value, '$.readAt') - 600000) WHERE key = 'battery'",
+    )
+    db.close()
+    await f.output(["recover"])
+    for (const job of jobs) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
+})
+
+test("a low battery is notified while a job runs and nothing else happens in the queue", async () => {
+  const f = await fixture()
+  let runner: ReturnType<typeof startControlledRunner> | undefined
+  try {
+    // Leave a queued job behind, so that the controlled runner starts it itself. An adopted job is checked every second.
+    f.setBattery(9)
+    const gate = f.gate("active", ["--timeout", "600"])
+    const active = await f.submit(gate.args)
+    const { runner: original } = await f.until(f.snapshot, value => value.heldFor === "battery")
+    await f.until(f.notices, value => value.length > 0)
+    process.kill(original!, "SIGKILL")
+    await f.until(
+      () => isLive(original!),
+      live => !live,
+    )
+    f.setBattery(80, "AC")
+    // Shorten the battery check but not the job's own limit, which is the only other timer here.
+    runner = startControlledRunner(
+      f.state,
+      `const set = globalThis.setTimeout
+       globalThis.setTimeout = (next, delay, ...rest) => set(next, delay <= 60_000 ? Math.min(delay, 200) : delay, ...rest)`,
+    )
+    await f.until(
+      () => f.status(active.id),
+      value => value.phase === "running",
+    )
+    f.setBattery(29)
+    expect(await f.until(f.notices, value => value.length > 1)).toEqual(["9", "29"])
+    await gate.release()
+    await f.wait(active.id)
+  } finally {
+    await f.cleanup()
+    runner?.kill()
+  }
+})
+
+for (const [name, notifier] of [
+  ["fails", "/usr/bin/false"],
+  ["does not exist", "/nonexistent/osascript"],
+]) {
+  test(`jobs run when the notification command ${name}`, async () => {
+    const f = await fixture()
+    try {
+      f.setBattery(29)
+      const extra = { LOCAL_JOB_QUEUE_OSASCRIPT: notifier }
+      for (const text of ["1", "2"]) expect(await f.output(["run", "--", "/bin/echo", text], extra)).toBe(`${text}\n`)
+    } finally {
+      await f.cleanup()
+    }
+  })
+}
+
+test("a failed battery read keeps the last stage and counts as normal before the first reading", async () => {
+  const f = await fixture()
+  try {
+    rmSync(f.battery)
+    const [a, b, c] = ["a", "b", "c"].map(name => f.gate(name, ["--timeout", "60"]))
+    const first = await f.submit(a.args)
+    const second = await f.submit(b.args)
+    await f.until(f.snapshot, value => runningIds(value).length === 2)
+
+    f.setBattery(29)
+    const third = await f.submit(c.args)
+    const fourth = await f.submit(["--", "/bin/echo", "fourth"])
+    await f.until(f.notices, value => value.length > 0)
+    writeFileSync(f.battery, "")
+    await a.release()
+    await b.release()
+    await f.until(
+      () => f.status(third.id),
+      value => value.phase === "running",
+    )
+    const held = await f.snapshot()
+    expect(held.heldFor).toBe("battery")
+    expect(runningIds(held)).toEqual([third.id])
+
+    f.setBattery(9)
+    await f.submit(["--", "/bin/echo", "fifth"])
+    await f.until(f.notices, value => value.length > 1)
+    rmSync(f.battery)
+    await c.release()
+    await f.wait(third.id)
+    await f.until(f.snapshot, value => value.heldFor === "battery")
+    expect((await f.status(fourth.id)).phase).toBe("queued")
+    f.setBattery(9, "AC")
+    for (const job of [first, second, fourth]) expect((await f.wait(job.id)).result?.exitCode).toBe(0)
+  } finally {
+    await f.cleanup()
+  }
 })
 
 for (const jobClass of ["light", "measurement"]) {
@@ -1465,6 +1747,8 @@ test("the documented command replaces a live runner without losing or repeating 
           LOCAL_JOB_QUEUE_STATE: state,
           LOCAL_JOB_QUEUE_PRESSURE_FILE: f.pressure,
           LOCAL_JOB_QUEUE_GPU_FILE: f.gpu,
+          LOCAL_JOB_QUEUE_BATTERY_FILE: f.battery,
+          LOCAL_JOB_QUEUE_OSASCRIPT: f.osascript,
         },
       })
     const unreadable = run("not-an-absolute-path")

@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync } from "node:fs"
+import { batteryHold, notifyBattery, readPower, updateBattery } from "./battery.ts"
 import { startOrder } from "./order.ts"
 import {
   birthOf,
@@ -25,7 +26,9 @@ import {
 
 const maxAttempts = 3
 const inheritedLeaseCheckMs = 1000
-const memoryCheckMs = 2000
+const heldCheckMs = 2000
+// Finds a low battery while a long job runs and nothing else wakes the runner.
+const batteryCheckMs = 60_000
 // Measured on a 48GB Mac in 2026-12. Single browser runs left at most 0.2GB allocated, and the driver held 7.8GB after
 // quiet hours. Under parallel browser jobs it grew from 75GB to 157GB in 30 minutes, and at about 400GB macOS killed
 // WindowServer. Closing at 60GB is above the physical memory and below every value seen while it grew.
@@ -298,9 +301,17 @@ export async function runQueue(queue: Queue) {
       wake = undefined
       clearTimeout(timer)
       const starts: { id: string; token: string; endBy?: number }[] = []
+      let lowCharge: number | undefined
+      // Read before the transaction, so that a slow pmset does not hold the database.
+      const power = readPower()
       const next = queue.write(() => {
         const now = Date.now()
-        let deadline = Infinity
+        let deadline = now + batteryCheckMs
+        const last = queue.batteryRecord()
+        const { record, notify } = updateBattery(last, power, now)
+        if (!Bun.deepEquals(record, last)) queue.setBatteryRecord(record)
+        lowCharge = notify
+        const battery = batteryHold(record, now)
         let heldFor: HeldFor | undefined
         const { cpu, memory } = queue.budget()
         let usedCpu = 0
@@ -376,6 +387,12 @@ export async function runQueue(queue: Queue) {
         // Set while a measurement waits for running jobs: the latest time it could have to wait for them.
         let endBy: number | undefined
         for (const job of waiting) {
+          // Below 10% nothing starts. Below 30% one job may still run.
+          if (battery === "critical" || (battery && usedCpu > 0)) {
+            heldFor = "battery"
+            deadline = Math.min(deadline, now + heldCheckMs)
+            break
+          }
           const spec = JSON.parse(job.spec) as Spec
           // A job submitted before the cap existed gets it here. A running job keeps its recorded limit.
           spec.timeoutMs = Math.min(spec.timeoutMs, maxTimeoutMs)
@@ -402,7 +419,7 @@ export async function runQueue(queue: Queue) {
             if (memoryIsCritical()) heldFor = "memory"
             else if (gpuMemoryIsHigh(queue)) heldFor = "gpu-memory"
             if (heldFor) {
-              deadline = Math.min(deadline, now + memoryCheckMs)
+              deadline = Math.min(deadline, now + heldCheckMs)
               break
             }
           }
@@ -469,6 +486,8 @@ export async function runQueue(queue: Queue) {
         }
         return deadline
       })
+      // The record is saved by now, so a runner that dies here loses the notification instead of repeating it.
+      if (lowCharge !== undefined) notifyBattery(lowCharge)
       if (next === null) return
       // The supervisor uses a separate connection and needs the committed token.
       // If the runner exits first, recovery can requeue this unleased reservation.

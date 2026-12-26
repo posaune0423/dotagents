@@ -241,14 +241,20 @@ function readGpuAllocation() {
 /** Bytes of system memory the GPU driver has allocated, or undefined when that cannot be read. */
 export const gpuAllocation = gpuFile ? readGpuAllocation : limitRate(readGpuAllocation, gpuReadMs)
 
+// Names what tests replace. A runner started by the CLI must see the same replacements.
+const testEnv = Object.fromEntries(
+  ["PRESSURE_FILE", "GPU_FILE", "BATTERY_FILE", "OSASCRIPT"]
+    .map(name => `LOCAL_JOB_QUEUE_${name}`)
+    .flatMap(key => (process.env[key] ? [[key, process.env[key]]] : [])),
+) as Record<string, string>
+
 export function spawnInternal(args: string[], state: string) {
   return Bun.spawn([process.execPath, cli, ...args], {
     cwd: "/",
     env: {
       ...baseEnv,
       LOCAL_JOB_QUEUE_STATE: state,
-      ...(pressureFile && { LOCAL_JOB_QUEUE_PRESSURE_FILE: pressureFile }),
-      ...(gpuFile && { LOCAL_JOB_QUEUE_GPU_FILE: gpuFile }),
+      ...testEnv,
     },
     stdin: "ignore",
     stdout: "ignore",
