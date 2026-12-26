@@ -15,6 +15,9 @@ export type JobClass = keyof typeof classes
 export type Budget = { cpu: number; memory: number }
 export type Wake = { to: string; from: string; chat?: string; executable: string }
 
+/** Critical memory pressure reported by macOS, or too much system memory allocated by the GPU driver. */
+export type HeldFor = "memory" | "gpu-memory"
+
 export type Spec = {
   argv: string[]
   cwd: string
@@ -182,7 +185,17 @@ export class Queue {
       unlock()
       return null
     }
-    return this.db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'held'").get()?.value ?? null
+    return this.db.query<{ value: HeldFor }, []>("SELECT value FROM settings WHERE key = 'held'").get()?.value ?? null
+  }
+
+  /** Kept in the database because a runner exits whenever the queue empties, and the next one must continue. */
+  gpuGateClosed() {
+    return this.db.query("SELECT 1 FROM settings WHERE key = 'gpu-gate'").get() !== null
+  }
+
+  setGpuGateClosed(closed: boolean) {
+    if (closed) this.db.run("INSERT OR REPLACE INTO settings VALUES ('gpu-gate', 'closed')")
+    else this.db.run("DELETE FROM settings WHERE key = 'gpu-gate'")
   }
 
   finish(id: string, result: Result) {
