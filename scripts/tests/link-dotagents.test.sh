@@ -86,8 +86,16 @@ assert_link "${ROOT}/claude/CLAUDE.md" "../codex/AGENTS.md"
 assert_link "${ROOT}/gemini/GEMINI.md" "../codex/AGENTS.md"
 
 review_rc=0
-jq -e '.env == {} and .remoteControlAtStartup == true' "${ROOT}/claude/settings.template.json" >/dev/null || {
-	echo "FAIL: Claude settings template must have an empty env and Remote Control on at startup" >&2
+jq -e '
+	.env == {
+		CLAUDE_CODE_RETRY_WATCHDOG: "1",
+		CLAUDE_CODE_MAX_RETRIES: "1000",
+		CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS: "180000",
+		CLAUDE_CODE_RETRY_WATCHDOG_MAX_USAGE_LIMIT_WAIT_MS: "60000"
+	}
+	and .remoteControlAtStartup == true
+' "${ROOT}/claude/settings.template.json" >/dev/null || {
+	echo "FAIL: Claude settings template env must hold only the retry settings, with Remote Control on at startup" >&2
 	review_rc=1
 }
 for settings in "${ROOT}/claude/settings.json" "${ROOT}/claude/settings.template.json"; do
