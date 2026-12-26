@@ -36,7 +36,10 @@ const gpuReopenBytes = 30e9
 /** Whether too much GPU memory is allocated to start jobs side by side. */
 function gpuMemoryIsHigh(queue: Queue) {
   const bytes = gpuAllocation()
-  const high = bytes !== undefined && (queue.gpuGateClosed() ? bytes >= gpuReopenBytes : bytes > gpuCloseBytes)
+  const closed = queue.gpuGateClosed()
+  // The read can time out on an overloaded host, which is when the gate matters most, so a failure must not open it.
+  if (bytes === undefined) return closed
+  const high = closed ? bytes >= gpuReopenBytes : bytes > gpuCloseBytes
   queue.setGpuGateClosed(high)
   return high
 }

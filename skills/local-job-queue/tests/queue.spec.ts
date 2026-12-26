@@ -362,19 +362,52 @@ for (const [name, spoil] of [
   ["missing field", (path: string) => writeFileSync(path, '"PerformanceStatistics" = {}')],
   ["failed read", (path: string) => rmSync(path)],
 ] as const) {
-  test(`a GPU reading with a ${name} counts as normal`, async () => {
+  test(`a ${name} keeps the GPU gate closed and jobs still run one at a time`, async () => {
     const f = await fixture()
     try {
-      const gate = f.gate("active", ["--timeout", "60"])
-      f.setGpu(157)
-      const active = await f.submit(gate.args)
-      const held = await f.submit(["--", "/bin/echo", "held"])
+      const gates = ["a", "b", "c", "d"].map(name => f.gate(name, ["--timeout", "60"]))
+      f.setGpu(91)
+      const jobs: Receipt[] = []
+      for (const gate of gates) jobs.push(await f.submit(gate.args))
       await f.until(f.snapshot, value => value.heldFor === "gpu-memory")
       spoil(f.gpu)
-      expect((await f.wait(held.id)).result?.exitCode).toBe(0)
-      expect(runningIds(await f.snapshot())).toEqual([active.id])
-      await gate.release()
-      await f.wait(active.id)
+      // Each start makes the runner decide about the next job again, now without a readable value.
+      for (const index of [0, 1]) {
+        await gates[index].release()
+        await f.until(
+          () => f.status(jobs[index + 1].id),
+          value => value.phase === "running",
+        )
+        const held = await f.snapshot()
+        expect(runningIds(held)).toEqual([jobs[index + 1].id])
+        expect(held.heldFor).toBe("gpu-memory")
+      }
+
+      f.setGpu(29)
+      await f.until(
+        () => f.status(jobs[3].id),
+        value => value.phase === "running",
+      )
+      expect(runningIds(await f.snapshot()).sort()).toEqual([jobs[2].id, jobs[3].id].sort())
+      await gates[2].release()
+      await gates[3].release()
+      await f.wait(jobs[2].id)
+      await f.wait(jobs[3].id)
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  test(`a ${name} counts as normal while no GPU reading has succeeded`, async () => {
+    const f = await fixture()
+    try {
+      spoil(f.gpu)
+      const gates = ["a", "b"].map(name => f.gate(name, ["--timeout", "60"]))
+      const jobs = [await f.submit(gates[0].args), await f.submit(gates[1].args)]
+      await f.until(f.snapshot, value => runningIds(value).length === 2)
+      expect((await f.snapshot()).heldFor).toBe(null)
+      for (const gate of gates) await gate.release()
+      for (const job of jobs) await f.wait(job.id)
     } finally {
       await f.cleanup()
     }
