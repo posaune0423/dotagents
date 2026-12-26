@@ -324,10 +324,14 @@ test("a timeout above 45 minutes is accepted, lowered and explained on stderr", 
   const f = await fixture()
   try {
     const limit = (id: string) => {
-      const db = new Database(join(f.state, "queue.sqlite"))
-      const { spec } = db.query<{ spec: string }, [string]>("SELECT spec FROM jobs WHERE id = ?").get(id)!
-      db.close()
-      return (JSON.parse(spec) as { timeoutMs: number }).timeoutMs
+      const db = new Database(join(f.state, "queue.sqlite"), { readonly: true })
+      try {
+        db.exec("PRAGMA busy_timeout = 10000")
+        const { spec } = db.query<{ spec: string }, [string]>("SELECT spec FROM jobs WHERE id = ?").get(id)!
+        return (JSON.parse(spec) as { timeoutMs: number }).timeoutMs
+      } finally {
+        db.close()
+      }
     }
     for (const jobClass of ["light", "browser", "measurement"]) {
       const lowered = await f.command(["submit", "--class", jobClass, "--timeout", "7200", "--", "/bin/echo", "long"])
@@ -361,6 +365,7 @@ test("a job queued with a larger limit is capped when it starts and a running jo
     const queuedJob = await f.submit(queued.args)
     // Both jobs look as if they had been submitted before the cap existed.
     const db = new Database(join(f.state, "queue.sqlite"))
+    db.exec("PRAGMA busy_timeout = 10000")
     db.run("UPDATE jobs SET spec = json_set(spec, '$.timeoutMs', 7200000)")
     const limit = (id: string) =>
       db
