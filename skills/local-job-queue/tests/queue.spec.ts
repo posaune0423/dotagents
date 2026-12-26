@@ -44,6 +44,13 @@ function startControlled(state: string, body: string, ...args: string[]) {
   })
 }
 
+/** Waits for the runner's writes like the queue itself does, instead of failing at once with SQLITE_BUSY. */
+function openDatabase(state: string) {
+  const db = new Database(join(state, "queue.sqlite"))
+  db.run("PRAGMA busy_timeout = 10000")
+  return db
+}
+
 type Status = {
   id: string
   phase: string
@@ -362,19 +369,52 @@ for (const [name, spoil] of [
   ["missing field", (path: string) => writeFileSync(path, '"PerformanceStatistics" = {}')],
   ["failed read", (path: string) => rmSync(path)],
 ] as const) {
-  test(`a GPU reading with a ${name} counts as normal`, async () => {
+  test(`a ${name} keeps the GPU gate closed and jobs still run one at a time`, async () => {
     const f = await fixture()
     try {
-      const gate = f.gate("active", ["--timeout", "60"])
-      f.setGpu(157)
-      const active = await f.submit(gate.args)
-      const held = await f.submit(["--", "/bin/echo", "held"])
+      const gates = ["a", "b", "c", "d"].map(name => f.gate(name, ["--timeout", "60"]))
+      f.setGpu(91)
+      const jobs: Receipt[] = []
+      for (const gate of gates) jobs.push(await f.submit(gate.args))
       await f.until(f.snapshot, value => value.heldFor === "gpu-memory")
       spoil(f.gpu)
-      expect((await f.wait(held.id)).result?.exitCode).toBe(0)
-      expect(runningIds(await f.snapshot())).toEqual([active.id])
-      await gate.release()
-      await f.wait(active.id)
+      // Each start makes the runner decide about the next job again, now without a readable value.
+      for (const index of [0, 1]) {
+        await gates[index].release()
+        await f.until(
+          () => f.status(jobs[index + 1].id),
+          value => value.phase === "running",
+        )
+        const held = await f.snapshot()
+        expect(runningIds(held)).toEqual([jobs[index + 1].id])
+        expect(held.heldFor).toBe("gpu-memory")
+      }
+
+      f.setGpu(29)
+      await f.until(
+        () => f.status(jobs[3].id),
+        value => value.phase === "running",
+      )
+      expect(runningIds(await f.snapshot()).sort()).toEqual([jobs[2].id, jobs[3].id].sort())
+      await gates[2].release()
+      await gates[3].release()
+      await f.wait(jobs[2].id)
+      await f.wait(jobs[3].id)
+    } finally {
+      await f.cleanup()
+    }
+  })
+
+  test(`a ${name} counts as normal while no GPU reading has succeeded`, async () => {
+    const f = await fixture()
+    try {
+      spoil(f.gpu)
+      const gates = ["a", "b"].map(name => f.gate(name, ["--timeout", "60"]))
+      const jobs = [await f.submit(gates[0].args), await f.submit(gates[1].args)]
+      await f.until(f.snapshot, value => runningIds(value).length === 2)
+      expect((await f.snapshot()).heldFor).toBe(null)
+      for (const gate of gates) await gate.release()
+      for (const job of jobs) await f.wait(job.id)
     } finally {
       await f.cleanup()
     }
@@ -432,7 +472,7 @@ for (const jobClass of ["light", "measurement"]) {
       await running(firstJob.id)
       expect((await f.status(longJob.id)).phase).toBe("queued")
 
-      const db = new Database(join(f.state, "queue.sqlite"))
+      const db = openDatabase(f.state)
       db.run("UPDATE jobs SET submitted = submitted - 1200000 WHERE id = ?", [longJob.id])
       db.close()
       await first.release()
@@ -452,7 +492,7 @@ test("a timeout above 45 minutes is accepted, lowered and explained on stderr", 
   const f = await fixture()
   try {
     const limit = (id: string) => {
-      const db = new Database(join(f.state, "queue.sqlite"))
+      const db = openDatabase(f.state)
       const { spec } = db.query<{ spec: string }, [string]>("SELECT spec FROM jobs WHERE id = ?").get(id)!
       db.close()
       return (JSON.parse(spec) as { timeoutMs: number }).timeoutMs
@@ -488,7 +528,7 @@ test("a job queued with a larger limit is capped when it starts and a running jo
     await running(holderJob.id)
     const queuedJob = await f.submit(queued.args)
     // Both jobs look as if they had been submitted before the cap existed.
-    const db = new Database(join(f.state, "queue.sqlite"))
+    const db = openDatabase(f.state)
     db.run("UPDATE jobs SET spec = json_set(spec, '$.timeoutMs', 7200000)")
     const limit = (id: string) =>
       db
@@ -590,7 +630,7 @@ test("the budget can change while jobs run; they keep their slots and new starts
 
     const tooSmall = await f.command(["configure", "--cpu", "2", "--memory-mib", "1024"])
     expect(tooSmall.stderr).toContain("--memory-mib must be an integer between 2048")
-    const db = new Database(join(f.state, "queue.sqlite"))
+    const db = openDatabase(f.state)
     db.run("INSERT INTO settings VALUES ('launchd', '1')")
     const startMode = await f.command(["configure", "--cpu", "4", "--memory-mib", "4096"])
     db.run("DELETE FROM settings WHERE key = 'launchd'")
@@ -742,7 +782,7 @@ test("a delayed scheduling commit does not spend supervisor attempts", async () 
   const f = await fixture()
   try {
     await f.output(["status"])
-    const db = new Database(join(f.state, "queue.sqlite"))
+    const db = openDatabase(f.state)
     db.run("INSERT INTO settings VALUES ('launchd', '1')")
     db.close()
     const job = await f.submit(["--timeout", "15", "--", "/bin/echo", "ran once"])
@@ -1035,7 +1075,7 @@ for (const target of ["descendant", "command"] as const) {
     let survivor = 0
     try {
       await f.output(["status"])
-      const db = new Database(join(f.state, "queue.sqlite"))
+      const db = openDatabase(f.state)
       db.run("INSERT INTO settings VALUES ('launchd', '1')")
       const pidPath = join(f.tmp, "pids")
       const job = await f.submit(["--timeout", "3", "--", ...spawnTwo, pidPath])
@@ -1290,7 +1330,7 @@ test("a gap job whose launch was too slow returns to the queue without running",
   const f = await fixture()
   try {
     await f.output(["status"])
-    const db = new Database(join(f.state, "queue.sqlite"))
+    const db = openDatabase(f.state)
     db.run("INSERT INTO settings VALUES ('launchd', '1')")
     const job = await f.submit(["--timeout", "5", "--", "/bin/echo", "ran once"])
     db.run("UPDATE jobs SET phase = 'starting', token = 'test', started = ? WHERE id = ?", [Date.now(), job.id])
