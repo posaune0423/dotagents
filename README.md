@@ -176,7 +176,7 @@ just ab main .          # mainと作業ツリー
 just ab main main --n 3 # 同条件のばらつき
 ```
 
-[evidence-work](skills/evidence-work/SKILL.md)の評価は`control`、`auto`、`forced`を比較します。まず`--dry-run`で実行計画を確認します。`full`では各条件を3回実行します。
+[evidence-work](skills/evidence-work/SKILL.md)の評価は、`smoke`で`control`、`auto`、`forced`を各1回、`full`で`control`と`auto`を各3回実行します。まず`--dry-run`で実行計画を確認します。
 
 ```sh
 ./skills/evidence-work/scripts/eval.ts --mode smoke --dry-run
