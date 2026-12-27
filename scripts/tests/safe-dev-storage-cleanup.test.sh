@@ -209,6 +209,7 @@ cat >"${worktree_race_bin}/mv" <<'RACE_MV'
 set -euo pipefail
 
 if [[ "${RACE_ROLE}" == "winner" && "$2" == "${RACE_STATE}/.run-lock" ]]; then
+	touch "${RACE_STATE}/contender.started"
 	(
 		RACE_ROLE=contender "${RACE_SCRIPT}" --repo "${RACE_REPO}" --state-dir "${RACE_STATE}" --execute || true
 		touch "${RACE_STATE}/contender.done"
@@ -225,7 +226,7 @@ if [[ "$*" == *"repo view"* ]]; then
 	printf '%s\n' "${RACE_ROLE}" >>"${RACE_STATE}/cleanups.log"
 	if [[ "${RACE_ROLE}" == "contender" ]]; then
 		touch "${RACE_STATE}/contender.cleaning"
-		until [[ -e "${RACE_STATE}/winner.done" ]]; do sleep 0.05; done
+		until [[ -e "${RACE_STATE}/winner.done" || ! -d "${RACE_STATE}" ]]; do sleep 0.05; done
 	fi
 fi
 PATH="${PATH#*:}"
@@ -243,6 +244,9 @@ PATH="${worktree_race_bin}:${FAKE_BIN}:${PATH}" RACE_ROLE=winner RACE_STATE="${w
 	RACE_REPO="${MAIN}" RACE_SCRIPT="${CLEANUP_SCRIPT}" "${CLEANUP_SCRIPT}" \
 	--repo "${MAIN}" --state-dir "${worktree_race_state}" --execute >/dev/null || worktree_race_rc=$?
 touch "${worktree_race_state}/winner.done"
+# The contender always reports completion once started, so never wait for one that was not.
+[[ -e "${worktree_race_state}/contender.started" ]] ||
+	fail "the original worktree cleanup must reach stale-lock recovery, exit code: ${worktree_race_rc}"
 until [[ -e "${worktree_race_state}/contender.done" ]]; do sleep 0.05; done
 [[ "${worktree_race_rc}" -eq 0 ]] || fail "the original worktree cleanup must succeed"
 worktree_race_cleanups="$(<"${worktree_race_state}/cleanups.log")"
