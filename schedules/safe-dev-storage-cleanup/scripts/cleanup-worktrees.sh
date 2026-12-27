@@ -96,7 +96,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
-for command_name in fd gh git jq lsof ps rg; do
+for command_name in fd gh git jq lsof perl ps rg; do
 	command -v "${command_name}" >/dev/null 2>&1 || fail "required command is unavailable: ${command_name}"
 done
 
@@ -107,6 +107,15 @@ acquire_lock() {
 	local owner_file="${lock_dir}/owner.json"
 	local now pid started_at saved_start current_start process_start owner_tmp
 	local ps_err ps_rc lock_mtime tomb metadata
+
+	# FD 9 stays open through owner publication. Keep its inode separate from
+	# the directory we rename, and let the kernel release it even on a crash.
+	# Perl exposes flock on macOS too, where the flock CLI is unavailable.
+	perl -MFcntl=:flock -e 'flock(STDOUT, LOCK_EX | LOCK_NB) or exit($!{EWOULDBLOCK} ? 75 : 1)' >&9 || {
+		[[ $? -eq 75 ]] || fail "cannot guard cleanup lock acquisition"
+		echo "SKIP: another process is acquiring the cleanup lock" >&2
+		exit 0
+	}
 
 	if mkdir "${lock_dir}" 2>/dev/null; then
 		LOCK_OWNED=true
@@ -185,7 +194,7 @@ acquire_lock() {
 	mv -- "${owner_tmp}" "${owner_file}"
 }
 
-acquire_lock
+acquire_lock 9>>"${STATE_DIR}/.run-lock-guard"
 EVENTS_FILE="$(mktemp "${STATE_DIR}/worktree-events.XXXXXX")"
 
 if [[ "${REPOS_COUNT}" -eq 0 ]]; then
