@@ -83,7 +83,7 @@ agy plugin install https://github.com/posaune0423/pstack-orca
 - `link-global`は`~/.agents`の共通アセットと各ホストの管理対象をメインチェックアウトにリンクします。worktreeから実行しても同じです。既存の実ファイルやディレクトリは日時付きで退避します。
 - `~/.claude/{rules,skills}`と`~/.codex/rules`から`~/.agents`を参照するリンクは別途管理します。`~/.codex/rules`が実ディレクトリの場合は`rules/git-safety.rules`をコピーし、Codexを再起動します。
 - `just link-codex-prompts`は`~/.codex/commands`を削除し、`~/.codex/prompts`とCodexのhook設定・ディレクトリをリンクします。
-- `link-project`は`<project>/.agents`へ共通項目を不足分だけリンクし、`.cursor`、`.codex`、`.claude`の各項目から参照させます。プロジェクト側の項目が優先されます。[プロジェクト専用スキルの手順](skills/projects/README.md#プロジェクト内のセッションでだけ読み込む)
+- `link-project`は`<project>/.agents`の既存項目を優先し、足りない共通項目だけをリンクします。各ホストの既存の`skills/`、`commands/`、`rules/`ディレクトリは日時付きで退避し、`.agents/`へのリンクに置き換えます。使い続ける項目は事前に`.agents/`へ統合します。[プロジェクト専用スキルの手順](skills/projects/README.md#プロジェクト内のセッションでだけ読み込む)
 - Claude Codeのプロジェクトで`paths:`付きルールを使う場合は、`.claude/rules/`に実ファイルを置きます。[Claude Codeのルール共有仕様](https://code.claude.com/docs/en/memory#share-rules-across-projects-with-symlinks)
 - コピー同期の`.agents/`は生成物です。同期はdotagentsからの片方向で、同期先だけにあるファイルは既定で残ります。削除も同期する場合は`./scripts/sync-agents.sh --target /path/to/project --delete`を使います。
 
