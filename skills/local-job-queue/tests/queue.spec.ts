@@ -1014,6 +1014,17 @@ test("non-interruptible jobs require a timeout and cannot be cancelled after sta
   }
 })
 
+test("run forwards USER and LOGNAME by default only when set", async () => {
+  const f = await fixture()
+  try {
+    const args = ["run", "--", "/bin/sh", "-c", 'echo "${USER-unset}:${LOGNAME-unset}"']
+    expect(await f.output(args, { USER: "alice", LOGNAME: "bob" })).toBe("alice:bob\n")
+    expect(await f.output(args)).toBe("unset:unset\n")
+  } finally {
+    await f.cleanup()
+  }
+})
+
 test("dedupe follows staged, unstaged, untracked and declared inputs, with opt-in reuse", async () => {
   const f = await fixture()
   try {

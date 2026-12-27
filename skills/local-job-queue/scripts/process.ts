@@ -5,7 +5,9 @@ import type { Spec } from "./state.ts"
 
 export const cli = realpathSync(join(import.meta.dir, "cli.ts"))
 export const baseEnv = Object.fromEntries(
-  ["HOME", "PATH", "TMPDIR"].flatMap(key => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),
+  ["HOME", "PATH", "TMPDIR", "USER", "LOGNAME"].flatMap(key =>
+    process.env[key] === undefined ? [] : [[key, process.env[key]]],
+  ),
 ) as Record<string, string>
 
 export function git(cwd: string, ...args: string[]) {
