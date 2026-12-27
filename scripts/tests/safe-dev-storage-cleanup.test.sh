@@ -199,6 +199,63 @@ jq -n \
 run_cleanup "${TEST_ROOT}/state-lock" >/dev/null
 [[ -d "${locked_path}" ]] || fail "an active lock must prevent cleanup"
 
+# Start a contender after the stale check but before the directory is moved, and
+# hold it inside its cleanup so that a stolen lock shows up as two cleanups.
+worktree_race_bin="${TEST_ROOT}/worktree-race-bin"
+worktree_race_state="${TEST_ROOT}/state-worktree-race"
+mkdir -p -- "${worktree_race_bin}" "${worktree_race_state}/.run-lock"
+cat >"${worktree_race_bin}/mv" <<'RACE_MV'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${RACE_ROLE}" == "winner" && "$2" == "${RACE_STATE}/.run-lock" ]]; then
+	touch "${RACE_STATE}/contender.started"
+	(
+		RACE_ROLE=contender "${RACE_SCRIPT}" --repo "${RACE_REPO}" --state-dir "${RACE_STATE}" --execute || true
+		touch "${RACE_STATE}/contender.done"
+	) >"${RACE_STATE}/contender.out" 2>&1 &
+	until [[ -e "${RACE_STATE}/contender.cleaning" || -e "${RACE_STATE}/contender.done" ]]; do sleep 0.05; done
+fi
+exec /bin/mv "$@"
+RACE_MV
+cat >"${worktree_race_bin}/gh" <<'RACE_GH'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$*" == *"repo view"* ]]; then
+	printf '%s\n' "${RACE_ROLE}" >>"${RACE_STATE}/cleanups.log"
+	if [[ "${RACE_ROLE}" == "contender" ]]; then
+		touch "${RACE_STATE}/contender.cleaning"
+		until [[ -e "${RACE_STATE}/winner.done" || ! -d "${RACE_STATE}" ]]; do sleep 0.05; done
+	fi
+fi
+PATH="${PATH#*:}"
+exec gh "$@"
+RACE_GH
+chmod +x "${worktree_race_bin}/mv" "${worktree_race_bin}/gh"
+
+worktree_race_path="$(create_merged_worktree stale-lock-race)"
+true &
+dead_pid=$!
+wait "${dead_pid}"
+printf '{"pid":%s,"processStart":"gone","startedAt":1}\n' "${dead_pid}" >"${worktree_race_state}/.run-lock/owner.json"
+worktree_race_rc=0
+PATH="${worktree_race_bin}:${FAKE_BIN}:${PATH}" RACE_ROLE=winner RACE_STATE="${worktree_race_state}" \
+	RACE_REPO="${MAIN}" RACE_SCRIPT="${CLEANUP_SCRIPT}" "${CLEANUP_SCRIPT}" \
+	--repo "${MAIN}" --state-dir "${worktree_race_state}" --execute >/dev/null || worktree_race_rc=$?
+touch "${worktree_race_state}/winner.done"
+# The contender always reports completion once started, so never wait for one that was not.
+[[ -e "${worktree_race_state}/contender.started" ]] ||
+	fail "the original worktree cleanup must reach stale-lock recovery, exit code: ${worktree_race_rc}"
+until [[ -e "${worktree_race_state}/contender.done" ]]; do sleep 0.05; done
+[[ "${worktree_race_rc}" -eq 0 ]] || fail "the original worktree cleanup must succeed"
+worktree_race_cleanups="$(<"${worktree_race_state}/cleanups.log")"
+[[ "${worktree_race_cleanups}" == "winner" ]] ||
+	fail "stale worktree-lock recovery must allow only one cleanup, got: ${worktree_race_cleanups//$'\n'/, }"
+rg -q '^SKIP:' "${worktree_race_state}/contender.out" || fail "the worktree contender must skip during recovery"
+[[ ! -e "${worktree_race_path}" ]] || fail "the original process must recover a dead owner's stale worktree lock"
+[[ ! -e "${worktree_race_state}/.run-lock" ]] || fail "the recovered worktree lock must be released"
+
 docker_log="${TEST_ROOT}/docker-execute.log"
 DOCKER_TEST_LOG="${docker_log}" PATH="${FAKE_BIN}:${PATH}" "${DOCKER_SCRIPT}" \
 	--state-dir "${TEST_ROOT}/state-docker" \
