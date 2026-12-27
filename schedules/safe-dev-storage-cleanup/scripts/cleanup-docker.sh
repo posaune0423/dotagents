@@ -80,7 +80,7 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
-for command_name in docker jq ps; do
+for command_name in docker jq perl ps; do
 	command -v "${command_name}" >/dev/null 2>&1 || fail "required command is unavailable: ${command_name}"
 done
 
@@ -91,6 +91,15 @@ acquire_lock() {
 	local owner_file="${lock_dir}/owner.json"
 	local now pid started_at saved_start current_start process_start owner_tmp
 	local ps_err ps_rc lock_mtime tomb metadata
+
+	# FD 9 stays open through owner publication. Keep its inode separate from
+	# the directory we rename, and let the kernel release it even on a crash.
+	# Perl exposes flock on macOS too, where the flock CLI is unavailable.
+	perl -MFcntl=:flock -e 'flock(STDOUT, LOCK_EX | LOCK_NB) or exit($!{EWOULDBLOCK} ? 75 : 1)' >&9 || {
+		[[ $? -eq 75 ]] || fail "cannot guard Docker cleanup lock acquisition"
+		echo "SKIP: another process is acquiring the Docker cleanup lock" >&2
+		exit 0
+	}
 
 	if mkdir "${lock_dir}" 2>/dev/null; then
 		LOCK_OWNED=true
@@ -212,7 +221,7 @@ active_build_count() {
 	' <<<"${process_snapshot}"
 }
 
-acquire_lock
+acquire_lock 9>>"${STATE_DIR}/.docker-lock-guard"
 
 before_file="$(mktemp "${STATE_DIR}/docker-before.XXXXXX")"
 containers_file="$(mktemp "${STATE_DIR}/docker-containers.XXXXXX")"

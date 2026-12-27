@@ -279,6 +279,35 @@ fi
 PATH="/usr/bin:/bin:/usr/sbin:/sbin" "${DOCKER_SCRIPT}" --help >/dev/null ||
 	fail "Docker cleanup help must work with macOS Bash 3.2 and empty arrays"
 
+# Start a contender after the stale check but before the directory is moved.
+interleave_bin="${TEST_ROOT}/interleave-bin"
+mkdir -p "${interleave_bin}"
+cat >"${interleave_bin}/mv" <<'RACE_MV'
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "$2" == "${RACE_STATE}/.docker-run-lock" ]]; then
+	DOCKER_TEST_LOG="${RACE_STATE}/contender.log" PATH="${PATH#*:}" "${RACE_SCRIPT}" \
+		--state-dir "${RACE_STATE}" --execute >"${RACE_STATE}/contender.out" 2>&1
+fi
+exec /bin/mv "$@"
+RACE_MV
+chmod +x "${interleave_bin}/mv"
+
+interleave_state="${TEST_ROOT}/state-docker-interleave"
+mkdir -p "${interleave_state}/.docker-run-lock"
+true &
+dead_pid=$!
+wait "${dead_pid}"
+printf '{"pid":%s,"processStart":"gone","startedAt":1}\n' "${dead_pid}" >"${interleave_state}/.docker-run-lock/owner.json"
+DOCKER_TEST_LOG="${interleave_state}/winner.log" PATH="${interleave_bin}:${FAKE_BIN}:${PATH}" \
+	RACE_STATE="${interleave_state}" RACE_SCRIPT="${DOCKER_SCRIPT}" "${DOCKER_SCRIPT}" \
+	--state-dir "${interleave_state}" --execute >/dev/null
+rg -q '^SKIP:' "${interleave_state}/contender.out" || fail "the contender must skip during recovery"
+[[ ! -s "${interleave_state}/contender.log" ]] || fail "a contender must not take over recovery in progress"
+rg -q '^builder prune --filter until=168h --force$' "${interleave_state}/winner.log" ||
+	fail "the original process must recover a dead owner's stale lock"
+
 docker_race_state="${TEST_ROOT}/state-docker-lock-race"
 docker_race_lock="${docker_race_state}/.docker-run-lock"
 docker_race_log="${TEST_ROOT}/docker-lock-race.log"
