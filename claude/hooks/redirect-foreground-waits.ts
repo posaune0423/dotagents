@@ -1,6 +1,4 @@
-import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 type Ast = Record<string, unknown>
@@ -32,38 +30,51 @@ function commandName(name: string | undefined) {
   return name && basename(name)
 }
 
+function systemAccount() {
+  // Bun's userInfo reads HOME and USER. Query the effective UID with a system tool instead.
+  const uid = process.geteuid?.()
+  if (uid === undefined) return
+  const mac = process.platform === "darwin"
+  const tool = mac
+    ? "/usr/bin/dscacheutil"
+    : (Bun.which("/usr/bin/getent") ?? Bun.which("/run/current-system/sw/bin/getent"))
+  if (!tool) return
+  const cmd = mac ? [tool, "-q", "user", "-a", "uid", String(uid)] : [tool, "passwd", String(uid)]
+  const result = Bun.spawnSync(cmd, { env: {}, stdout: "pipe", stderr: "ignore", timeout: 750 })
+  if (!result.success) return
+  const record = result.stdout.toString().trim()
+  if (mac) return { username: /^name: (.+)$/m.exec(record)?.[1], home: /^dir: (.+)$/m.exec(record)?.[1] }
+  const fields = record.split(":")
+  return { username: fields[0], home: fields[5] }
+}
+
 // Codex requires an approval with every rewrite, so rewrite only the gh that a known installer owns.
 function resolvesToInstalledGh() {
   const gh = Bun.which("gh")
   if (!gh) return false
   const directory = dirname(resolve(gh))
-  const home = homedir()
-  const mise = join(home, ".local/share/mise")
-  const stateHome = process.env.XDG_STATE_HOME
-  const state = stateHome && isAbsolute(stateHome) ? stateHome : join(home, ".local/state")
   if (
     [
       "/opt/homebrew/bin",
       "/usr/local/bin",
       "/usr/bin",
-      join(mise, "shims"),
       "/run/current-system/sw/bin",
-      join(home, ".nix-profile/bin"),
-      join(state, "nix/profile/bin"),
       "/nix/var/nix/profiles/default/bin",
-    ].includes(directory) ||
-    directory.startsWith(join(mise, "installs/github-cli/"))
+    ].includes(directory)
   )
     return true
 
-  const perUserProfiles = "/etc/profiles/per-user/"
-  if (!directory.startsWith(perUserProfiles)) return false
-  // Bun's userInfo reads the username from the environment. An auto-allow must use the OS account.
-  const id = Bun.which("/usr/bin/id") ?? Bun.which("/run/current-system/sw/bin/id")
-  if (!id) return false
-  const result = spawnSync(id, ["-un"], { encoding: "utf8", env: {}, timeout: 750 })
-  const username = result.stdout?.trim()
-  return result.status === 0 && Boolean(username && directory === join(perUserProfiles, username, "bin"))
+  const account = systemAccount()
+  if (!account) return false
+  const { home, username } = account
+  if (username && directory === join("/etc/profiles/per-user", username, "bin")) return true
+  if (!home || !isAbsolute(home)) return false
+  const mise = join(home, ".local/share/mise")
+  return (
+    [join(mise, "shims"), join(home, ".nix-profile/bin"), join(home, ".local/state/nix/profile/bin")].includes(
+      directory,
+    ) || directory.startsWith(join(mise, "installs/github-cli/"))
+  )
 }
 
 function parse(command: string) {

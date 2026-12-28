@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const hook = new URL("../../claude/hooks/redirect-foreground-waits.ts", import.meta.url).pathname
-const account = Bun.spawnSync(["id", "-un"]).stdout.toString().trim()
+const account = "fixture-user"
 const otherAccount = `${account}-other`
 
 function output(
@@ -27,22 +27,56 @@ function output(
 }
 
 function withGh(
-  verify: (env: NodeJS.ProcessEnv, gh: string) => void,
-  directory = ".local/share/mise/shims",
-  stateHome = "",
+  verify: (options: { env: NodeJS.ProcessEnv; preload: string }, gh: string) => void,
+  { directory = "account-home/.local/share/mise/shims", stateHome = "", fakeHome = false, ghDirectory = "" } = {},
 ) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "redirect-waits-")))
+  const fixture = realpathSync(mkdtempSync(join(tmpdir(), "redirect-waits-")))
   try {
-    const bin = join(home, directory)
+    const home = join(fixture, "account-home")
+    const bin = join(fixture, directory)
     mkdirSync(bin, { recursive: true })
     const gh = join(bin, "gh")
     writeFileSync(gh, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
     const shfmt = Bun.which("shfmt")
     if (!shfmt) throw new Error("shfmt is required")
     symlinkSync(shfmt, join(bin, "shfmt"))
-    verify({ ...process.env, HOME: home, XDG_STATE_HOME: stateHome ? join(home, stateHome) : "", PATH: bin }, gh)
+
+    const preload = join(fixture, "account-lookup.ts")
+    const mockGh = JSON.stringify(ghDirectory ? join(ghDirectory, "gh") : "")
+    const uid = process.geteuid?.()
+    const getent = `${account}:x:${uid}:1000::${home}:/bin/sh\n`
+    const dscacheutil = `name: ${account}\nuid: ${uid}\ndir: ${home}\n\n`
+    writeFileSync(
+      preload,
+      `const which = Bun.which
+       const gh = ${mockGh}
+       Bun.which = name => {
+         if (name === "/usr/bin/getent") return name
+         if (name === "gh" && gh) return gh
+         return which(name)
+       }
+       const spawnSync = Bun.spawnSync
+       Bun.spawnSync = (cmd, options) => {
+         if (cmd[0] === "/usr/bin/getent") return { success: true, stdout: Buffer.from(${JSON.stringify(getent)}) }
+         if (cmd[0] === "/usr/bin/dscacheutil") return { success: true, stdout: Buffer.from(${JSON.stringify(dscacheutil)}) }
+         return spawnSync(cmd, options)
+       }`,
+    )
+    verify(
+      {
+        env: {
+          ...process.env,
+          HOME: fakeHome ? join(fixture, "project", "fake-home") : home,
+          XDG_STATE_HOME: stateHome ? join(fixture, stateHome) : "",
+          USER: otherAccount,
+          PATH: bin,
+        },
+        preload,
+      },
+      gh,
+    )
   } finally {
-    rmSync(home, { recursive: true, force: true })
+    rmSync(fixture, { recursive: true, force: true })
   }
 }
 
@@ -52,44 +86,52 @@ function expectCodexRewrite(options: { env: NodeJS.ProcessEnv; preload?: string 
   expect(result?.permissionDecision).toBe("allow")
 }
 
-test.each([
-  [".nix-profile/bin", ""],
-  [".local/state/nix/profile/bin", ""],
-  ["custom-state/nix/profile/bin", "custom-state"],
-])("rewrites and allows Codex watches with gh in %s", (directory, stateHome) => {
-  withGh(env => expectCodexRewrite({ env }), directory, stateHome)
+test.each([".nix-profile/bin", ".local/state/nix/profile/bin"])(
+  "rewrites with gh in the OS account's %s",
+  directory => {
+    withGh(expectCodexRewrite, { directory: join("account-home", directory) })
+  },
+)
+
+function expectNormalPermission(options: { env: NodeJS.ProcessEnv; preload: string }) {
+  const result = output("codex", "gh pr checks --watch", options)
+  expect(result?.additionalContext).toContain("wait-ci.ts")
+  expect(result?.updatedInput).toBeUndefined()
+  expect(result?.permissionDecision).toBeUndefined()
+}
+
+test("ignores an XDG_STATE_HOME profile in the project at the front of PATH", () => {
+  withGh(expectNormalPermission, { directory: "project/state/nix/profile/bin", stateHome: "project/state" })
 })
 
-function withMockGhLookup(directory: string, verify: (env: NodeJS.ProcessEnv, preload: string) => void) {
-  withGh(env => {
-    const preload = join(env.HOME!, "system-gh.ts")
-    const gh = JSON.stringify(join(directory, "gh"))
-    writeFileSync(preload, `const which = Bun.which; Bun.which = name => name === "gh" ? ${gh} : which(name)`)
-    verify({ ...env, USER: otherAccount }, preload)
+test("ignores nix-profile bin below a spoofed HOME", () => {
+  withGh(expectNormalPermission, { directory: "project/fake-home/.nix-profile/bin", fakeHome: true })
+})
+
+test("still rewrites with the OS account's default Nix state profile when HOME and XDG_STATE_HOME differ", () => {
+  withGh(expectCodexRewrite, {
+    directory: "account-home/.local/state/nix/profile/bin",
+    stateHome: "project/state",
+    fakeHome: true,
   })
-}
+})
 
 test.each([
   ["system", "/run/current-system/sw/bin"],
   ["per-user system", join("/etc/profiles/per-user", account, "bin")],
   ["default nix-env", "/nix/var/nix/profiles/default/bin"],
 ])("rewrites and allows Codex watches with gh in the %s profile", (_profile, directory) => {
-  withMockGhLookup(directory, (env, preload) => expectCodexRewrite({ env, preload }))
+  withGh(expectCodexRewrite, { ghDirectory: directory })
 })
 
 test("leaves another user's system profile to normal permission handling", () => {
-  withMockGhLookup(join("/etc/profiles/per-user", otherAccount, "bin"), (env, preload) => {
-    const result = output("codex", "gh pr checks --watch", { env, preload })
-    expect(result?.additionalContext).toContain("wait-ci.ts")
-    expect(result?.updatedInput).toBeUndefined()
-    expect(result?.permissionDecision).toBeUndefined()
-  })
+  withGh(expectNormalPermission, { ghDirectory: join("/etc/profiles/per-user", otherAccount, "bin") })
 })
 
 for (const host of ["claude", "codex"]) {
   test(`${host} rewrites a standalone PR watch and supplies next steps`, () => {
-    withGh(env => {
-      const result = output(host, "gh pr checks 42 --watch --interval 25 --required", { env })
+    withGh(options => {
+      const result = output(host, "gh pr checks 42 --watch --interval 25 --required", options)
       expect(result?.updatedInput).toEqual({
         command: "gh pr checks 42 --required",
         description: "CI",
@@ -102,8 +144,8 @@ for (const host of ["claude", "codex"]) {
 }
 
 test("rewrites a standalone run watch with an explicit run ID", () => {
-  withGh(env => {
-    expect(output("claude", "gh run watch 123 --repo owner/repo --exit-status", { env })?.updatedInput).toMatchObject({
+  withGh(options => {
+    expect(output("claude", "gh run watch 123 --repo owner/repo --exit-status", options)?.updatedInput).toMatchObject({
       command: "gh run view 123 --repo owner/repo --exit-status",
     })
   })
@@ -112,24 +154,19 @@ test("rewrites a standalone run watch with an explicit run ID", () => {
 test.each(["worktree/bin", "tmp/example/bin", ".nix-profile/bin/project/bin"])(
   "leaves gh in %s to normal permission handling",
   directory => {
-    withGh(env => {
-      const result = output("codex", "gh pr checks --watch", { env })
-      expect(result?.additionalContext).toContain("wait-ci.ts")
-      expect(result?.updatedInput).toBeUndefined()
-      expect(result?.permissionDecision).toBeUndefined()
-    }, directory)
+    withGh(expectNormalPermission, { directory: join("account-home", directory) })
   },
 )
 
 test("leaves an explicit gh path to normal permission handling", () => {
-  withGh((env, gh) => {
-    expect(output("codex", `'${gh}' pr checks --watch`, { env })?.updatedInput).toBeUndefined()
+  withGh((options, gh) => {
+    expect(output("codex", `'${gh}' pr checks --watch`, options)?.updatedInput).toBeUndefined()
   })
 })
 
 test.each(["auto", "plan", "unknown"])("Claude %s mode gives guidance without rewriting", permissionMode => {
-  withGh(env => {
-    const result = output("claude", "gh pr checks --watch", { env, permissionMode })
+  withGh(options => {
+    const result = output("claude", "gh pr checks --watch", { ...options, permissionMode })
     expect(result?.additionalContext).toContain("wait-ci.ts")
     expect(result?.updatedInput).toBeUndefined()
     expect(result?.permissionDecision).toBeUndefined()
