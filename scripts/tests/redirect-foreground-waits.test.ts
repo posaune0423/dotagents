@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const hook = new URL("../../claude/hooks/redirect-foreground-waits.ts", import.meta.url).pathname
+const account = Bun.spawnSync(["id", "-un"]).stdout.toString().trim()
+const otherAccount = `${account}-other`
 
 function output(
   host: string,
@@ -58,12 +60,29 @@ test.each([
   withGh(env => expectCodexRewrite({ env }), directory, stateHome)
 })
 
-test("rewrites and allows Codex watches with gh in the Nix system profile", () => {
+function withMockGhLookup(directory: string, verify: (env: NodeJS.ProcessEnv, preload: string) => void) {
   withGh(env => {
-    // Simulate lookup from the fixed system PATH without writing under /run.
     const preload = join(env.HOME!, "system-gh.ts")
-    writeFileSync(preload, 'Bun.which = name => name === "gh" ? "/run/current-system/sw/bin/gh" : null')
-    expectCodexRewrite({ env: { ...env, PATH: `/run/current-system/sw/bin:${env.PATH}` }, preload })
+    const gh = JSON.stringify(join(directory, "gh"))
+    writeFileSync(preload, `const which = Bun.which; Bun.which = name => name === "gh" ? ${gh} : which(name)`)
+    verify({ ...env, USER: otherAccount }, preload)
+  })
+}
+
+test.each([
+  ["system", "/run/current-system/sw/bin"],
+  ["per-user system", join("/etc/profiles/per-user", account, "bin")],
+  ["default nix-env", "/nix/var/nix/profiles/default/bin"],
+])("rewrites and allows Codex watches with gh in the %s profile", (_profile, directory) => {
+  withMockGhLookup(directory, (env, preload) => expectCodexRewrite({ env, preload }))
+})
+
+test("leaves another user's system profile to normal permission handling", () => {
+  withMockGhLookup(join("/etc/profiles/per-user", otherAccount, "bin"), (env, preload) => {
+    const result = output("codex", "gh pr checks --watch", { env, preload })
+    expect(result?.additionalContext).toContain("wait-ci.ts")
+    expect(result?.updatedInput).toBeUndefined()
+    expect(result?.permissionDecision).toBeUndefined()
   })
 })
 

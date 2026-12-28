@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
@@ -40,7 +41,7 @@ function resolvesToInstalledGh() {
   const mise = join(home, ".local/share/mise")
   const stateHome = process.env.XDG_STATE_HOME
   const state = stateHome && isAbsolute(stateHome) ? stateHome : join(home, ".local/state")
-  return (
+  if (
     [
       "/opt/homebrew/bin",
       "/usr/local/bin",
@@ -49,8 +50,20 @@ function resolvesToInstalledGh() {
       "/run/current-system/sw/bin",
       join(home, ".nix-profile/bin"),
       join(state, "nix/profile/bin"),
-    ].includes(directory) || directory.startsWith(join(mise, "installs/github-cli/"))
+      "/nix/var/nix/profiles/default/bin",
+    ].includes(directory) ||
+    directory.startsWith(join(mise, "installs/github-cli/"))
   )
+    return true
+
+  const perUserProfiles = "/etc/profiles/per-user/"
+  if (!directory.startsWith(perUserProfiles)) return false
+  // Bun's userInfo reads the username from the environment. An auto-allow must use the OS account.
+  const id = Bun.which("/usr/bin/id") ?? Bun.which("/run/current-system/sw/bin/id")
+  if (!id) return false
+  const result = spawnSync(id, ["-un"], { encoding: "utf8", env: {}, timeout: 750 })
+  const username = result.stdout?.trim()
+  return result.status === 0 && Boolean(username && directory === join(perUserProfiles, username, "bin"))
 }
 
 function parse(command: string) {

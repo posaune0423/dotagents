@@ -27,7 +27,9 @@ bot家の`topic-chat.json`を編集する。事前確認が必要なbotでは、
 
 ## 既存hookのBunをNixへ切り替える
 
-Nix storeまたはmiseのBunから導入すると、XDGのNixプロファイル、`~/.nix-profile`、`/run/current-system/sw`の順に実行可能なBunを探す。どのプロファイルにも無い場合は`bun`を登録する。その場合はbotを起動する環境の`PATH`からBunを実行できることを確認する。Homebrewなど通常の場所にあるBunはそのパスを使う。
+Nix storeまたはmiseのBunから導入すると、XDGのNixプロファイル、`~/.nix-profile`、`/run/current-system/sw`の順に実行可能なBunを探す。続いて`/etc/profiles/per-user/<user>/bin`(nix-darwinやHome Managerの`useUserPackages`)と`/nix/var/nix/profiles/default/bin`(`nix-env`の既定プロファイル)を調べる。`<user>`には実行中のOSアカウント名を使う。CI待機コマンドを書き換えるhookでも、この2つのディレクトリを`gh`の既知の配置先として扱う。
+
+どのプロファイルにも無い場合は`bun`を登録する。その場合はbotを起動する環境の`PATH`からBunを実行できることを確認する。Homebrewなど通常の場所にあるBunはそのパスを使う。
 
 修正を取り込んだ単独のdotagentsメインチェックアウトで、対象botごとに実行する。設定ファイルはCodexなら`.codex/hooks.json`、Claude Codeなら`.claude/settings.json`を指定する。
 

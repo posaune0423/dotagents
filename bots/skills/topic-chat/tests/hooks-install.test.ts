@@ -300,6 +300,14 @@ test("Nix and mise runtimes choose stable Bun profiles", () => {
   }
 })
 
+test.each([
+  ["/etc/profiles/per-user/fixture-user/bin/bun", miseBun],
+  ["/nix/var/nix/profiles/default/bin/bun", storeBun],
+])("chooses a Bun launcher at %s", (profile, execPath) => {
+  const options = { home: join(fixture, "user-home"), stateHome: "", username: () => "fixture-user" }
+  expect(stableBun(execPath, path => path === profile, options)).toBe(profile)
+})
+
 test("Bun falls back to PATH for ephemeral runtimes and keeps conventional installations", () => {
   const profile = { home: join(fixture, "user-home"), stateHome: "" }
   for (const ephemeral of [storeBun, miseBun, "/fixture/mise/installs/bun/1.4.4/bin/bun", "/fixture/mise/shims/bun"]) {

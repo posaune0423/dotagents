@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join, sep } from "node:path"
@@ -8,11 +9,19 @@ export function shellQuote(value: string): string {
   return "'" + value.replaceAll("'", "'\"'\"'") + "'"
 }
 
+function systemUsername(): string | undefined {
+  // Bun's userInfo reads USER, which launchers may leave unset or replace.
+  const id = Bun.which("/usr/bin/id") ?? Bun.which("/run/current-system/sw/bin/id")
+  if (!id) return
+  const result = spawnSync(id, ["-un"], { encoding: "utf8", env: {}, timeout: 750 })
+  if (result.status === 0) return result.stdout.trim() || undefined
+}
+
 /** Use a profile launcher that survives Nix GC and mise upgrades. */
 export function stableBun(
   execPath = process.execPath,
   executable = (path: string) => Bun.which(path) !== null,
-  { home = homedir(), stateHome = process.env.XDG_STATE_HOME } = {},
+  { home = homedir(), stateHome = process.env.XDG_STATE_HOME, username = systemUsername } = {},
 ): string {
   const managed =
     execPath.startsWith("/nix/store/") ||
@@ -20,11 +29,16 @@ export function stableBun(
     execPath.includes(`${sep}mise${sep}shims${sep}`)
   if (!managed) return execPath
   const state = stateHome && isAbsolute(stateHome) ? stateHome : join(home, ".local/state")
-  return (
-    [join(state, "nix/profile/bin/bun"), join(home, ".nix-profile/bin/bun"), "/run/current-system/sw/bin/bun"].find(
-      executable,
-    ) ?? "bun"
-  )
+  const existing = [
+    join(state, "nix/profile/bin/bun"),
+    join(home, ".nix-profile/bin/bun"),
+    "/run/current-system/sw/bin/bun",
+  ].find(executable)
+  if (existing) return existing
+  const user = username()
+  const candidates = ["/nix/var/nix/profiles/default/bin/bun"]
+  if (user) candidates.unshift(join("/etc/profiles/per-user", user, "bin/bun"))
+  return candidates.find(executable) ?? "bun"
 }
 
 export function cliCommand(home: string): string {
