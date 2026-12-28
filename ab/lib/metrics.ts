@@ -267,6 +267,12 @@ export function codexMetrics(events: Fields[], paths: Paths = {}) {
   const m = emptyMetrics("codex")
   const state = newState()
   const norm = (p: unknown) => normalizePath(p, paths)
+  const genericToolIds = new Set<string>()
+  const toolsByName = new Map<string, number>()
+  const countTool = (name: string) => {
+    m.toolCalls++
+    toolsByName.set(name, (toolsByName.get(name) ?? 0) + 1)
+  }
   let input = 0
   let cached = 0
   let output = 0
@@ -285,14 +291,22 @@ export function codexMetrics(events: Fields[], paths: Paths = {}) {
       m.completed = false
       m.error = textField(objectFields(ev.error).message) ?? textField(ev.message) ?? "error"
     }
-    if (ev.type !== "item.completed") continue
+    if (ev.type !== "item.started" && ev.type !== "item.completed") continue
     const item = objectFields(ev.item)
+    if (item.type === "tool_call") {
+      const id = textField(item.id)
+      const tool = textField(item.tool)
+      if (id && tool && !genericToolIds.has(id)) {
+        genericToolIds.add(id)
+        countTool(tool)
+      }
+    }
+    if (ev.type !== "item.completed") continue
     if (item.type === "agent_message") m.finalText = textField(item.text) ?? m.finalText
     if (item.type === "command_execution") {
       const command = norm(String(item.command ?? ""))
       const failed = typeof item.exit_code === "number" && item.exit_code !== 0
-      m.toolCalls++
-      m.toolsByName.shell = (m.toolsByName.shell ?? 0) + 1
+      countTool("shell")
       if (failed) m.toolErrors++
       recordCommand(m, state, command, failed)
       for (const match of command.matchAll(
@@ -301,13 +315,11 @@ export function codexMetrics(events: Fields[], paths: Paths = {}) {
         state.filesRead.add(match[1])
       m.actions.push(`Bash ${command.slice(0, 300)}${failed ? "  [failed]" : ""}`)
     } else if (item.type === "file_change") {
-      m.toolCalls++
-      m.toolsByName.patch = (m.toolsByName.patch ?? 0) + 1
+      countTool("patch")
       noteEdit(state)
       for (const change of objects(item.changes)) m.actions.push(`Edit ${norm(change.path)}`)
     } else if (item.type === "mcp_tool_call" || item.type === "web_search" || item.type === "collab_tool_call") {
-      m.toolCalls++
-      m.toolsByName[item.type] = (m.toolsByName[item.type] ?? 0) + 1
+      countTool(item.type)
       if (item.type === "collab_tool_call") m.subagents++
       m.actions.push(item.type)
     }
@@ -317,6 +329,7 @@ export function codexMetrics(events: Fields[], paths: Paths = {}) {
     m.cacheReadTokens = cached
     m.outputTokens = output
   }
+  m.toolsByName = Object.fromEntries(toolsByName)
   return finish(m, state)
 }
 
