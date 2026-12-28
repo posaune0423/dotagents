@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 type Ast = Record<string, unknown>
 type Args = Array<string | undefined>
@@ -36,10 +36,20 @@ function resolvesToInstalledGh() {
   const gh = Bun.which("gh")
   if (!gh) return false
   const directory = dirname(resolve(gh))
-  const mise = join(homedir(), ".local/share/mise")
+  const home = homedir()
+  const mise = join(home, ".local/share/mise")
+  const stateHome = process.env.XDG_STATE_HOME
+  const state = stateHome && isAbsolute(stateHome) ? stateHome : join(home, ".local/state")
   return (
-    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", join(mise, "shims")].includes(directory) ||
-    directory.startsWith(join(mise, "installs/github-cli/"))
+    [
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      join(mise, "shims"),
+      "/run/current-system/sw/bin",
+      join(home, ".nix-profile/bin"),
+      join(state, "nix/profile/bin"),
+    ].includes(directory) || directory.startsWith(join(mise, "installs/github-cli/"))
   )
 }
 

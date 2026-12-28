@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -18,6 +19,7 @@ let root: string
 let home: string
 let source: string
 let other: string
+let env: NodeJS.ProcessEnv
 
 beforeEach(() => {
   fixture = mkdtempSync(join(import.meta.dir, "../../node_modules/.bot-links-"))
@@ -26,13 +28,15 @@ beforeEach(() => {
   home = join(root, "arbitrary folder")
   other = join(root, "other")
   source = join(checkout, "bots/skills/example-private")
-  for (const path of [home, other, source]) mkdirSync(path, { recursive: true })
+  const userHome = join(fixture, "user-home")
+  for (const path of [home, other, source, userHome]) mkdirSync(path, { recursive: true })
+  env = { ...process.env, HOME: userHome, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" }
   writeFileSync(join(home, "bot.json"), '{"id":"selected","name":"Desk"}')
   writeFileSync(join(other, "bot.json"), '{"id":"other","name":"Desk"}')
   writeFileSync(join(source, "SKILL.md"), "private skill")
   cpSync(join(import.meta.dir, "../scripts"), join(checkout, "bots/scripts"), { recursive: true, force: true })
   manifest([{ id: "selected", note: "Desk", skills: [{ name: "example-private" }] }])
-  expect(Bun.spawnSync(["git", "init", "-q", checkout]).exitCode).toBe(0)
+  git(checkout, "init", "-q")
 })
 
 afterEach(() => rmSync(fixture, { recursive: true, force: true }))
@@ -42,7 +46,20 @@ function manifest(bots: unknown[]) {
 }
 
 function run(...args: string[]) {
-  return Bun.spawnSync([process.execPath, join(checkout, "bots/scripts/link.ts"), ...args, "--bots-root", root])
+  return Bun.spawnSync([process.execPath, join(checkout, "bots/scripts/link.ts"), ...args, "--bots-root", root], {
+    env,
+  })
+}
+
+function git(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(["git", "-C", cwd, ...args], { env })
+  expect(result.stderr.toString()).toBe("")
+  expect(result.exitCode).toBe(0)
+}
+
+function commitFixture() {
+  git(checkout, "add", "bots")
+  git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture")
 }
 
 test("previews, links, verifies and unlinks a declared skill in the matching bot home only", () => {
@@ -103,21 +120,28 @@ test("rejects undeclared and ambiguous IDs and needs no profiles when the manife
 
 test("refuses to install persistent links from a linked checkout", () => {
   const worktree = join(fixture, "disposable")
-  for (const args of [
-    ["add", "bots"],
-    ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "fixture"],
-    ["worktree", "add", "-q", "--detach", worktree],
-  ])
-    expect(Bun.spawnSync(["git", "-C", checkout, ...args]).exitCode).toBe(0)
-  const result = Bun.spawnSync([
-    process.execPath,
-    join(worktree, "bots/scripts/link.ts"),
-    "install",
-    "--bots-root",
-    root,
-  ])
+  commitFixture()
+  git(checkout, "worktree", "add", "-q", "--detach", worktree)
+  const result = Bun.spawnSync(
+    [process.execPath, join(worktree, "bots/scripts/link.ts"), "install", "--bots-root", root],
+    { env },
+  )
   expect(result.exitCode).toBe(2)
   expect(result.stderr.toString()).toContain("main dotagents checkout")
+  expect(existsSync(join(home, "skills"))).toBe(false)
+})
+
+test("refuses submodule installs and explains where to run them", () => {
+  const superproject = join(fixture, "dotfiles")
+  commitFixture()
+  git(fixture, "init", "-q", superproject)
+  git(superproject, "-c", "protocol.file.allow=always", "submodule", "add", "-q", checkout, "dotagents")
+  const result = Bun.spawnSync([process.execPath, join(superproject, "dotagents/bots/scripts/link.ts"), "install"], {
+    env,
+  })
+  expect(result.exitCode).toBe(2)
+  expect(result.stderr.toString()).toMatch(/submodule.*standalone main dotagents checkout/u)
+  expect(readdirSync(join(fixture, "user-home"))).toEqual([])
   expect(existsSync(join(home, "skills"))).toBe(false)
 })
 
@@ -128,7 +152,7 @@ test("defaults to ~/.orca/bots, not Orca's app data folder", () => {
   symlinkSync(root, join(fakeHome, ".orca/bots"))
   mkdirSync(appData)
   const result = Bun.spawnSync([process.execPath, join(checkout, "bots/scripts/link.ts"), "install", "--dry-run"], {
-    env: { ...process.env, HOME: fakeHome, ORCA_USER_DATA_PATH: appData },
+    env: { ...env, HOME: fakeHome, ORCA_USER_DATA_PATH: appData },
   })
   expect(result.exitCode).toBe(0)
   expect(result.stdout.toString()).toContain("example-private")

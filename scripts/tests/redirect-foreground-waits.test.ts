@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -8,9 +8,9 @@ const hook = new URL("../../claude/hooks/redirect-foreground-waits.ts", import.m
 function output(
   host: string,
   command: string,
-  { background = false, permissionMode = "default", env = process.env } = {},
+  { background = false, permissionMode = "default", env = process.env, preload = "" } = {},
 ) {
-  const result = Bun.spawnSync([process.execPath, hook, host], {
+  const result = Bun.spawnSync([process.execPath, ...(preload ? ["--preload", preload] : []), hook, host], {
     env,
     stdin: Buffer.from(
       JSON.stringify({
@@ -24,18 +24,48 @@ function output(
   return stdout ? (JSON.parse(stdout) as { hookSpecificOutput: Record<string, unknown> }).hookSpecificOutput : undefined
 }
 
-function withGh(verify: (env: NodeJS.ProcessEnv, gh: string) => void, trusted = true) {
+function withGh(
+  verify: (env: NodeJS.ProcessEnv, gh: string) => void,
+  directory = ".local/share/mise/shims",
+  stateHome = "",
+) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "redirect-waits-")))
   try {
-    const bin = join(home, trusted ? ".local/share/mise/shims" : "worktree/bin")
+    const bin = join(home, directory)
     mkdirSync(bin, { recursive: true })
     const gh = join(bin, "gh")
     writeFileSync(gh, "#!/bin/sh\nexit 1\n", { mode: 0o755 })
-    verify({ ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, gh)
+    const shfmt = Bun.which("shfmt")
+    if (!shfmt) throw new Error("shfmt is required")
+    symlinkSync(shfmt, join(bin, "shfmt"))
+    verify({ ...process.env, HOME: home, XDG_STATE_HOME: stateHome ? join(home, stateHome) : "", PATH: bin }, gh)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
 }
+
+function expectCodexRewrite(options: { env: NodeJS.ProcessEnv; preload?: string }) {
+  const result = output("codex", "gh pr checks --watch", options)
+  expect(result?.updatedInput).toMatchObject({ command: "gh pr checks" })
+  expect(result?.permissionDecision).toBe("allow")
+}
+
+test.each([
+  [".nix-profile/bin", ""],
+  [".local/state/nix/profile/bin", ""],
+  ["custom-state/nix/profile/bin", "custom-state"],
+])("rewrites and allows Codex watches with gh in %s", (directory, stateHome) => {
+  withGh(env => expectCodexRewrite({ env }), directory, stateHome)
+})
+
+test("rewrites and allows Codex watches with gh in the Nix system profile", () => {
+  withGh(env => {
+    // Simulate lookup from the fixed system PATH without writing under /run.
+    const preload = join(env.HOME!, "system-gh.ts")
+    writeFileSync(preload, 'Bun.which = name => name === "gh" ? "/run/current-system/sw/bin/gh" : null')
+    expectCodexRewrite({ env: { ...env, PATH: `/run/current-system/sw/bin:${env.PATH}` }, preload })
+  })
+})
 
 for (const host of ["claude", "codex"]) {
   test(`${host} rewrites a standalone PR watch and supplies next steps`, () => {
@@ -60,15 +90,19 @@ test("rewrites a standalone run watch with an explicit run ID", () => {
   })
 })
 
-test("leaves a worktree PATH executable and an explicit gh path to normal permission handling", () => {
-  withGh(env => {
-    for (const command of ["gh pr checks --watch", "/tmp/gh pr checks --watch"]) {
-      const result = output("codex", command, { env })
+test.each(["worktree/bin", "tmp/example/bin", ".nix-profile/bin/project/bin"])(
+  "leaves gh in %s to normal permission handling",
+  directory => {
+    withGh(env => {
+      const result = output("codex", "gh pr checks --watch", { env })
       expect(result?.additionalContext).toContain("wait-ci.ts")
       expect(result?.updatedInput).toBeUndefined()
       expect(result?.permissionDecision).toBeUndefined()
-    }
-  }, false)
+    }, directory)
+  },
+)
+
+test("leaves an explicit gh path to normal permission handling", () => {
   withGh((env, gh) => {
     expect(output("codex", `'${gh}' pr checks --watch`, { env })?.updatedInput).toBeUndefined()
   })

@@ -93,6 +93,15 @@ function botHome(root: string, id: string) {
 }
 
 function requireMainCheckout() {
+  const superproject = spawnSync("git", ["rev-parse", "--show-superproject-working-tree"], {
+    cwd: repo,
+    encoding: "utf8",
+  })
+  if (superproject.status === 0 && superproject.stdout.trim()) {
+    throw new Error(
+      "This checkout is a submodule. Run from the standalone main dotagents checkout (e.g. ~/ghq/github.com/posaune0423/dotagents).",
+    )
+  }
   const git = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
     cwd: repo,
     encoding: "utf8",
@@ -201,6 +210,7 @@ async function main() {
   const [action] = positionals
   if (positionals.length !== 1 || !["install", "verify", "uninstall"].includes(action))
     throw new Error("Usage: link.ts install|verify|uninstall [--bot <id>] [--bots-root <path>] [--dry-run]")
+  requireMainCheckout()
   const declared = readManifest()
   const targets = values.bot === undefined ? declared : declared.filter(bot => bot.id === values.bot)
   if (values.bot !== undefined && !targets.length) throw new Error("Bot ID is not in bots/manifest.json.")
@@ -208,7 +218,6 @@ async function main() {
     console.log("No bots declared in bots/manifest.json.")
     return
   }
-  requireMainCheckout()
   const root = realpathSync(values["bots-root"] ?? join(homedir(), ".orca", "bots"))
   const homes = targets.map(target => {
     const home = botHome(root, target.id)
