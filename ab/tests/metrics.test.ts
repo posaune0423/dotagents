@@ -177,12 +177,55 @@ test("codex: commands, exit codes and usage; cost stays unmeasured", () => {
   const m = codexMetrics(events, paths)
   assert.equal(m.completed, true)
   assert.equal(m.toolCalls, 3)
+  assert.deepEqual(m.toolsByName, { shell: 2, patch: 1 })
+  assert.equal(m.toolErrors, 1)
   assert.deepEqual(m.skills, ["create-pr"])
   assert.equal(m.failedCheckRuns, 1)
   assert.equal(m.costUsd, null)
   assert.equal(m.turns, null)
   assert.deepEqual([m.inputTokens, m.cacheReadTokens, m.outputTokens], [100, 80, 5])
   assert.equal(m.finalText, "fixed")
+})
+
+test("codex: counts each generic tool attempt once alongside dedicated items", () => {
+  const exec = { type: "tool_call", id: "item_0", tool: "exec" }
+  const shell = { type: "command_execution", id: "item_1", command: "printf ok" }
+  const events = [
+    { type: "item.started", item: exec },
+    { type: "item.started", item: shell },
+    { type: "item.completed", item: { ...shell, exit_code: 0 } },
+    { type: "item.completed", item: exec },
+    { type: "item.completed", item: { type: "tool_call", id: "item_2", tool: "unknown_tool" } },
+    { type: "item.completed", item: { type: "tool_call", id: "item_3", tool: "unknown_tool" } },
+    { type: "item.started", item: { type: "tool_call", id: "item_4", tool: "exec" } },
+    { type: "item.completed", item: { type: "function_call_output", id: "item_5", name: "exec" } },
+    { type: "item.completed", item: { type: "error", id: "item_6", message: "warning", severity: "warning" } },
+    { type: "item.completed", item: { type: "error", id: "item_7", message: "non-fatal item error" } },
+    { type: "turn.completed", usage: { input_tokens: 46, cached_input_tokens: 16, output_tokens: 14 } },
+  ]
+  const m = codexMetrics(events)
+  assert.equal(m.toolCalls, 5)
+  assert.deepEqual(m.toolsByName, { exec: 2, shell: 1, unknown_tool: 2 })
+  assert.equal(m.toolErrors, 0)
+  assert.equal(m.completed, true)
+  assert.equal(m.error, null)
+  assert.deepEqual([m.inputTokens, m.cacheReadTokens, m.outputTokens], [46, 16, 14])
+})
+
+test("codex: failed turns and stream errors keep pending attempts without inferring tool failures", () => {
+  const started = { type: "item.started", item: { type: "tool_call", id: "item_0", tool: "tool_search" } }
+  for (const failure of [
+    { type: "turn.failed", error: { message: "turn failed" } },
+    { type: "error", message: "stream failed" },
+  ]) {
+    const m = codexMetrics([started, failure])
+    assert.equal(m.toolCalls, 1)
+    assert.deepEqual(m.toolsByName, { tool_search: 1 })
+    assert.equal(m.toolErrors, 0)
+    assert.equal(m.completed, false)
+    assert.match(m.error ?? "", /failed$/)
+    assert.deepEqual([m.inputTokens, m.cacheReadTokens, m.outputTokens], [null, null, null])
+  }
 })
 
 test("parseChecks reads verdict lines and forbidden markers", () => {
