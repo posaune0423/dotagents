@@ -50,14 +50,16 @@ function withGh(
       preload,
       `const which = Bun.which
        const gh = ${mockGh}
+       const getentPath = "/usr/bin/getent"
+       const getentPaths = new Set([getentPath, "/run/current-system/sw/bin/getent"])
        Bun.which = name => {
-         if (name === "/usr/bin/getent") return name
+         if (getentPaths.has(name)) return getentPath
          if (name === "gh" && gh) return gh
          return which(name)
        }
        const spawnSync = Bun.spawnSync
        Bun.spawnSync = (cmd, options) => {
-         if (cmd[0] === "/usr/bin/getent") return { success: true, stdout: Buffer.from(${JSON.stringify(getent)}) }
+         if (getentPaths.has(cmd[0])) return { success: true, stdout: Buffer.from(${JSON.stringify(getent)}) }
          if (cmd[0] === "/usr/bin/dscacheutil") return { success: true, stdout: Buffer.from(${JSON.stringify(dscacheutil)}) }
          return spawnSync(cmd, options)
        }`,
