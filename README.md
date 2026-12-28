@@ -41,7 +41,9 @@ BotはOrcaのHome Chatで依頼を受け、作業が必要ならTopic tabに振�
 
 [Orca](https://github.com/stablyai/orca) · [pstack-orca](https://github.com/posaune0423/pstack-orca) · [編集用の図](./docs/task-flow.drawio) · [書き出しとロゴの出典](./docs/task-flow.md)
 
-Orcaで直接開いた新規チャットでは、その場で作業します。担当チャットは必要に応じてWorkerを起動し、Workerはsubagentに分担できます。Botは成果物を確認し、追加作業があれば担当チャットに戻し、完了すれば依頼元に返します。Bot間の依頼も依頼元のBotに返します。[起動元ごとの扱い](./bots/skills/topic-chat/SKILL.md#起動元ごとの扱い)
+Orcaで直接開いた新規チャットでは、その場で作業します。担当チャットは必要に応じてWorkerを起動し、Workerはsubagentに分担できます。複数の話題やProjectを並行して進められ、同じRunのWorker同士は[Orcaのメール](https://orca.dev/docs/cli/orchestration#messaging-notes)で連携できます。
+
+Botは成果物を確認し、追加作業があれば担当チャットに戻し、完了すれば依頼元に返します。Bot間の依頼も依頼元のBotに返します。[起動元ごとの扱い](./bots/skills/topic-chat/SKILL.md#起動元ごとの扱い)
 
 ## 外部スキル
 
@@ -192,3 +194,7 @@ just ab main main --n 3 # 同条件のばらつき
 ```
 
 結果は`data/evaluations/evidence-work/<run-id>/`に保存します。`arm-key.json`を開く前に`comparison.md`を採点し、`ratings.jsonl`を埋めます。`eval.ts --summarize-run <run-directory>`で集計します。私用・業務情報はコミットせず、Git管理外のJSONLを`--private-cases`で渡します。
+
+## 商標
+
+Slack is a trademark and service mark of Slack Technologies, Inc., registered in the U.S. and in other countries.

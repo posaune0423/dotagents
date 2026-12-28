@@ -12,7 +12,7 @@ GitHubのREADMEでは画像リンクの`#gh-light-mode-only`と`#gh-dark-mode-on
 ## ロゴの出典と利用条件
 
 - Orcaには[公式の青いアプリアイコン](https://github.com/stablyai/orca/blob/d2086eb0e6e33eb378242d762446666827cfd560/resources/app-icons/orca-blue.png)を使用しています。96×96pxに縮小して図に埋め込んでいます。[配布元のMITライセンス](https://github.com/stablyai/orca/blob/d2086eb0e6e33eb378242d762446666827cfd560/LICENSE)の著作権表示と許諾文を下に掲載します。
-- Slackの公式ロゴは[メディアキット](https://slack.com/intl/ja-jp/media-kit)から参照できます。[ブランド利用条件](https://slack.com/intl/ja-jp/terms-of-service/slack-brand)にロゴの再配布制限があるため、公開図ではSlackスレッドをテキストで示しています。
+- Slackの公式ロゴは[メディアキット](https://slack.com/intl/ja-jp/media-kit)から参照できます。[ブランド利用条件](https://slack.com/intl/ja-jp/terms-of-service/slack-brand)はロゴの配布や公開を制限しています。[Salesforceのガイドライン](https://www.salesforce.com/company/legal/tmcusageguidelines/)には製品統合や互換性を説明する図での条件付き許諾があります。今回の公開図の用途について、完成PNGへの掲載を認める根拠を確認できなかったため、Slackスレッドをテキストで示しています。国際利用向けの商標表記は[README末尾](../README.md#商標)にあります。
 
 ## OrcaのMITライセンス
 
