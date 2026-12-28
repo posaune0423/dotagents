@@ -137,7 +137,8 @@ test("refuses submodule installs and explains where to run them", () => {
   git(fixture, "init", "-q", superproject)
   git(superproject, "-c", "protocol.file.allow=always", "submodule", "add", "-q", checkout, "dotagents")
   const result = Bun.spawnSync([process.execPath, join(superproject, "dotagents/bots/scripts/link.ts"), "install"], {
-    env,
+    // The empty HOME assertion should measure linker writes, excluding Bun's transpiler cache.
+    env: { ...env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
   })
   expect(result.exitCode).toBe(2)
   expect(result.stderr.toString()).toMatch(/submodule.*standalone main dotagents checkout/u)
