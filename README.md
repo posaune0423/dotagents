@@ -34,14 +34,14 @@ nix develop
 
 ## タスク分配の流れ
 
-BotはOrcaのHome Chatで依頼を受け、作業が必要なら話題ごとのTopic tabに振り分けます。オーナーがOrcaで直接新規チャットを開いた場合は、その場で作業します。Slackのメンションや返信はスレッドに対応するチャットで扱い、元のスレッドに返します。
+BotはOrcaのHome Chatで依頼を受け、作業が必要ならTopic tabに振り分けます。Slackのメンションや返信はスレッドに対応するチャットで扱い、元のスレッドに返します。
 
-担当チャットは必要に応じてWorkerを起動し、Workerはsubagentに分担できます。Botが成果物を確認し、追加作業があれば担当チャットに戻し、完了すれば依頼元に返します。Bot間の依頼も依頼元のBotに返します。詳しい振り分けは[起動元ごとの扱い](./bots/skills/topic-chat/SKILL.md#起動元ごとの扱い)を参照してください。
-
-[![OrcaのHome ChatとSlackスレッドから担当チャットへ進み、Workerの成果物を依頼元へ返す流れ](./docs/task-flow.png)](./docs/task-flow.png#gh-light-mode-only)
-[![OrcaのHome ChatとSlackスレッドから担当チャットへ進み、Workerの成果物を依頼元へ返す流れ](./docs/task-flow-dark.png)](./docs/task-flow-dark.png#gh-dark-mode-only)
+[<img src="./docs/task-flow.png" width="640" alt="OrcaとSlackスレッドから担当チャットへ依頼し、Workerの成果物を依頼元へ返す流れ">](./docs/task-flow.png#gh-light-mode-only)
+[<img src="./docs/task-flow-dark.png" width="640" alt="OrcaとSlackスレッドから担当チャットへ依頼し、Workerの成果物を依頼元へ返す流れ">](./docs/task-flow-dark.png#gh-dark-mode-only)
 
 [Orca](https://github.com/stablyai/orca) · [pstack-orca](https://github.com/posaune0423/pstack-orca) · [編集用の図](./docs/task-flow.drawio) · [書き出しとロゴの出典](./docs/task-flow.md)
+
+Orcaで直接開いた新規チャットでは、その場で作業します。担当チャットは必要に応じてWorkerを起動し、Workerはsubagentに分担できます。Botは成果物を確認し、追加作業があれば担当チャットに戻し、完了すれば依頼元に返します。Bot間の依頼も依頼元のBotに返します。[起動元ごとの扱い](./bots/skills/topic-chat/SKILL.md#起動元ごとの扱い)
 
 ## 外部スキル
 
