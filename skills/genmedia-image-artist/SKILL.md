@@ -18,7 +18,7 @@ Open the client with the Nano Banana configuration for the account you want to u
 - Claude Code: `claude --mcp-config "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.dotfiles-mcp/nanobanana.json"`
 - Codex: `codex --profile dotfiles-nanobanana`
 
-Use the [dotfiles MCP migration guide](https://github.com/posaune0423/dotfiles#blender-mcp) to prepare the configuration files. In the Nano Banana session, invoke this skill and use `nanobanana_image_generation`.
+Follow the setup or migration instructions in the [dotfiles Blender MCP guide](https://github.com/posaune0423/dotfiles/blob/main/docs/blender-mcp.md). The setup command also prepares the Nano Banana opt-in files for profiles with an existing Nano Banana server. In the Nano Banana session, invoke this skill and use `nanobanana_image_generation`.
 
 ## Core Workflows
 

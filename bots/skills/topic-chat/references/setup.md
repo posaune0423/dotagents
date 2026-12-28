@@ -25,6 +25,46 @@ bot家の`topic-chat.json`を編集する。事前確認が必要なbotでは、
 
 解除では管理対象のskillリンクとhookを外す。設定値、送信記録、バックアップ、他のhookは保持する。復旧時は、シェルから解除を実行してチャットを開き直す。インストーラーのファイルも失われた場合は、各ホストの設定でコマンド末尾が`--dotagents-topic-chat`のハンドラーと、このスキルを指すsymlinkを外す。CLIが異常終了して`.topic-chat.lock`が残った場合は、そのbotでtopic-chatとOrcaの送信が動いていないことを確認してから空のロックディレクトリを外す。送信記録を維持して元の処理を再実行する。
 
+## 既存hookのBunをNixへ切り替える
+
+Nix storeまたはmiseのBunから導入すると、XDGのNixプロファイル、`~/.nix-profile`、`/run/current-system/sw`の順に実行可能なBunを探す。続いて`/etc/profiles/per-user/<user>/bin`(nix-darwinやHome Managerの`useUserPackages`)と`/nix/var/nix/profiles/default/bin`(`nix-env`の既定プロファイル)を調べる。`<user>`には実行中のOSアカウント名を使う。CI待機コマンドを書き換えるhookでも、この2つのディレクトリを`gh`の既知の配置先として扱う。
+
+どのプロファイルにも無い場合は`bun`を登録する。その場合はbotを起動する環境の`PATH`からBunを実行できることを確認する。Homebrewなど通常の場所にあるBunはそのパスを使う。
+
+修正を取り込んだ単独のdotagentsメインチェックアウトで、対象botごとに実行する。設定ファイルはCodexなら`.codex/hooks.json`、Claude Codeなら`.claude/settings.json`を指定する。
+
+```sh
+bot_home="$HOME/.orca/bots/<botのディレクトリ名>"
+hook_file="$bot_home/.codex/hooks.json"  # Claude Codeは .claude/settings.json
+id=$(jq -er '.id' "$bot_home/bot.json")
+marker="'--dotagents-topic-chat'"
+topic_hooks() {
+  jq -r --arg marker "$marker" \
+    '.hooks[]?[]?.hooks[]?.command? | strings | select(endswith($marker))' "$hook_file"
+}
+other_hooks() {
+  jq -S --arg marker "$marker" '
+    [.hooks | to_entries[] | .key as $event | .value[] | . as $group | .hooks[]? |
+    select((.command | if type == "string" then endswith($marker) else false end) | not) |
+    [$event, ($group | del(.hooks)), .]]' "$hook_file"
+}
+before=$(mktemp)
+topic_hooks | grep -F '/mise/installs/bun/'
+other_hooks > "$before"
+just plan-bot-skills --bot "$id"
+```
+
+旧Bunのパスとプレビューを確認してから再導入する。
+
+```sh
+just link-bot-skills --bot "$id" &&
+  just verify-bot-skills --bot "$id"
+topic_hooks
+other_hooks | diff -u "$before" -
+```
+
+topic-chatの各コマンドの先頭が予定したBun(例`/run/current-system/sw/bin/bun`)で、`/nix/store/`やmiseのパスが消え、`diff`が空であることを確認する。Codexはコマンドが変わると信頼ハッシュも変わる。botが実際に使用するアカウントで`/hooks`を開いて再承認する。
+
 ## SOUL.md に追加できる文面
 
 > Home Chat は依頼の窓口に使う。新しい話題の作業を引き受けるときは、短いタイトルと引き継ぎ文を用意し、リンクがあれば topic-chat open に渡す。オーナーが開いた新規チャットや既に受け持っている外部スレッドは、その場で話題が分かる名前を付ける。既存 item は所有チャットで進め、返信は元の場所に返す。外部には内部チャット名を出さない。定期巡回で作業が見つからなければ、その回は終了する。

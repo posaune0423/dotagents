@@ -39,14 +39,16 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 main_checkout_root() {
 	local common
+	if [[ -n "$(git -C "${REPO_ROOT}" rev-parse --show-superproject-working-tree 2>/dev/null)" ]]; then
+		echo "ERROR: This checkout is a submodule. Run from the standalone main dotagents checkout (e.g. ~/ghq/github.com/posaune0423/dotagents)." >&2
+		return 1
+	fi
 	if common="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
 		dirname -- "${common}"
 	else
 		printf '%s\n' "${REPO_ROOT}"
 	fi
 }
-
-SOURCE_ROOT="$(main_checkout_root)"
 
 DO_HOME=false
 HOME_ALL=false
@@ -87,6 +89,8 @@ while [[ $# -gt 0 ]]; do
 		;;
 	esac
 done
+
+SOURCE_ROOT="$(main_checkout_root)"
 
 timestamp() { date +"%Y%m%d-%H%M%S"; }
 

@@ -6,6 +6,9 @@ GIT_COMMON_DIR="$(git -C "${ROOT}" rev-parse --path-format=absolute --git-common
 SOURCE_ROOT="$(dirname -- "${GIT_COMMON_DIR}")"
 TEST_ROOT="$(mktemp -d)"
 TEST_HOME="${TEST_ROOT}/home"
+export HOME="${TEST_HOME}"
+export GIT_CONFIG_GLOBAL=/dev/null
+export GIT_CONFIG_NOSYSTEM=1
 
 cleanup() {
 	rm -rf -- "${TEST_ROOT}"
@@ -179,6 +182,21 @@ git -C "${FIXTURE_MAIN}" add .
 git -C "${FIXTURE_MAIN}" -c user.name=test -c user.email=test@example.com commit -qm fixture
 git -C "${FIXTURE_MAIN}" worktree add -q --detach "${FIXTURE_WORKTREE}"
 FIXTURE_MAIN_CANONICAL="$(cd "${FIXTURE_MAIN}" && pwd -P)"
+
+SUPERPROJECT="${TEST_ROOT}/dotfiles"
+SUBMODULE_HOME="${TEST_ROOT}/submodule-home"
+mkdir -- "${SUBMODULE_HOME}"
+git init -q "${SUPERPROJECT}"
+git -C "${SUPERPROJECT}" -c protocol.file.allow=always submodule add -q "${FIXTURE_MAIN}" dotagents
+if HOME="${SUBMODULE_HOME}" bash "${SUPERPROJECT}/dotagents/scripts/link-dotagents.sh" --home --all --tool-links >"${TEST_ROOT}/submodule.log" 2>&1; then
+	fail "global linker accepted a submodule checkout"
+fi
+if HOME="${SUBMODULE_HOME}" bash "${SUPERPROJECT}/dotagents/scripts/link-dotagents.sh" --verify >>"${TEST_ROOT}/submodule.log" 2>&1; then
+	fail "global verifier accepted a submodule checkout"
+fi
+[[ "$(rg -c 'submodule.*standalone main dotagents checkout' "${TEST_ROOT}/submodule.log")" == 2 ]] ||
+	fail "expected a standalone checkout diagnostic from both modes: $(cat "${TEST_ROOT}/submodule.log")"
+[[ -z "$(ls -A -- "${SUBMODULE_HOME}")" ]] || fail "global linker wrote to HOME before rejecting the submodule"
 
 HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --home --all --tool-links
 assert_link "${WORKTREE_HOME}/.codex/AGENTS.md" "${FIXTURE_MAIN_CANONICAL}/codex/AGENTS.md"
