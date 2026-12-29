@@ -90,7 +90,15 @@ function parse(command: string) {
 }
 
 const ciValueFlags = new Set(["-R", "--repo", "-i", "--interval", "--json", "-q", "--jq", "-t", "--template"])
-const watchOnly = new Set(["--watch", "--watch=true", "--fail-fast", "-i", "--interval"])
+
+function booleanFlag(arg: string | undefined, flag: string) {
+  if (arg === flag) return true
+  if (!arg?.startsWith(`${flag}=`)) return
+  // gh uses pflag, which accepts Go's strconv.ParseBool spellings.
+  const value = arg.slice(flag.length + 1)
+  if (["1", "t", "T", "true", "True", "TRUE"].includes(value)) return true
+  if (["0", "f", "F", "false", "False", "FALSE"].includes(value)) return false
+}
 
 function inspectGh([executable, group, action, ...args]: Args) {
   if (group !== "pr" || action !== "checks") {
@@ -99,8 +107,8 @@ function inspectGh([executable, group, action, ...args]: Args) {
     let runId = false
     for (let index = 0; index < args.length; index++) {
       const arg = args[index]
-      if (arg === "--compact") continue
-      if (arg === "--exit-status") {
+      if (booleanFlag(arg, "--compact") !== undefined) continue
+      if (arg && booleanFlag(arg, "--exit-status") !== undefined) {
         output.push(arg)
         continue
       }
@@ -127,21 +135,24 @@ function inspectGh([executable, group, action, ...args]: Args) {
       output.push(...args.slice(index))
       break
     }
-    if (arg === "--watch" || arg === "--watch=true") watch = true
-    if (arg === "--watch=false") {
-      watch = false
+    const watchFlag = booleanFlag(arg, "--watch")
+    if (watchFlag !== undefined) {
+      watch = watchFlag
       continue
     }
+    if (booleanFlag(arg, "--fail-fast") !== undefined) continue
     const flag = arg?.split("=", 1)[0]
     if (ciValueFlags.has(flag ?? "")) {
       const value = flag === arg ? args[++index] : undefined
-      if (watchOnly.has(flag ?? "")) continue
+      if (flag === "-i" || flag === "--interval") continue
       output.push(arg)
       if (flag === arg) output.push(value)
       safe &&= flag === "-R" || flag === "--repo" || flag === "--json"
-    } else if (!watchOnly.has(arg ?? "")) {
+    } else {
       output.push(arg)
-      safe &&= arg === "--required" || Boolean(arg && /^[\w./:@%+-]+$/.test(arg) && !arg.startsWith("-"))
+      safe &&=
+        booleanFlag(arg, "--required") !== undefined ||
+        Boolean(arg && /^[\w./:@%+-]+$/.test(arg) && !arg.startsWith("-"))
     }
   }
   if (watch) return { hint: ciHint, replacement: safe ? output : undefined }
