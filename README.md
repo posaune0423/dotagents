@@ -7,12 +7,12 @@
 flakesを有効にした[Nix](https://nixos.org/download/)を使います。[flake.nix](flake.nix)のdevShellにjust、Bun、検証ツールが揃います。
 
 ```sh
-nix run .#setup    # 初回のみ。bun installとGit hookの導入
+nix run .#setup    # 初回のみ
 nix develop
 ```
 
-- devShell内で初回セットアップする場合は`just bootstrap`を使います。
-- [direnv](https://direnv.net/)を使う場合は初回に`direnv allow`を実行します。[.envrc](.envrc)がdevShellを読み込みます。
+- `nix run .#setup`は`bun install`で依存を揃え、`prepare`でGit hookを導入します。devShell内でセットアップする場合は、同じ`bun install`を実行する`just bootstrap`を使えます。
+- [direnv](https://direnv.net/)でdevShellに入る場合は、初回に`direnv allow`を実行します。[.envrc](.envrc)がdevShellを読み込みます。
 - 単発実行は`nix develop -c just check`の形を使います。シェルを挟む場合は`bash -c`でdevShellのPATHを維持します。
 - Nixを使わない場合は[just](https://github.com/casey/just#installation)、[Bun](https://bun.sh)、検証用CLIを用意し、`bun install`を実行します。
 
@@ -88,6 +88,7 @@ agy plugin install https://github.com/posaune0423/pstack-orca
 | コピーで同期               | `just install /path/to/project`        |
 
 - `link-global`は`~/.agents`の共通アセットと各ホストの管理対象をメインチェックアウトにリンクします。worktreeから実行しても同じです。既存の実ファイルやディレクトリは日時付きで退避します。
+- dotfilesのsubmoduleを使っている場合も、グローバルリンクの作成・検証とbot専用スキルの導入は単独のdotagentsメインチェックアウト(例`~/ghq/github.com/posaune0423/dotagents`)を使います。
 - `~/.claude/{rules,skills}`と`~/.codex/rules`から`~/.agents`を参照するリンクは別途管理します。`~/.codex/rules`が実ディレクトリの場合は`rules/git-safety.rules`をコピーし、Codexを再起動します。
 - `just link-codex-prompts`は`~/.codex/commands`を削除し、`~/.codex/prompts`とCodexのhook設定・ディレクトリをリンクします。
 - `link-project`は`<project>/.agents`の既存項目を優先し、足りない共通項目だけをリンクします。各ホストの既存の`skills/`、`commands/`、`rules/`ディレクトリは日時付きで退避し、`.agents/`へのリンクに置き換えます。使い続ける項目は事前に`.agents/`へ統合します。[プロジェクト専用スキルの手順](skills/projects/README.md#プロジェクト内のセッションでだけ読み込む)
@@ -147,7 +148,7 @@ git clone --depth 1 https://github.com/posaune0423/dotagents.git ~/dotagents && 
 | `redirect-foreground-waits.ts`            | 単独のCI監視を1回の確認に変更                       |
 | `user_prompt_submit_proactive_context.sh` | Codexに`evidence-work`の起動判断を補足              |
 
-- TypeScript hookの依存はメインチェックアウトで`bun install --frozen-lockfile --ignore-scripts`を実行して揃えます。
+- メインチェックアウトの[セットアップ](#セットアップ)でTypeScript hookの依存も揃います。
 - [日本語表記チェッカー](scripts/ja-typography.ts)は`bun scripts/ja-typography.ts --check`で検査し、`--fix`で修正します。他のリポジトリでhookを無効にするにはルートに`.no-ja-typography`を置きます。
 - Claude Codeの通信再試行は`claude/settings.template.json`の`env`を利用中のプロファイルに反映します。[再試行の仕様](https://code.claude.com/docs/en/errors#tune-retry-behavior)
 

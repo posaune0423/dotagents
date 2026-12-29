@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs"
-import { homedir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 type Ast = Record<string, unknown>
 type Args = Array<string | undefined>
@@ -31,15 +30,50 @@ function commandName(name: string | undefined) {
   return name && basename(name)
 }
 
+function systemAccount() {
+  // Bun's userInfo reads HOME and USER. Query the effective UID with a system tool instead.
+  const uid = process.geteuid?.()
+  if (uid === undefined) return
+  const mac = process.platform === "darwin"
+  const tool = mac
+    ? "/usr/bin/dscacheutil"
+    : (Bun.which("/usr/bin/getent") ?? Bun.which("/run/current-system/sw/bin/getent"))
+  if (!tool) return
+  const cmd = mac ? [tool, "-q", "user", "-a", "uid", String(uid)] : [tool, "passwd", String(uid)]
+  const result = Bun.spawnSync(cmd, { env: {}, stdout: "pipe", stderr: "ignore", timeout: 750 })
+  if (!result.success) return
+  const record = result.stdout.toString().trim()
+  if (mac) return { username: /^name: (.+)$/m.exec(record)?.[1], home: /^dir: (.+)$/m.exec(record)?.[1] }
+  const fields = record.split(":")
+  return { username: fields[0], home: fields[5] }
+}
+
 // Codex requires an approval with every rewrite, so rewrite only the gh that a known installer owns.
 function resolvesToInstalledGh() {
   const gh = Bun.which("gh")
   if (!gh) return false
   const directory = dirname(resolve(gh))
-  const mise = join(homedir(), ".local/share/mise")
+  if (
+    [
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "/usr/bin",
+      "/run/current-system/sw/bin",
+      "/nix/var/nix/profiles/default/bin",
+    ].includes(directory)
+  )
+    return true
+
+  const account = systemAccount()
+  if (!account) return false
+  const { home, username } = account
+  if (username && directory === join("/etc/profiles/per-user", username, "bin")) return true
+  if (!home || !isAbsolute(home)) return false
+  const mise = join(home, ".local/share/mise")
   return (
-    ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", join(mise, "shims")].includes(directory) ||
-    directory.startsWith(join(mise, "installs/github-cli/"))
+    [join(mise, "shims"), join(home, ".nix-profile/bin"), join(home, ".local/state/nix/profile/bin")].includes(
+      directory,
+    ) || directory.startsWith(join(mise, "installs/github-cli/"))
   )
 }
 

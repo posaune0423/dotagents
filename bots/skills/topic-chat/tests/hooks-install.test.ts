@@ -25,6 +25,7 @@ beforeEach(() => {
   root = join(fixture, "bots")
   home = join(root, "test home's folder")
   mkdirSync(home, { recursive: true })
+  mkdirSync(join(fixture, "user-home"))
   writeFileSync(join(home, "bot.json"), JSON.stringify({ id: "test-id", name: "Test Desk" }))
 })
 afterEach(() => rmSync(fixture, { recursive: true, force: true }))
@@ -57,7 +58,13 @@ function hook(host: Host, input: string) {
     stdin: Buffer.from(input),
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, ORCA_AGENT_SESSION_ID: "", ORCA_CLI_COMMAND: "/missing-orca" },
+    env: {
+      ...process.env,
+      HOME: join(fixture, "user-home"),
+      XDG_STATE_HOME: "",
+      ORCA_AGENT_SESSION_ID: "",
+      ORCA_CLI_COMMAND: "/missing-orca",
+    },
   })
   return { code: run.exitCode, out: run.stdout.toString(), err: run.stderr.toString() }
 }
@@ -144,11 +151,25 @@ test("advisory hooks do not infer an Orca chat, and use each host's context outp
 
 function install(...options: string[]) {
   const path = join(fixture, "checkout", "bots", "scripts", "link.ts")
-  return Bun.spawnSync([bun, path, "--bot", "test-id", "--bots-root", root, ...options], {
-    cwd: fixture,
-    stdout: "pipe",
-    stderr: "pipe",
-  })
+  const preload = join(fixture, "exec-path.ts")
+  return Bun.spawnSync(
+    [
+      bun,
+      ...(existsSync(preload) ? ["--preload", preload] : []),
+      path,
+      "--bot",
+      "test-id",
+      "--bots-root",
+      root,
+      ...options,
+    ],
+    {
+      cwd: fixture,
+      env: { ...process.env, HOME: join(fixture, "user-home"), XDG_STATE_HOME: "" },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  )
 }
 
 function writeManifest(selected: readonly Host[] = hosts, promptReminder = true) {
@@ -262,11 +283,71 @@ test("installer refuses symlinks before touching any configuration", () => {
   expect(existsSync(join(home, "skills/topic-chat"))).toBe(false)
 })
 
-test("hooks call a version-free mise Bun path when one exists", () => {
-  const pinned = "/u/.local/share/mise/installs/bun/1.4.4/bin/bun"
-  const latest = "/u/.local/share/mise/installs/bun/latest/bin/bun"
-  expect(stableBun(pinned, path => path === latest)).toBe(latest)
-  expect(stableBun(pinned, () => false)).toBe(pinned)
-  expect(stableBun(latest, () => true)).toBe(latest)
-  expect(stableBun("/opt/homebrew/bin/bun", () => true)).toBe("/opt/homebrew/bin/bun")
+const storeBun = "/nix/store/hash-bun-1.4.5/bin/bun"
+const miseBun = "/fixture/mise/installs/bun/latest/bin/bun"
+
+test("Nix and mise runtimes choose stable Bun profiles", () => {
+  const userHome = join(fixture, "user-home")
+  const stateHome = join(userHome, "state")
+  const profiles = [
+    [storeBun, "/run/current-system/sw/bin/bun", ""],
+    [storeBun, join(userHome, ".local/state/nix/profile/bin/bun"), ""],
+    [miseBun, join(stateHome, "nix/profile/bin/bun"), stateHome],
+    [miseBun, join(userHome, ".nix-profile/bin/bun"), ""],
+  ] as const
+  for (const [execPath, profile, xdgStateHome] of profiles) {
+    expect(stableBun(execPath, path => path === profile, { home: userHome, stateHome: xdgStateHome })).toBe(profile)
+  }
+})
+
+test.each([
+  ["/etc/profiles/per-user/fixture-user/bin/bun", miseBun],
+  ["/nix/var/nix/profiles/default/bin/bun", storeBun],
+])("chooses a Bun launcher at %s", (profile, execPath) => {
+  const options = { home: join(fixture, "user-home"), stateHome: "", username: () => "fixture-user" }
+  expect(stableBun(execPath, path => path === profile, options)).toBe(profile)
+})
+
+test("Bun falls back to PATH for ephemeral runtimes and keeps conventional installations", () => {
+  const profile = { home: join(fixture, "user-home"), stateHome: "" }
+  for (const ephemeral of [storeBun, miseBun, "/fixture/mise/installs/bun/1.4.4/bin/bun", "/fixture/mise/shims/bun"]) {
+    expect(stableBun(ephemeral, () => false, profile)).toBe("bun")
+  }
+  expect(stableBun("/opt/homebrew/bin/bun", () => true, profile)).toBe("/opt/homebrew/bin/bun")
+})
+
+test("reinstall replaces duplicate mise handlers and retains unrelated hooks", () => {
+  setupCheckout()
+  writeManifest(["codex"], false)
+  const userHome = join(fixture, "user-home")
+  const profile = join(userHome, ".local/state/nix/profile/bin/bun")
+  mkdirSync(join(profile, ".."), { recursive: true })
+  symlinkSync(bun, profile)
+  writeFileSync(join(fixture, "exec-path.ts"), "process.execPath = " + JSON.stringify(miseBun))
+  const config = join(home, ".codex/hooks.json")
+  mkdirSync(join(home, ".codex"))
+  const old = {
+    type: "command",
+    command: `'${miseBun}' '/old/topic-chat/scripts/hook.ts' 'codex' 'bot-home' '--dotagents-topic-chat'`,
+  }
+  const unrelated = { type: "command", command: "echo existing" }
+  const otherEvent = [{ hooks: [unrelated] }]
+  writeFileSync(
+    config,
+    JSON.stringify({
+      hooks: { PreToolUse: [{ matcher: "^Bash$", hooks: [old, unrelated, old] }], Stop: otherEvent },
+    }),
+  )
+
+  const result = install("install")
+  expect(result.exitCode).toBe(0)
+  const hooks = JSON.parse(readFileSync(config, "utf8")).hooks
+  expect(hooks.PreToolUse).toEqual([
+    {
+      matcher: "^Bash$",
+      hooks: [unrelated, { type: "command", command: expect.stringContaining(`'${profile}' `), timeout: 5 }],
+    },
+  ])
+  expect(hooks.Stop).toEqual(otherEvent)
+  expect(install("install").stdout.toString()).toContain("No changes.")
 })
