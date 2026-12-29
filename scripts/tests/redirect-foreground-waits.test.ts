@@ -143,6 +143,54 @@ for (const host of ["claude", "codex"]) {
       expect(result?.permissionDecision).toBe(host === "codex" ? "allow" : undefined)
     })
   })
+
+  test.each([
+    ["gh run watch 42 --compact=true", "gh run view 42"],
+    ["gh run watch 42 --exit-status=true", "gh run view 42 --exit-status=true"],
+    ["gh pr checks 42 --watch --fail-fast=true", "gh pr checks 42"],
+    ["gh pr checks 42 --watch --required=true", "gh pr checks 42 --required=true"],
+    [
+      "gh run watch 42 --compact=false --exit-status --exit-status=false",
+      "gh run view 42 --exit-status --exit-status=false",
+    ],
+    ["gh run watch 42 --exit-status=false --exit-status", "gh run view 42 --exit-status=false --exit-status"],
+    ["gh pr checks 42 --watch=false --watch=true --fail-fast --fail-fast=false", "gh pr checks 42"],
+    ["gh pr checks 42 --watch=true --required --required=false", "gh pr checks 42 --required --required=false"],
+    ["gh pr checks 42 --watch=true --required=false --required", "gh pr checks 42 --required=false --required"],
+    ["gh pr checks 42 --watch=0 --watch=True --fail-fast=F", "gh pr checks 42"],
+    ["gh pr checks 42 --watch=true -- --required=false", "gh pr checks 42 -- --required=false"],
+  ])(`${host} rewrites %s`, (command, expected) => {
+    withGh(options => {
+      const result = output(host, command, options)
+      expect(result?.additionalContext).toContain("wait-ci.ts")
+      expect(result?.updatedInput).toMatchObject({ command: expected })
+      expect(result?.permissionDecision).toBe(host === "codex" ? "allow" : undefined)
+    })
+  })
+
+  test.each([
+    ["gh run watch 42 --compact=true && git status", true],
+    ["gh run watch 42 --exit-status=true --exit-status=maybe", true],
+    ["gh run watch 42 --compact=", true],
+    ["gh pr checks 42 --watch=true --watch=false", false],
+    ["gh pr checks 42 --watch --watch=0", false],
+    ["gh pr checks 42 --watch=true --watch=true=false", true],
+    ["gh pr checks 42 --watch=true --required=", true],
+    ["gh pr checks 42 --watch=true --fail-fast=maybe", true],
+    ['gh pr checks 42 --watch=true --fail-fast="$value"', true],
+    ["gh pr checks 42 --jq '--watch=true'", false],
+    ["gh pr checks -- --watch=true", false],
+    ["gh pr checks 42 --watching=true", false],
+    ["gh run view 42 --exit-status=true", false],
+  ])(`${host} leaves %s unchanged`, (command, hinted) => {
+    withGh(options => {
+      const result = output(host, command, options)
+      expect(result?.updatedInput).toBeUndefined()
+      expect(result?.permissionDecision).toBeUndefined()
+      if (hinted) expect(result?.additionalContext).toContain("wait-ci.ts")
+      else expect(result).toBeUndefined()
+    })
+  })
 }
 
 test("rewrites a standalone run watch with an explicit run ID", () => {
