@@ -1,20 +1,20 @@
-# タスク分配図の書き出しとロゴの出典
+# Task flow diagram export and logo sources
 
-[task-flow.drawio](./task-flow.drawio)を編集し、リポジトリのルートでdraw.io DesktopのCLIを使って両テーマを書き出します。書き出しにはdraw.io Desktop 32.8.0とHiragino Sansを使いました。
+Edit [task-flow.drawio](./task-flow.drawio) and export both themes from the repository root with the draw.io Desktop CLI. The published images were generated with draw.io Desktop 32.8.0 and Hiragino Sans.
 
 ```sh
 drawio --export --theme light --width 1280 --output docs/task-flow.png docs/task-flow.drawio
 drawio --export --theme dark --width 1280 --output docs/task-flow-dark.png docs/task-flow.drawio
 ```
 
-GitHubのREADMEでは画像リンクの`#gh-light-mode-only`と`#gh-dark-mode-only`で表示を切り替えます。図内のリポジトリへのリンクはdraw.ioで開けます。READMEでは図の直下に同じリンクを置いています。
+GitHub uses `#gh-light-mode-only` and `#gh-dark-mode-only` on the README's image links to select the right image. Open the repository links from the diagram in draw.io or from the links below the diagram in the README.
 
-## ロゴの出典と利用条件
+## Logo sources and usage terms
 
-- Orcaには[公式の青いアプリアイコン](https://github.com/stablyai/orca/blob/d2086eb0e6e33eb378242d762446666827cfd560/resources/app-icons/orca-blue.png)を使用しています。96×96pxに縮小して図に埋め込んでいます。[配布元のMITライセンス](https://github.com/stablyai/orca/blob/d2086eb0e6e33eb378242d762446666827cfd560/LICENSE)の著作権表示と許諾文を下に掲載します。
-- Slackの公式ロゴは[メディアキット](https://slack.com/intl/ja-jp/media-kit)から参照できます。[ブランド利用条件](https://slack.com/intl/ja-jp/terms-of-service/slack-brand)はロゴの配布や公開を制限しています。[Salesforceのガイドライン](https://www.salesforce.com/company/legal/tmcusageguidelines/)には製品統合や互換性を説明する図での条件付き許諾があります。今回の公開図の用途について、完成PNGへの掲載を認める根拠を確認できなかったため、Slackスレッドをテキストで示しています。国際利用向けの商標表記は[README末尾](../README.md#商標)にあります。
+- Orca's [official blue app icon](https://github.com/stablyai/orca/blob/d2086eb0e6e33eb378242d762446666827cfd560/resources/app-icons/orca-blue.png) is embedded at 96 × 96 px. The copyright and permission notices from the [upstream MIT license](https://github.com/stablyai/orca/blob/d2086eb0e6e33eb378242d762446666827cfd560/LICENSE) appear below.
+- Slack's official logo is available from its [media kit](https://slack.com/intl/ja-jp/media-kit). The [Slack Brand Terms of Service](https://slack.com/intl/ja-jp/terms-of-service/slack-brand) restrict distribution and publication of the logo. The [Salesforce guidelines](https://www.salesforce.com/company/legal/tmcusageguidelines/) allow certain product integration and compatibility diagrams. Permission to include the logo in the published PNGs could not be confirmed for this workflow diagram, so the Slack thread uses a text label. The [README trademark notice](../README.md#trademarks) follows the wording for international use.
 
-## OrcaのMITライセンス
+## Orca MIT license
 
 ```text
 MIT License
