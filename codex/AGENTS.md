@@ -42,7 +42,8 @@
 - Task: Use `justfile` instead of Makefile.
 - Node.js: Use Bun and Node.js v24+.
 - Follow `browser-workflow` for browser tasks. Use Orca's built-in browser for exploration and local previews, and isolated Playwright for repeatable checks. When the user's Chrome is required, verify the connection and target profile with `browser-account-check` before acting.
-- Python: `uv`.
+- Prefer an existing CLI when it can do the job. By default, write custom general-purpose code in TypeScript and run it with Bun. This includes one-off commands, data aggregation, text processing, and verification scripts.
+- Use `uv` to run Python when there is a specific reason to use it, such as a Python runtime requirement, a Python-only dependency, or an existing Python project.
 - When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file.
 - Give Orca workspaces ASCII names such as `issue-<number>-<summary>`, because the name becomes the folder name and non-ASCII paths break some tools (for example Storybook's Vitest runner).
 - Write `extract-taste` output to `docs/taste/<source-slug>/` instead of `taste/` at the repository root to keep the root clean, and read every `taste/<slug>` in the skill as that path. When the user names another folder, use it.
