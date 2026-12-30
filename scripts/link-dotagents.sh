@@ -31,7 +31,8 @@ never replaced.
 Behavior:
   - If destination exists and is not a symlink, it is moved aside as a timestamped backup.
   - Existing symlinks are replaced as needed.
-  - Orca skills are linked and checked when their sources are installed in the main checkout.
+  - Orca skills are linked when their sources are installed in the main checkout.
+    Verification also checks existing Orca skill symlinks after their sources are removed.
 EOF
 }
 
@@ -94,10 +95,14 @@ done
 SOURCE_ROOT="$(main_checkout_root)"
 ANTIGRAVITY_SKILLS_DIR="${HOME}/.gemini/config/skills"
 antigravity_skills=(browser-workflow browser-account-check playwright-cli playwright-test)
+antigravity_verify_skills=("${antigravity_skills[@]}")
 for skill in orca-cli orca-computer-use orca-per-workspace-env orchestration; do
 	if [[ -d "${SOURCE_ROOT}/skills/${skill}" ]]; then
 		antigravity_skills+=("${skill}")
+	elif [[ ! -L "${ANTIGRAVITY_SKILLS_DIR}/${skill}" ]]; then
+		continue
 	fi
+	antigravity_verify_skills+=("${skill}")
 done
 
 timestamp() { date +"%Y%m%d-%H%M%S"; }
@@ -354,7 +359,7 @@ verify_links() {
 	check_link "${HOME}/.claude/agents" "/claude/agents" || rc=1
 	check_link "${HOME}/.claude/hooks" "/claude/hooks" || rc=1
 	check_link "${HOME}/.gemini/GEMINI.md" "/gemini/GEMINI.md" || rc=1
-	for skill in "${antigravity_skills[@]}"; do
+	for skill in "${antigravity_verify_skills[@]}"; do
 		check_link "${ANTIGRAVITY_SKILLS_DIR}/${skill}" "/skills/${skill}" || rc=1
 	done
 	check_repo_bridge "${EXPECTED_ROOT}/claude/CLAUDE.md" "../codex/AGENTS.md" || rc=1

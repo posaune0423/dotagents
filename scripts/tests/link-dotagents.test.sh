@@ -261,6 +261,13 @@ shopt -u nullglob
 assert_link "${ANTIGRAVITY_SKILLS_DIR}/local-alias" "local-skill"
 HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify
 
+mv -- "${FIXTURE_MAIN}/skills/orca-cli" "${TEST_ROOT}/orca-cli"
+if HOME="${WORKTREE_HOME}" bash "${FIXTURE_WORKTREE}/scripts/link-dotagents.sh" --verify >"${TEST_ROOT}/removed-skill.log" 2>&1; then
+	fail "verification accepted a link to a removed Orca skill source"
+fi
+rg -F "BROKEN: ${ANTIGRAVITY_SKILLS_DIR}/orca-cli" "${TEST_ROOT}/removed-skill.log"
+mv -- "${TEST_ROOT}/orca-cli" "${FIXTURE_MAIN}/skills/orca-cli"
+
 ALIASED_HOME="${TEST_ROOT}/aliased-home"
 mkdir -p -- "${ALIASED_HOME}/.gemini/config"
 ln -s -- "${FIXTURE_MAIN_CANONICAL}/skills" "${ALIASED_HOME}/.gemini/config/skills"

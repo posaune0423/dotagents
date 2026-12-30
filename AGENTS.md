@@ -22,6 +22,7 @@
 - Link only repository-managed entries. Keep `~/.codex/config.toml`, `~/.claude/settings.json`, credentials, histories, databases, plugins, and caches home-local because they hold machine-local secrets and state.
 - Inspect a destination before replacing it. Preserve existing real files through the script's timestamped backup behavior; replacing an existing symlink is allowed.
 - Use relative symlinks inside this repository (portable across worktrees) and absolute symlinks from home directories into the main checkout.
+- Use relative symlinks for Antigravity skills in `~/.gemini/config/skills` to match the existing user-wide links.
 - After changing link topology, update the link script, verifier, README, and integration test together so install, verification, docs, and tests stay in sync.
 
 ## Skill and Agent Maintenance
