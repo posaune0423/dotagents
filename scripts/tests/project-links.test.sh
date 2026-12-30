@@ -109,6 +109,7 @@ done
 mkdir -p "$bot_home/skills/bot-skill" "$bot_home/.agents/skills" "$local_shared/.agents/skills/projects"
 touch "$bot_home/skills/bot-skill/SKILL.md" "$local_shared/.agents/skills/projects/SKILL.md"
 ln -s ../../skills/bot-skill "$bot_home/.agents/skills/bot-skill"
+ln -s "$shared_skills/projects" "$bot_home/.agents/skills/projects"
 ln -s "$shared_skills/projects" "$old_shared/.agents/skills/projects"
 ln -s "$bucket/private-skill" "$old_shared/.agents/skills/private-skill"
 ln -s "$shared_skills/projects" "$broken_shared/.agents/skills/projects"
@@ -133,18 +134,19 @@ assert_no_bucket_link() {
 }
 
 for _ in first repeat; do
-	for checkout in "$fresh_shared" "$old_shared" "$local_shared" "$unmanaged_shared" "$TMP/alias checkout"; do
+	for checkout in "$fresh_shared" "$old_shared" "$local_shared" "$unmanaged_shared" "$TMP/alias checkout" "$bot_home"; do
 		bash "$shared_linker" --target "$checkout" >/dev/null
 		bash "$verifier" --target "$checkout" >/dev/null
 		[[ -f "$checkout/.agents/skills/shared-skill/SKILL.md" ]]
 	done
 	assert_no_bucket_link "$fresh_shared"
 	assert_no_bucket_link "$old_shared"
+	assert_no_bucket_link "$bot_home"
 	[[ -f "$old_shared/.claude/skills/private-skill/SKILL.md" ]]
 	[[ -f "$local_shared/.agents/skills/projects/SKILL.md" && ! -L "$local_shared/.agents/skills/projects" ]]
 	[[ "$(readlink "$unmanaged_shared/.agents/skills/projects")" == "$TMP/missing unmanaged target" ]]
 	[[ "$(readlink "$external_project/.agents/skills/projects")" == "$shared_skills/projects" ]]
-	[[ -f "$bucket/private-skill/SKILL.md" && -f "$bot_home/.agents/skills/bot-skill/SKILL.md" ]]
+	[[ -f "$bucket/private-skill/SKILL.md" && -f "$bot_home/.claude/skills/bot-skill/SKILL.md" ]]
 done
 
 # The former import is recognizable from its literal target even after it breaks.
