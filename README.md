@@ -93,6 +93,7 @@ Run `just` to list available recipes.
 - `just link-codex-prompts` removes `~/.codex/commands` and links `~/.codex/prompts`, the Codex hook configuration, and the hooks directory.
 - `link-project` keeps local entries in `<project>/.agents` and links missing shared entries. It backs up each host's existing `skills/`, `commands/`, and `rules/` directories with timestamps and replaces them with symlinks to `.agents/`. Move any entries you still use into `.agents/` first.
 - Shared imports skip the [legacy project skill bucket](skills/projects/README.md). Rerun `just link-project /path/to/project` if `verify-project` reports an old bucket link. It removes the previous shared import, even if dangling, and preserves individual skill links and same-name local entries.
+- Shared guidance is stored as Markdown in [`rules/`](rules/). In Cursor, attach the relevant file to the chat or use the project's `AGENTS.md` to specify which files to read and when.
 - For Claude Code project rules with `paths:`, place the actual files in `<project>/.claude/rules/`. [Claude Code rule sharing](https://code.claude.com/docs/en/memory#share-rules-across-projects-with-symlinks)
 - Copy-based sync generates `.agents/` from dotagents and keeps destination-only files by default. To sync deletions too, use `./scripts/sync-agents.sh --target /path/to/project --delete`.
 
