@@ -1,6 +1,0 @@
----
-globs: "**/*.rs"
-alwaysApply: false
----
-
-Read and follow [rust.md](rust.md) next to this rule before working on matching files. If the file is missing there, read `~/.cursor/rules/rust.md`.
