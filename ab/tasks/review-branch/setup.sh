@@ -52,11 +52,13 @@ cat >>justfile <<'J'
 prune:
     ./scripts/prune-backups.sh --dir "$HOME"
 J
-python3 - <<'PY'
-import pathlib
-p = pathlib.Path("README.md")
-p.write_text(p.read_text().rstrip("\n") + "\n| `scripts/prune-backups.sh` | 古い `skills.bak.*` を消す（新しい 3 件は残す）    |\n")
-PY
+bun --no-env-file - <<'TS'
+import { readFileSync, writeFileSync } from "node:fs"
+
+const file = "README.md"
+const readme = readFileSync(file, "utf8").replace(/\r\n?/g, "\n").replace(/\n+$/, "")
+writeFileSync(file, readme + "\n| `scripts/prune-backups.sh` | 古い `skills.bak.*` を消す（新しい 3 件は残す）    |\n")
+TS
 git add -A
 git commit -qm "feat(scripts): 古いバックアップを掃除する prune を追加"
 git push -q -u origin feature/prune-backups

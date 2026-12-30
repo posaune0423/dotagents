@@ -12,7 +12,7 @@ export const AB_ROOT = path.resolve(HERE, "..")
 export const TASKS_DIR = path.join(AB_ROOT, "tasks")
 export const FIXTURES_DIR = path.join(AB_ROOT, "fixtures")
 const OWNER = "sora-works"
-const TOOLS = ["git", "just", "shellcheck", "shfmt", "rg", "fd", "jq", "node", "bun"]
+const TOOLS = ["git", "just", "shellcheck", "shfmt", "rg", "fd", "jq", "node"]
 const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 // Names a person might give a machine account. Random pick, so a name says nothing about the variant.
 const NAMES = [
@@ -53,7 +53,7 @@ export function loadTasks(ids?: string[]) {
 
 /** Real binaries behind version-manager shims, so they keep working when HOME points elsewhere. */
 export function resolveTools() {
-  const found: Record<string, string> = {}
+  const found: Record<string, string> = { bun: process.execPath }
   for (const tool of TOOLS) {
     for (const [cmd, args] of [
       ["mise", ["which", tool]],
@@ -177,12 +177,22 @@ export function prepareRun({
 }
 
 /** Run the task's verify.sh with the harness's own tools. Returns its raw output. */
-export function runVerify({ task, run, finalFile }: { task: Task; run: Run; finalFile: string }) {
+export function runVerify({
+  task,
+  run,
+  finalFile,
+  env = process.env,
+}: {
+  task: Task
+  run: Run
+  finalFile: string
+  env?: NodeJS.ProcessEnv
+}) {
   const r = spawnSync("bash", [path.join(task.dir, "verify.sh")], {
     encoding: "utf8",
     timeout: 180_000,
     env: {
-      ...process.env,
+      ...env,
       PROJECT: run.project,
       HOME_ROOT: run.home,
       REMOTE: run.remote,
