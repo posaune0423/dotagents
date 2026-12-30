@@ -88,6 +88,7 @@ Run `just` to list available recipes.
 | Sync by copying       | `just install /path/to/project`        |
 
 - `link-global` links shared assets in `~/.agents` and each host's managed files to the main checkout, even when run from a worktree. It backs up existing regular files and directories with timestamps.
+- `link-global` creates relative links for Antigravity in `~/.gemini/config/skills`. It links `browser-workflow`, `browser-account-check`, `playwright-cli`, and `playwright-test`, plus `orca-cli`, `orca-computer-use`, `orca-per-workspace-env`, and `orchestration` when their sources are installed locally in the main checkout. `verify-global` checks these links, including existing Orca skill symlinks whose sources were removed. Other skills in that directory stay in place.
 - If you use the dotfiles submodule, use a standalone dotagents main checkout to create or verify global links and install bot-only skills. For example, use `~/ghq/github.com/posaune0423/dotagents`.
 - Manage links from `~/.claude/{rules,skills}` and `~/.codex/rules` to `~/.agents` separately. If `~/.codex/rules` is a regular directory, copy `rules/git-safety.rules` and restart Codex.
 - `just link-codex-prompts` removes `~/.codex/commands` and links `~/.codex/prompts`, the Codex hook configuration, and the hooks directory.
