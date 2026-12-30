@@ -1,6 +1,0 @@
----
-globs: "**/*.ts,**/*.tsx"
-alwaysApply: false
----
-
-Read and follow [typescript.md](typescript.md) next to this rule before working on matching files. If the file is missing there, read `~/.cursor/rules/typescript.md`.

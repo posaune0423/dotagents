@@ -1,6 +1,0 @@
----
-globs: "src/**/*.tsx"
-alwaysApply: false
----
-
-Read and follow [three.md](three.md) next to this rule before working on matching files. If the file is missing there, read `~/.cursor/rules/three.md`.
