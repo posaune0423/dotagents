@@ -167,7 +167,7 @@ dir personal codex /path/to/personal/codex/home
 ```
 
 - For switching accounts in the shell, see `conf.d/06_agent_accounts.fish` in dotfiles. For Orca setup, see [orca-account-router](https://github.com/posaune0423/orca-account-router#readme).
-- Before using a signed-in browser, use [browser-account-check](skills/browser-account-check/SKILL.md) to verify the connection and profile. [Claude Code recovery hook setup](skills/browser-account-check/references/claude-hook.md)
+- Use [browser-workflow](skills/browser-workflow/SKILL.md) to choose a browser in Claude Code, Codex, or Orca. For the owner's Chrome, follow [browser-account-check](skills/browser-account-check/SKILL.md) and its [Claude Code recovery hook setup](skills/browser-account-check/references/claude-hook.md).
 
 ## Development and A/B comparisons
 

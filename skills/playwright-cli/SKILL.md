@@ -1,10 +1,12 @@
 ---
 name: playwright-cli
-description: Automate browser interactions, test web pages and work with Playwright tests.
+description: Run repeatable browser checks and automate test pages with isolated Playwright CLI sessions.
 allowed-tools: Bash(playwright-cli:*)
 ---
 
 # Browser Automation with playwright-cli
+
+See [browser-workflow](../browser-workflow/SKILL.md) for tool selection. Use a fresh session, or an explicit test-only profile and storage state for authenticated tests.
 
 ## Quick start
 
