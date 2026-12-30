@@ -100,6 +100,14 @@ function booleanFlag(arg: string | undefined, flag: string) {
   if (["0", "f", "F", "false", "False", "FALSE"].includes(value)) return false
 }
 
+function canDropPrInterval(value = "") {
+  // pflag parses integers with base 0, so a leading zero selects octal.
+  if (!/^[+-]?(?:0[0-7]*|[1-9]\d*)$/.test(value)) return false
+  const base = /^[+-]?0/.test(value) ? 8 : 10
+  // The parsed seconds must fit in Go's signed 64-bit nanosecond duration.
+  return Math.abs(Number.parseInt(value, base)) <= 9_223_372_036
+}
+
 function inspectGh([executable, group, action, ...args]: Args) {
   if (group !== "pr" || action !== "checks") {
     if (group !== "run" || action !== "watch") return
@@ -144,7 +152,10 @@ function inspectGh([executable, group, action, ...args]: Args) {
     const flag = arg?.split("=", 1)[0]
     if (ciValueFlags.has(flag ?? "")) {
       const value = flag === arg ? args[++index] : undefined
-      if (flag === "-i" || flag === "--interval") continue
+      if (flag === "-i" || flag === "--interval") {
+        safe &&= canDropPrInterval(flag === arg ? value : arg?.slice(flag.length + 1))
+        continue
+      }
       output.push(arg)
       if (flag === arg) output.push(value)
       safe &&= flag === "-R" || flag === "--repo" || flag === "--json"
