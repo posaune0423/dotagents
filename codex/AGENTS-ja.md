@@ -42,7 +42,8 @@
 - Task: Makefileではなく`justfile`を使用する。
 - Node.js: Bun、Node.js v24以上を使用する。
 - ブラウザ操作は`browser-workflow`に従う。探索やローカルプレビューはOrca内蔵ブラウザ、再現可能な検証は隔離したPlaywrightを使う。ユーザーのChromeが必要なら、操作前に`browser-account-check`で接続先と対象プロファイルを確認する。
-- Python: `uv`を使用する。
+- 既存のCLIで済む場合はそれを優先する。自作の汎用処理は、一時コマンド、データ集計、テキスト加工、検証スクリプトも含め、原則としてTypeScriptで書き、Bunで実行する。
+- Python固有のランタイムや依存関係、既存のPythonプロジェクトなど、Pythonを使う特別な理由がある場合は`uv`で実行する。
 - Cloudflareを操作するときはcf CLIを使う。projectにWranglerの設定ファイルがある場合は除く。
 - Orcaのworkspace名はフォルダ名になり、英数字以外のパスでは一部のツール(StorybookのVitestなど)が動かないため、`issue-<番号>-<要約>`のように英数字で付ける。
 - repositoryのrootを散らかさないため、`extract-taste`の出力先は`taste/`ではなく`docs/taste/<source-slug>/`にし、skill本文の`taste/<slug>`もこのパスに読み替える。ユーザーが別のフォルダを指定したときはそれに従う。
