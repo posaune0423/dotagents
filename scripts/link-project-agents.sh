@@ -13,6 +13,7 @@ This script:
   - Ensures <project>/.agents/{skills,commands,rules} exist
   - (default) Imports global entries by symlinking missing items from ~/.agents into <project>/.agents
     - local entries win (if <project>/.agents already has a name, it is not replaced)
+    - skips the legacy projects skill bucket and removes earlier imports of that bucket
   - Symlinks each agent tool dir to <project>/.agents:
       <project>/.cursor/{skills,commands,rules} -> <project>/.agents/{...}
       <project>/.codex/{skills,commands,rules}  -> <project>/.agents/{...}
@@ -53,6 +54,7 @@ safe_link() {
 import_global_dir() {
 	local global_dir="$1"
 	local project_dir="$2"
+	local skip_entry="${3:-}"
 
 	if [[ ! -d "${global_dir}" ]]; then
 		return 0
@@ -60,6 +62,7 @@ import_global_dir() {
 
 	shopt -s nullglob
 	for p in "${global_dir}"/*; do
+		[[ "${p}" != "${skip_entry}" ]] || continue
 		local name
 		name="$(basename -- "${p}")"
 
@@ -138,7 +141,19 @@ ensure_dir "${PROJECT_AGENTS}/commands"
 ensure_dir "${PROJECT_AGENTS}/rules"
 
 if [[ "${IMPORT_GLOBAL}" == "true" ]]; then
-	import_global_dir "${HOME}/.agents/skills" "${PROJECT_AGENTS}/skills"
+	GLOBAL_SKILLS="${HOME}/.agents/skills"
+	LEGACY_BUCKET="${GLOBAL_SKILLS}/projects"
+	PROJECT_BUCKET="${PROJECT_AGENTS}/skills/projects"
+	SKIP_ENTRY=""
+	if [[ ! -L "${LEGACY_BUCKET}" && (! -e "${LEGACY_BUCKET}" || -d "${LEGACY_BUCKET}") && ! -f "${LEGACY_BUCKET}/SKILL.md" ]]; then
+		SKIP_ENTRY="${LEGACY_BUCKET}"
+		if [[ ! -L "${PROJECT_AGENTS}" && ! -L "${PROJECT_AGENTS}/skills" &&
+			-L "${PROJECT_BUCKET}" && "$(readlink -- "${PROJECT_BUCKET}")" == "${LEGACY_BUCKET}" ]]; then
+			rm -- "${PROJECT_BUCKET}"
+			echo "Removed legacy skill bucket link: ${PROJECT_BUCKET}"
+		fi
+	fi
+	import_global_dir "${GLOBAL_SKILLS}" "${PROJECT_AGENTS}/skills" "${SKIP_ENTRY}"
 	import_global_dir "${HOME}/.agents/commands" "${PROJECT_AGENTS}/commands"
 	import_global_dir "${HOME}/.agents/rules" "${PROJECT_AGENTS}/rules"
 fi

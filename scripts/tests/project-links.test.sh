@@ -91,3 +91,72 @@ bash "$linker" --target "$ORCA_WORKTREE_PATH" --project example
 [[ -f "$fresh/.claude/skills/private-skill/SKILL.md" ]]
 [[ -z "$(git -C "$fresh" status --short)" ]]
 [[ "$(git -C "$repo" config core.hooksPath)" == .custom-hooks ]]
+
+shared_linker="$ROOT/scripts/link-project-agents.sh"
+verifier="$ROOT/scripts/verify-project-links.sh"
+shared_skills="$HOME/.agents/skills"
+fresh_shared="$TMP/fresh shared"
+old_shared="$TMP/old shared"
+broken_shared="$TMP/broken shared"
+local_shared="$TMP/local shared"
+unmanaged_shared="$TMP/unmanaged shared"
+external_project="$TMP/external project"
+bot_home="$TMP/bot home"
+
+for checkout in "$fresh_shared" "$old_shared" "$broken_shared" "$local_shared" "$unmanaged_shared" "$external_project"; do
+	mkdir -p "$checkout/.agents/skills"
+done
+mkdir -p "$bot_home/skills/bot-skill" "$bot_home/.agents/skills" "$local_shared/.agents/skills/projects"
+touch "$bot_home/skills/bot-skill/SKILL.md" "$local_shared/.agents/skills/projects/SKILL.md"
+ln -s ../../skills/bot-skill "$bot_home/.agents/skills/bot-skill"
+ln -s "$shared_skills/projects" "$old_shared/.agents/skills/projects"
+ln -s "$bucket/private-skill" "$old_shared/.agents/skills/private-skill"
+ln -s "$shared_skills/projects" "$broken_shared/.agents/skills/projects"
+ln -s "$TMP/missing unmanaged target" "$unmanaged_shared/.agents/skills/projects"
+ln -s "$shared_skills/projects" "$external_project/.agents/skills/projects"
+mkdir -p "$TMP/alias checkout"
+ln -s "$external_project/.agents" "$TMP/alias checkout/.agents"
+
+bash "$shared_linker" --target "$old_shared" --no-import-global >/dev/null
+[[ "$(readlink "$old_shared/.agents/skills/projects")" == "$shared_skills/projects" ]]
+if bash "$verifier" --target "$old_shared" >"$TMP/verify-old.log" 2>&1; then
+	echo "Project verification accepted a legacy shared bucket link" >&2
+	exit 1
+fi
+rg -qF 'Legacy skill bucket link:' "$TMP/verify-old.log"
+
+assert_no_bucket_link() {
+	if [[ -L "$1/.agents/skills/projects" ]]; then
+		echo "Shared linker left a link to the project bucket: $1" >&2
+		exit 1
+	fi
+}
+
+for _ in first repeat; do
+	for checkout in "$fresh_shared" "$old_shared" "$local_shared" "$unmanaged_shared" "$TMP/alias checkout"; do
+		bash "$shared_linker" --target "$checkout" >/dev/null
+		bash "$verifier" --target "$checkout" >/dev/null
+		[[ -f "$checkout/.agents/skills/shared-skill/SKILL.md" ]]
+	done
+	assert_no_bucket_link "$fresh_shared"
+	assert_no_bucket_link "$old_shared"
+	[[ -f "$old_shared/.claude/skills/private-skill/SKILL.md" ]]
+	[[ -f "$local_shared/.agents/skills/projects/SKILL.md" && ! -L "$local_shared/.agents/skills/projects" ]]
+	[[ "$(readlink "$unmanaged_shared/.agents/skills/projects")" == "$TMP/missing unmanaged target" ]]
+	[[ "$(readlink "$external_project/.agents/skills/projects")" == "$shared_skills/projects" ]]
+	[[ -f "$bucket/private-skill/SKILL.md" && -f "$bot_home/.agents/skills/bot-skill/SKILL.md" ]]
+done
+
+# The former import is recognizable from its literal target even after it breaks.
+mv "$shared_skills/projects" "$TMP/retired bucket"
+for _ in first repeat; do
+	bash "$shared_linker" --target "$broken_shared" >/dev/null
+	bash "$verifier" --target "$broken_shared" >/dev/null
+	assert_no_bucket_link "$broken_shared"
+done
+
+# A real shared skill named projects follows the ordinary shared import path.
+mkdir "$shared_skills/projects"
+touch "$shared_skills/projects/SKILL.md"
+bash "$shared_linker" --target "$fresh_shared" >/dev/null
+[[ -f "$fresh_shared/.agents/skills/projects/SKILL.md" ]]
