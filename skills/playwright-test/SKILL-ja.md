@@ -205,13 +205,11 @@ job数は`browsers × shards`倍になるので組み合わせ数に注意(3 × 
 
 ### Retry戦略
 
-CI共通の既定値は設定テンプレートを使う。
-
-グループ単位でリトライ:
+CI共通の既定値は設定テンプレートを使う。グループ単位の上書きは`test.describe.configure`で行い、順番に状態を引き継ぐ場合だけ`mode: "serial"`を使う。
 
 ```ts
 test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3 })
+  test.describe.configure({ retries: 3, mode: "serial" })
   // ...
 })
 ```
@@ -247,17 +245,6 @@ test.describe("chromium-only suite", () => {
     /* ... */
   })
 })
-
-// describe 単位で retry / mode 変更
-test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3, mode: "serial" })
-  test("step 1", async ({ page }) => {
-    /* ... */
-  })
-  test("step 2", async ({ page }) => {
-    /* step 1 の状態を引き継ぐ */
-  })
-})
 ```
 
 `browserName`は`chromium` / `firefox` / `webkit`の3値。tagを使ったCLI絞り込み (`--grep @chromium-only`) と組み合わせるとCI設定の柔軟性が上がる。
@@ -276,7 +263,7 @@ reporter: process.env.CI
 
 ```bash
 # retry > 0 で最終 pass = flaky 候補
-jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status == "passed")' \
+jq '.suites[] | recurse(.suites[]?) | .specs[]? | select(any(.tests[]; .results | length > 1 and .[-1].status == "passed"))' \
   test-results/results.json
 ```
 
@@ -308,16 +295,7 @@ expect(await page.getByText("Success").isVisible()).toBe(true)
 | `expect(locator).toBeVisible()` / `toHaveText(...)`等                     | **auto-retryあり**(既定5s)。これを使う  |
 | `await locator.isVisible()` / `innerText()` / `count()` / `textContent()` | **1発読み取り、retryなし**。flakyの温床 |
 
-flakyなら高確率でone-shot APIをweb-first assertionに置換できる:
-
-```ts
-// BAD
-const n = await page.locator(".row").count()
-expect(n).toBeGreaterThan(0)
-
-// GOOD
-await expect(page.locator(".row")).not.toHaveCount(0)
-```
+1件以上を待つときは`count()`の即時読み取りを`await expect(locator).not.toHaveCount(0)`に置き換える。
 
 明示的な待機が必要なケース:
 

@@ -20,27 +20,33 @@ gh pr view "$PR" --comments
 
 ### 2) 未解決のReview threadを列挙する(GraphQL)
 
-threadはGraphQLで取得する。threadやコメントが1ページに収まらなければ、`pageInfo`とカーソルで続きを取得する。
+このGraphQLクエリは1ページ分を表示する。`pageInfo.hasNextPage`が真なら`-f after=<endCursor>`を渡して次のページを取得する。thread内の残りのコメントは、`node(id: ...)`を`PullRequestReviewThread`としてコメントのカーソルを渡して取得する。
 
 ```bash
 gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
+query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$after){
+        pageInfo{hasNextPage endCursor}
         nodes{
           id
           isResolved
           isOutdated
-          comments(first:10){nodes{author{login} bodyText createdAt}}
+          comments(first:10){
+            pageInfo{hasNextPage endCursor}
+            nodes{author{login} bodyText createdAt}
+          }
         }
       }
     }
   }
 }' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '.data.repository.pullRequest.reviewThreads.nodes[]
-  | select(.isResolved==false)
-  | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}'
+--jq '.data.repository.pullRequest.reviewThreads
+  | {pageInfo, unresolved:[.nodes[]
+    | select(.isResolved==false)
+    | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),
+       commentPageInfo:.comments.pageInfo,snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}]}'
 ```
 
 ### 3) 対応方針(最小修正)
@@ -71,19 +77,7 @@ gh api graphql -f query='mutation($thread:ID!){
 
 ### 6) 未解決threadが保留分だけになったことを確認する
 
-件数が、手順3でユーザーに確認するため保留したthreadの数と一致すること。
-
-```bash
-gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      reviewThreads(first:100){ nodes{ isResolved } }
-    }
-  }
-}' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
-```
+手順2を全ページで繰り返す。残ったIDが手順3で保留したthreadのIDと一致することを確認する。
 
 ### 7) CIを1回確認して待機を引き継ぐ
 
@@ -94,9 +88,3 @@ bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts" --pr "$PR"
 ```
 
 CIやレビューの結果が未着なら、出力に従って引き継ぎ、ターンを終える。update-prから呼ばれた場合は、その手順側でこの確認を1回行う。
-
-## 注意点
-
-- `gh pr view --comments`はPRのissue commentsを表示する。**review threadsのresolveはGraphQL**で行う。
-- `reviewThreads(first:100)`で足りない場合はpagination対応が必要(通常は100で足りる前提)。
-- 失敗ログが必要な場合は`gh run view <run-id> --log-failed`を使い、根本原因を最小修正で潰す。

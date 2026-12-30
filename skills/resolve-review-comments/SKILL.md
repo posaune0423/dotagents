@@ -20,27 +20,33 @@ gh pr view "$PR" --comments
 
 ### 2) List unresolved review threads (GraphQL)
 
-Use GraphQL for review threads. Paginate with cursors and `pageInfo` if the thread or comment counts exceed one page.
+The query shows one page. If `pageInfo.hasNextPage`, rerun with `-f after=<endCursor>`. To read remaining comments on a thread, query `node(id: ...)` as `PullRequestReviewThread` with the comment cursor.
 
 ```bash
 gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
+query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$after){
+        pageInfo{hasNextPage endCursor}
         nodes{
           id
           isResolved
           isOutdated
-          comments(first:10){nodes{author{login} bodyText createdAt}}
+          comments(first:10){
+            pageInfo{hasNextPage endCursor}
+            nodes{author{login} bodyText createdAt}
+          }
         }
       }
     }
   }
 }' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '.data.repository.pullRequest.reviewThreads.nodes[]
-  | select(.isResolved==false)
-  | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}'
+--jq '.data.repository.pullRequest.reviewThreads
+  | {pageInfo, unresolved:[.nodes[]
+    | select(.isResolved==false)
+    | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),
+       commentPageInfo:.comments.pageInfo,snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}]}'
 ```
 
 ### 3) How to respond (minimal fixes)
@@ -71,19 +77,7 @@ If there are several, repeat the above (or loop in the shell).
 
 ### 6) Confirm that only deferred threads remain
 
-The count must equal the number of threads you deferred to the user in step 3.
-
-```bash
-gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      reviewThreads(first:100){ nodes{ isResolved } }
-    }
-  }
-}' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
-```
+Repeat step 2 across all pages. The remaining thread IDs must match the threads you deferred in step 3.
 
 ### 7) Check CI once and hand off the wait
 

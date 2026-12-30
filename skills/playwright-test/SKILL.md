@@ -207,11 +207,11 @@ Job count becomes `browsers x shards` (3 x 4 = 12 jobs), so watch the combinator
 
 ### Retry Strategy
 
-Use the top-level configuration for CI defaults. Set group overrides with `test.describe.configure`. Add `mode: "serial"` only for tests that need to share state in order:
+Use the top-level configuration for CI defaults. Set group overrides with `test.describe.configure` and use `mode: "serial"` only for groups that share state in order.
 
 ```ts
 test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3 })
+  test.describe.configure({ retries: 3, mode: "serial" })
   // ...
 })
 ```
@@ -265,7 +265,7 @@ reporter: process.env.CI
 
 ```bash
 # retry > 0 and final pass = flaky candidate
-jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status == "passed")' \
+jq '.suites[] | recurse(.suites[]?) | .specs[]? | select(any(.tests[]; .results | length > 1 and .[-1].status == "passed"))' \
   test-results/results.json
 ```
 
