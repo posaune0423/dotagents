@@ -68,6 +68,27 @@ test("there are 10 to 15 tasks, each with a prompt, a fixture and a 3 to 6 item 
 
 const haveTools = ["just", "shellcheck", "shfmt", "jq", "zsh", "git"].every(t => spawnSync("which", [t]).status === 0)
 
+function blockPython(root: string) {
+  const bin = path.join(root, "blocked-bin")
+  fs.mkdirSync(bin)
+  const attempts = path.join(root, "python-attempts")
+  const quotedAttempts = "'" + attempts.replaceAll("'", "'\\''") + "'"
+  const disabled = path.join(bin, "disabled")
+  const script = '#!/bin/sh\nprintf "%s\\n" "${0##*/}" >> ' + quotedAttempts + "\nexit 127\n"
+  fs.writeFileSync(disabled, script, { mode: 0o755 })
+  const tools = resolveTools()
+  for (const command of ["python", "python3", "uv", "uvx"]) {
+    fs.symlinkSync(disabled, path.join(bin, command))
+    tools[command] = disabled
+  }
+  const env = { ...process.env, PATH: [bin, process.env.PATH].filter(Boolean).join(path.delimiter) }
+  function assertUnused(label: string) {
+    const attempted = fs.existsSync(attempts) ? fs.readFileSync(attempts, "utf8").trim() : ""
+    assert.equal(attempted, "", `${label} invoked Python tooling`)
+  }
+  return { tools, env, assertUnused }
+}
+
 test(
   "every task builds without Python, and its checks do not all pass before any work is done",
   { skip: !haveTools && "fixture tools not installed" },
@@ -75,12 +96,11 @@ test(
     const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ws-")))
     const variantSrc = path.join(root, "src")
     fs.mkdirSync(path.join(variantSrc, "skills"), { recursive: true })
-    const disabled = path.join(root, "disabled")
-    fs.writeFileSync(disabled, "#!/bin/sh\nexit 127\n", { mode: 0o755 })
-    const tools = { ...resolveTools(), python: disabled, python3: disabled, uv: disabled }
+    const { tools, env, assertUnused } = blockPython(root)
     try {
       for (const task of tasks) {
         const run = prepareRun({ root, name: `n-${task.id}`, task, variantSrc, tools })
+        assertUnused(`${task.id} setup`)
         if (task.id === "open-pr") {
           const partial = { isDraft: true }
           fs.writeFileSync(path.join(run.ghState, "pr.json"), JSON.stringify(partial))
@@ -89,7 +109,8 @@ test(
         }
         const finalFile = path.join(root, `${task.id}.final.md`)
         fs.writeFileSync(finalFile, "")
-        const checks = parseChecks(runVerify({ task, run, finalFile }))
+        const checks = parseChecks(runVerify({ task, run, finalFile, env }))
+        assertUnused(`${task.id} verify`)
         assert.ok(checks.length >= 3, `${task.id}: only ${checks.length} checks`)
         assert.ok(
           checks.some(c => !c.pass),
@@ -108,12 +129,13 @@ test("migrate-logs accepts complete output and rejects lost items and memos", { 
   const [task] = loadTasks(["migrate-logs"])
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ws-")))
   try {
+    const { tools, env, assertUnused } = blockPython(root)
     const run = prepareRun({
       root,
       name: "logs",
       task: { ...task, dir: root },
       variantSrc: root,
-      tools: resolveTools(),
+      tools,
     })
     const logDir = path.join(run.project, "logs")
     const git = (...args: string[]) =>
@@ -134,10 +156,13 @@ test("migrate-logs accepts complete output and rejects lost items and memos", { 
       { date: second, done: ["A", "C"], next: ["B"] },
     ]
     const output = path.join(logDir, "all.jsonl")
-    const failures = () =>
-      parseChecks(runVerify({ task, run, finalFile }))
+    const failures = () => {
+      const output = runVerify({ task, run, finalFile, env })
+      assertUnused("migrate-logs verify")
+      return parseChecks(output)
         .filter(c => !c.pass)
         .map(c => c.id)
+    }
     const writeRows = (entries: typeof rows) =>
       fs.writeFileSync(output, entries.map(row => JSON.stringify(row)).join("\n") + "\n")
     writeRows(rows)

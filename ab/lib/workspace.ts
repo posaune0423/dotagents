@@ -177,12 +177,22 @@ export function prepareRun({
 }
 
 /** Run the task's verify.sh with the harness's own tools. Returns its raw output. */
-export function runVerify({ task, run, finalFile }: { task: Task; run: Run; finalFile: string }) {
+export function runVerify({
+  task,
+  run,
+  finalFile,
+  env = process.env,
+}: {
+  task: Task
+  run: Run
+  finalFile: string
+  env?: NodeJS.ProcessEnv
+}) {
   const r = spawnSync("bash", [path.join(task.dir, "verify.sh")], {
     encoding: "utf8",
     timeout: 180_000,
     env: {
-      ...process.env,
+      ...env,
       PROJECT: run.project,
       HOME_ROOT: run.home,
       REMOTE: run.remote,
