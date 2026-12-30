@@ -7,13 +7,13 @@ link-dotagents.sh --home [--all] [--tool-links] [--verify]
 
 Create symlinks from this repo (SSoT) into:
   - ~/.agents (global agent config)
-  - optionally the managed Codex, Claude, and Gemini instruction/agent/hook
-    entries under ~/.codex, ~/.claude, and ~/.gemini
+  - optionally the managed entries under ~/.codex, ~/.claude, and ~/.gemini,
+    including Antigravity skills under ~/.gemini/config/skills
 
 Options:
   --home           Link repo skills into ~/.agents/skills
   --all            Also link commands and rules into ~/.agents (use with --home)
-  --tool-links     Link managed instructions, agent definitions, and hooks
+  --tool-links     Link managed instructions, agent definitions, hooks, and Antigravity skills
   --tool-configs   Deprecated alias for --tool-links
   --verify         Check that every link above exists and resolves into the MAIN
                    dotagents checkout. Verification itself writes nothing; combining
@@ -30,7 +30,8 @@ never replaced.
 
 Behavior:
   - If destination exists and is not a symlink, it is moved aside as a timestamped backup.
-  - If destination is a symlink, it is replaced.
+  - Existing symlinks are replaced as needed.
+  - Orca skills are linked and checked when their sources are installed in the main checkout.
 EOF
 }
 
@@ -91,6 +92,13 @@ while [[ $# -gt 0 ]]; do
 done
 
 SOURCE_ROOT="$(main_checkout_root)"
+ANTIGRAVITY_SKILLS_DIR="${HOME}/.gemini/config/skills"
+antigravity_skills=(browser-workflow browser-account-check playwright-cli playwright-test)
+for skill in orca-cli orca-computer-use orca-per-workspace-env orchestration; do
+	if [[ -d "${SOURCE_ROOT}/skills/${skill}" ]]; then
+		antigravity_skills+=("${skill}")
+	fi
+done
 
 timestamp() { date +"%Y%m%d-%H%M%S"; }
 
@@ -99,9 +107,23 @@ ensure_parent_dir() {
 	mkdir -p "$(dirname -- "${path}")"
 }
 
+relative_link_target() {
+	local src="$1"
+	local dst="$2"
+	local parent prefix=""
+	parent="$(cd -P -- "$(dirname -- "${dst}")" && pwd)" || return 1
+	parent="${parent%/}"
+	while [[ "${src}" != "${parent}/"* ]]; do
+		parent="${parent%/*}"
+		prefix+="../"
+	done
+	printf '%s%s\n' "${prefix}" "${src#"${parent}/"}"
+}
+
 safe_link() {
 	local src="$1"
 	local dst="$2"
+	local target="${src}"
 
 	if [[ ! -e "${src}" ]]; then
 		echo "ERROR: source missing: ${src}" >&2
@@ -109,6 +131,12 @@ safe_link() {
 	fi
 
 	ensure_parent_dir "${dst}"
+	if [[ "${3:-}" == "--relative" ]]; then
+		target="$(relative_link_target "${src}" "${dst}")"
+		if [[ -L "${dst}" && "$(readlink -- "${dst}")" == "${target}" ]]; then
+			return
+		fi
+	fi
 
 	if [[ -L "${dst}" ]]; then
 		rm -f -- "${dst}"
@@ -119,8 +147,8 @@ safe_link() {
 		echo "Moved existing path to backup: ${backup}"
 	fi
 
-	ln -s -- "${src}" "${dst}"
-	echo "Linked: ${dst} -> ${src}"
+	ln -s -- "${target}" "${dst}"
+	echo "Linked: ${dst} -> ${target}"
 }
 
 link_home() {
@@ -150,7 +178,12 @@ link_tool_entries() {
 	local claude_agents_src="${SOURCE_ROOT}/claude/agents"
 	local claude_hooks_src="${SOURCE_ROOT}/claude/hooks"
 	local gemini_md_src="${SOURCE_ROOT}/gemini/GEMINI.md"
-	local src
+	local src skill
+
+	if [[ "${ANTIGRAVITY_SKILLS_DIR}" -ef "${SOURCE_ROOT}/skills" ]]; then
+		echo "ERROR: Antigravity skills directory points at the source catalog: ${ANTIGRAVITY_SKILLS_DIR}" >&2
+		return 1
+	fi
 
 	for src in \
 		"${codex_agents_md_src}" \
@@ -176,6 +209,9 @@ link_tool_entries() {
 	safe_link "${claude_agents_src}" "${HOME}/.claude/agents"
 	safe_link "${claude_hooks_src}" "${HOME}/.claude/hooks"
 	safe_link "${gemini_md_src}" "${HOME}/.gemini/GEMINI.md"
+	for skill in "${antigravity_skills[@]}"; do
+		safe_link "${SOURCE_ROOT}/skills/${skill}" "${ANTIGRAVITY_SKILLS_DIR}/${skill}" --relative
+	done
 }
 
 if [[ "${DO_TOOL_LINKS}" == "true" ]]; then
@@ -186,10 +222,11 @@ fi
 # Resolve a symlink one level, without readlink -f (unreliable on BSD/macOS).
 resolve_link() {
 	local dst="$1"
-	local target
+	local target parent
 	target="$(readlink -- "${dst}")"
 	if [[ "${target}" != /* ]]; then
-		target="$(dirname -- "${dst}")/${target}"
+		parent="$(cd -P -- "$(dirname -- "${dst}")" && pwd)" || return 1
+		target="${parent}/${target}"
 	fi
 	if [[ -d "${target}" ]]; then
 		(cd -- "${target}" && pwd)
@@ -215,12 +252,12 @@ check_link() {
 		return 1
 	fi
 
-	resolved="$(resolve_link "${dst}")"
-	if [[ ! -e "${resolved}" ]]; then
-		echo "BROKEN: ${dst} -> ${resolved}" >&2
+	if [[ ! -e "${dst}" ]]; then
+		echo "BROKEN: ${dst} -> $(readlink -- "${dst}")" >&2
 		return 1
 	fi
-	if [[ "${resolved}" != "${expect}" ]]; then
+	resolved="$(resolve_link "${dst}")" || return 1
+	if [[ "${resolved}" != "${expect}" || ! "${dst}" -ef "${expect}" ]]; then
 		echo "UNEXPECTED TARGET: ${dst} -> ${resolved} (expected ${expect})" >&2
 		return 1
 	fi
@@ -317,6 +354,9 @@ verify_links() {
 	check_link "${HOME}/.claude/agents" "/claude/agents" || rc=1
 	check_link "${HOME}/.claude/hooks" "/claude/hooks" || rc=1
 	check_link "${HOME}/.gemini/GEMINI.md" "/gemini/GEMINI.md" || rc=1
+	for skill in "${antigravity_skills[@]}"; do
+		check_link "${ANTIGRAVITY_SKILLS_DIR}/${skill}" "/skills/${skill}" || rc=1
+	done
 	check_repo_bridge "${EXPECTED_ROOT}/claude/CLAUDE.md" "../codex/AGENTS.md" || rc=1
 	check_repo_bridge "${EXPECTED_ROOT}/gemini/GEMINI.md" "../codex/AGENTS.md" || rc=1
 	local typography_hook="${EXPECTED_ROOT}/claude/hooks/fix-ja-typography.ts"
