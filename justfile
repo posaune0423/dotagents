@@ -35,6 +35,7 @@ unlink-bot-skills *args:
 # Integration tests for global and project skill links
 test-links:
     ./scripts/tests/link-dotagents.test.sh && ./scripts/tests/project-links.test.sh
+    bun test scripts/tests/retired-project-skills.test.ts
 
 # Integration test for the Claude Code on the web setup (links and the refresh hook)
 test-cloud-setup:
