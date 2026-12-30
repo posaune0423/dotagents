@@ -5,6 +5,8 @@ description: Best practices and reference for Playwright Test (E2E). Covers how 
 
 # Playwright Test
 
+See [browser-workflow](../browser-workflow/SKILL.md) for tool selection. Create test contexts and storage state with dedicated test accounts.
+
 ## Configuration Template
 
 ```ts

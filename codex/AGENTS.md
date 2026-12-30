@@ -41,11 +41,7 @@
 - Prefer the relevant skill and the official CLI for both reads and writes because connected MCP servers load tool schemas into every turn. Use MCP only when the user explicitly requests it or the CLI does not support the operation, and respect authorization limits on every interface.
 - Task: Use `justfile` instead of Makefile.
 - Node.js: Use Bun and Node.js v24+.
-- Choose the browser tool by purpose.
-  - Reproducible E2E and regression checks: use headless `playwright` (`playwright-cli open` without `--headed`). Use `--headed` only when the user must see or operate the window (e.g. manual login).
-  - Signed-in sessions, a real profile, or a quick visual check during local development: use Claude in Chrome (or the host's browser connector).
-  - Never drive a browser through Computer Use or `orca computer`, because it takes the user's window focus.
-- Before operating a signed-in Chrome, use `browser-account-check` to verify the connection (such as Claude in Chrome or the Codex Chrome connector) and target profile so you do not act in the wrong account or profile. If it cannot be identified, report the connection you observed and which details remain unknown.
+- Follow `browser-workflow` for browser tasks. Use Orca's built-in browser for exploration and local previews, and isolated Playwright for repeatable checks. When the user's Chrome is required, verify the connection and target profile with `browser-account-check` before acting.
 - Python: `uv`.
 - When interacting with Cloudflare, use the cf CLI unless the project has a Wrangler configuration file.
 - Give Orca workspaces ASCII names such as `issue-<number>-<summary>`, because the name becomes the folder name and non-ASCII paths break some tools (for example Storybook's Vitest runner).

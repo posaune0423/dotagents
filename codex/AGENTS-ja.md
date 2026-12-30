@@ -41,11 +41,7 @@
 - MCPは接続ツール定義で常時contextを消費するため、読み取りにも書き込みにも該当するskillと公式CLIを優先する。MCPはuserが明示的に求めたときか、CLIが未対応の操作だけに使い、どの手段でも認可の範囲を守る。
 - Task: Makefileではなく`justfile`を使用する。
 - Node.js: Bun、Node.js v24以上を使用する。
-- browser操作は目的で使い分ける。
-  - 再現可能なE2E・回帰確認: headlessの`playwright`を使う(`playwright-cli open`に`--headed`を付けない)。手動loginなどuserが画面を見る・操作する必要があるときだけ`--headed`を使う。
-  - ログイン済みセッション、実プロファイル、またはローカル開発中の手早い視覚確認が必要なとき: Claude in Chrome(または利用中ホストのブラウザコネクタ)を使う。
-  - Computer Use / `orca computer`はwindowのフォーカスを奪うため、browser操作には使わない。
-- 複数プロファイルやアカウントの取り違えを防ぐため、ログイン済みのChromeを操作する前に`browser-account-check`で使用する接続先(Claude in Chrome、CodexのChromeコネクタなど)と対象プロファイルを確認する。特定できない場合は、確認できた接続先と未確認の項目を伝える。
+- ブラウザ操作は`browser-workflow`に従う。探索やローカルプレビューはOrca内蔵ブラウザ、再現可能な検証は隔離したPlaywrightを使う。ユーザーのChromeが必要なら、操作前に`browser-account-check`で接続先と対象プロファイルを確認する。
 - Python: `uv`を使用する。
 - Cloudflareを操作するときはcf CLIを使う。projectにWranglerの設定ファイルがある場合は除く。
 - Orcaのworkspace名はフォルダ名になり、英数字以外のパスでは一部のツール(StorybookのVitestなど)が動かないため、`issue-<番号>-<要約>`のように英数字で付ける。

@@ -5,6 +5,8 @@ description: Check live Claude in Chrome or Codex Chrome connections and profile
 
 Choose the connector the task actually uses. Claude in Chrome and the Codex Chrome connector can run in the same Chrome installation, and each has its own inventory.
 
+For exploration and test browsers, see [browser-workflow](../browser-workflow/SKILL.md).
+
 ## Claude in Chrome: pick the browser for a signed-in action
 
 Run the resolver in the acting session's environment, with the target URL or an explicit profile key:
@@ -31,7 +33,7 @@ Never change the user's selected account, broadcast a pairing request with `swit
 
 ## Claude in Chrome: when a call fails
 
-In Claude Code a hook runs `scripts/chrome-recover.ts` on each failed call and adds the next action ([registration and details](references/claude-hook.md)). Elsewhere, run it yourself and pass a session ID so repeats are counted:
+When registered in Claude Code, the [recovery hook](references/claude-hook.md) runs `scripts/chrome-recover.ts` on each failed call and adds the next action. Without the hook, run the script and pass a session ID so repeats are counted:
 
 ```bash
 bun "<skill directory>/scripts/chrome-recover.ts" --error "<tool error text>" [--url <target url>] --session <id>
@@ -57,6 +59,8 @@ The first lists the browsers this Claude CLI account sees (`connected`, `none`, 
 
 ## Codex Chrome connector
 
+Get the expected `chromeProfile` from the [pin map](#pin-map). Use the explicit pin key when the owner gives one. Otherwise, use the shared host/path routing and the generic default if needed. In `scripts/pins.ts`, `pinsPath` and `loadPins` read the map, and `pinForUrl` resolves the route. Pass no Claude org ID for a Codex session. If the target has only an org-specific default or the pin has no profile, ask the owner which profile applies.
+
 Follow the installed Chrome control skill's bootstrap and browser selection, then run this read-only probe in the same runtime:
 
 ```js
@@ -69,18 +73,18 @@ Compare `profileName` with the pin's `chromeProfile`. A missing or different nam
 
 ## Pin map
 
-The resolver reads `BROWSER_PROFILES_FILE`, else `${XDG_CONFIG_HOME:-$HOME/.config}/dotagents/browser-profiles.json` when present, else `~/.claude/browser-profiles.json`. The map stays local. The longest matching host/path wins, then `default`: one pin key, or keys by Claude `orgId` with a `"*"` fallback, such as `{ "<work org id>": "work", "*": "private" }`. The chosen pin must still have been confirmed under the session's org.
+The resolver reads `BROWSER_PROFILES_FILE`, then `${XDG_CONFIG_HOME:-$HOME/.config}/dotagents/browser-profiles.json` if it exists, then the legacy `~/.claude/browser-profiles.json`. Keep the map local and out of Git. The longest matching `hosts` entry wins. A host covers its subdomains. A path matches whole segments. If no entry matches, `default` is a pin key or a map from Claude `orgId` values to pin keys with an optional `"*"` fallback. Claude's resolver checks the selected pin against the acting session's org.
 
 ```json
 {
   "default": "private",
   "profiles": {
-    "private": { "chromeProfile": "Private", "org": "Personal Org", "hosts": ["notion.so/myworkspace", "x.com"] }
+    "private": { "chromeProfile": "<Chrome profile name>", "hosts": ["example.com/account"] }
   }
 }
 ```
 
-`--remember` adds `deviceId` and `orgId` (the confirmed connection and the Claude org that saw it), which is what the resolver matches on. `chromeProfile` is the Chrome profile name (or directory) from Chrome's Local State (`CHROME_LOCAL_STATE` overrides the path); the probe needs it to identify a reconnected browser. When the owner names it, record it with `bun "<skill directory>/scripts/pins.ts" set-profile <pin> "<Chrome profile name>"`. `browser`, the extension's display name, is optional and only helps repair a stale ID when the owner assigned the name.
+After the owner confirms a Claude connection, run `bun "<skill directory>/scripts/chrome-recover.ts" --remember <pin> <deviceId>` in that Claude session's environment. It records the live `deviceId` and the session's `orgId` when available. When the owner names the Chrome profile for a pin, record it with `bun "<skill directory>/scripts/pins.ts" set-profile <pin> "<Chrome profile name>"`. Use the profile's display name from Chrome's Local State so the Codex probe can compare `profileName` directly. The Claude probe also accepts a profile directory. `CHROME_LOCAL_STATE` overrides the Local State path. The optional owner-assigned `browser` display name helps repair a stale Claude device ID.
 
 ## Sites that keep login per tab
 
