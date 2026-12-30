@@ -5,7 +5,7 @@
 // Usage: bun scripts/check-frontmatter.ts [repo-root]
 import { YAML } from "bun"
 import { execFileSync } from "node:child_process"
-import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import path from "node:path"
 
 const MIN_DESCRIPTION = 80
@@ -76,8 +76,7 @@ export function frontmatterErrors(
   return errors
 }
 
-// Tracked skills and agents, plus machine-local project skills (skills/<name> linked into
-// skills/projects/). Skills that other tools install into skills/ are not ours to fix.
+// Check tracked sources owned by this repository.
 function targets(root: string) {
   const tracked = execFileSync(
     "git",
@@ -86,19 +85,7 @@ function targets(root: string) {
       encoding: "utf8",
     },
   )
-  const files = new Set(tracked.split("\n").filter(Boolean))
-  const skills = path.join(root, "skills")
-  const projects = path.join(realpathSync(skills), "projects") + path.sep
-  for (const name of readdirSync(skills)) {
-    const dir = path.join(skills, name)
-    if (!lstatSync(dir).isSymbolicLink()) continue
-    try {
-      if (realpathSync(path.join(dir, "SKILL.md")).startsWith(projects)) files.add(`skills/${name}/SKILL.md`)
-    } catch {
-      // A dangling link has no SKILL.md to check.
-    }
-  }
-  return [...files].sort()
+  return [...new Set(tracked.split("\n").filter(Boolean))].sort()
 }
 
 export function checkRepo(root: string) {

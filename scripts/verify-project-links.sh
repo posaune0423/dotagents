@@ -7,6 +7,7 @@ verify-project-links.sh --target <project-root>
 
 Checks that:
   - <project>/.agents exists
+  - <project>/.agents/skills does not have an old shared import of the projects bucket
   - <project>/.cursor/.codex/.claude point to <project>/.agents/{skills,commands,rules}
   - At least one SKILL.md is visible under each tool's skills path
 EOF
@@ -48,6 +49,15 @@ AGENTS="${TARGET}/.agents"
 	echo "Missing: ${AGENTS}/skills" >&2
 	exit 1
 }
+
+LEGACY_BUCKET="${HOME}/.agents/skills/projects"
+PROJECT_BUCKET="${AGENTS}/skills/projects"
+if [[ ! -L "${AGENTS}" && ! -L "${AGENTS}/skills" &&
+	-L "${PROJECT_BUCKET}" && "$(readlink -- "${PROJECT_BUCKET}")" == "${LEGACY_BUCKET}" &&
+	! -L "${LEGACY_BUCKET}" && (! -e "${LEGACY_BUCKET}" || -d "${LEGACY_BUCKET}") && ! -f "${LEGACY_BUCKET}/SKILL.md" ]]; then
+	echo "Legacy skill bucket link: ${PROJECT_BUCKET}. Run just link-project to remove it." >&2
+	exit 1
+fi
 
 check_tool() {
 	local tool="$1"

@@ -21,7 +21,6 @@ export default defineConfig([
       "**/*.lock",
       "bun.lockb",
       "skills/.system/**",
-      "skills/projects/**",
       "skills/**/scripts/**/*.ts",
       "!skills/browser-account-check/scripts/**/*.ts",
       "!skills/bot-self-improve/scripts/**/*.ts",
