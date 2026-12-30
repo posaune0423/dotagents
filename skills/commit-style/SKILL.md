@@ -1,17 +1,11 @@
 ---
 name: commit-style
-description: >-
-  Format Git commit messages and pull request titles using Conventional Commits.
-  Use when drafting or reviewing a commit message or PR title, or before staging and committing changes.
+description: Draft or review a Git commit message or pull request title using Conventional Commits. Use before committing changes.
 ---
 
 # Commit Style
 
-Use this format when committing changes and when titling pull requests (e.g. via the `create-pr` skill or manual commits).
-It follows [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/).
-If the repository has its own commit command or rule (`.claude/commands/commit.md`, `.agents/commands/commit.md`, commitlint), that wins.
-
-## Message Format
+Follow the repository's own commit command or rule first, such as `.claude/commands/commit.md`, `.agents/commands/commit.md`, or commitlint. Otherwise use [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/):
 
 ```
 <type>(<scope>): <subject>
@@ -21,52 +15,29 @@ If the repository has its own commit command or rule (`.claude/commands/commit.m
 <footer>
 ```
 
-- **No emoji** anywhere in the subject or the PR title. Do not copy emoji from the existing `git log`; older commits may still have them.
-- **type** (required): one of the types below.
-- **scope** (optional): add it when the affected area is clear (e.g. `fix(payment): ...`, `feat(creator-dashboard): ...`). Without a scope, use `<type>: <subject>` and omit the parentheses.
-- **subject** (required): what changed, briefly, in the repository's language (e.g. Japanese for Japanese-language repositories). End with the imperative form (「〜する」「〜を追加」「〜を修正」) and no trailing period (句点).
-- **body** (optional): why the change was made. What changed is readable from the diff, so keep it minimal.
-- **footer** (optional): references (`Refs: #1234`, `Closes: #5678`) or a breaking change (`BREAKING CHANGE: ...`).
+The type and subject are required. Use the repository's language, an imperative subject (e.g. 「〜する」), and omit the trailing period. Commit subjects and PR titles never use emoji, even if old commits do. Use `<type>: <subject>` if there is no clear scope. For cross-scope changes pick the most affected area or `core`. Typical scopes include `db` (schema/migrations/ORM), `api`, `web`, `infra` (including CI), and `deps`.
 
-## Types
+Use these types in this order when splitting commits:
 
-| type     | usage                                                 |
-| -------- | ----------------------------------------------------- |
-| feat     | new feature                                           |
-| fix      | bug fix                                               |
-| refactor | code cleanup that does not change behavior            |
-| perf     | performance improvement                               |
-| docs     | documentation only                                    |
-| test     | add or fix tests                                      |
-| build    | build or dependency changes (package.json, lockfiles) |
-| ci       | CI configuration                                      |
-| chore    | anything else                                         |
-| style    | formatting or whitespace that does not change meaning |
-| revert   | revert an earlier commit                              |
+| Type     | Use                                    |
+| -------- | -------------------------------------- |
+| chore    | Other maintenance                      |
+| build    | Build or dependency changes            |
+| ci       | CI configuration                       |
+| docs     | Documentation only                     |
+| style    | Formatting without a meaning change    |
+| refactor | Code cleanup without a behavior change |
+| perf     | Performance improvement                |
+| feat     | New feature                            |
+| fix      | Bug fix                                |
+| test     | Add or fix tests                       |
+| revert   | Revert an earlier commit               |
 
-## Commit Order
+An optional body explains why. An optional footer records `Refs: #1234`, `Closes: #5678`, or `BREAKING CHANGE: ...`.
 
-`chore → build → ci → docs → style → refactor → perf → feat → fix → test`
-
-## Scope Guidelines
-
-- `db` — schema, migrations, D1/Drizzle
-- `api` or `server` — API routes, server logic
-- `web` or `app` — pages, components, client UI
-- `infra` — docker, .github/, wrangler, deployment
-- `deps` — package.json, lockfiles
-- When changes span multiple scopes: pick the most impactful scope, or use `core`
-
-## Commands (agent commits only)
-
-Set `GIT_AUTHOR_*` / `GIT_COMMITTER_*` to your agent identity before commit:
+Stage by intent, using explicit paths. Respect `.gitignore` and exclude `.env`, credentials, and local editor state (`.cursor/**` except commands). For agent commits set the author and committer identity:
 
 ```bash
 git add -A -- <file1> <file2> <fileN>
 GIT_AUTHOR_NAME="..." GIT_AUTHOR_EMAIL="..." GIT_COMMITTER_NAME="..." GIT_COMMITTER_EMAIL="..." git commit -m "${type}(${scope}): ${subject}" -m "${body}"
 ```
-
-## Staging Rules
-
-- Follow `.gitignore` strictly and never stage `.env`, `.cursor/**` (except commands), or credentials, so secrets and local editor state are not committed.
-- Group by intent/responsibility, not only by folder

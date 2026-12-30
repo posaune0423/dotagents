@@ -1,6 +1,6 @@
 ---
 name: playwright-test
-description: Playwright Test (E2E) のベストプラクティスとリファレンス。テストの書き方、固定 wait 回避、ネットワークトリガー、DnD、GitHub Actions での shard/retry 設定など。Playwright テストを書く・レビュー・CI 設定するときに使用。
+description: Playwright TestのE2EスイートやCIの作成・デバッグ・レビューに使う。locator、待機、ネットワークモック、認証状態、shardの手順を扱う。対話的なブラウザ操作はbrowser-workflowを使う。
 ---
 
 # Playwright Test
@@ -205,24 +205,11 @@ job数は`browsers × shards`倍になるので組み合わせ数に注意(3 × 
 
 ### Retry戦略
 
-```ts
-// playwright.config.ts
-export default defineConfig({
-  retries: process.env.CI ? 2 : 0, // CI で最大 2 回リトライ
-
-  use: {
-    trace: "on-first-retry", // リトライ時にトレース取得
-    screenshot: "only-on-failure",
-    video: "on-first-retry",
-  },
-})
-```
-
-グループ単位でリトライ:
+CI共通の既定値は設定テンプレートを使う。グループ単位の上書きは`test.describe.configure`で行い、順番に状態を引き継ぐ場合だけ`mode: "serial"`を使う。
 
 ```ts
 test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3 })
+  test.describe.configure({ retries: 3, mode: "serial" })
   // ...
 })
 ```
@@ -236,7 +223,7 @@ test.describe("payment flow", () => {
 | `'retain-on-failure'` | 失敗時に保持   | 失敗を1発で確実に捕まえたい場合。retryなしの環境で有用  |
 | `'off'`               | 取得なし       | 大規模suiteでartifact容量を節約                         |
 
-選択基準: **retryを1回以上設定するなら`on-first-retry`**(初回失敗 → リトライ時にトレース、サイズ ½)。**retryなしor 1回失敗を即座に見たいなら`retain-on-failure`**。要件「failure のみ」と言われたら通常`retain-on-failure`を指す。
+retryを有効にしたら`on-first-retry`を使う。retryなし、または最初に失敗したrunのトレースが必要なら`retain-on-failure`を使う。
 
 ### Browser別の条件付きテスト
 
@@ -258,17 +245,6 @@ test.describe("chromium-only suite", () => {
     /* ... */
   })
 })
-
-// describe 単位で retry / mode 変更
-test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3, mode: "serial" })
-  test("step 1", async ({ page }) => {
-    /* ... */
-  })
-  test("step 2", async ({ page }) => {
-    /* step 1 の状態を引き継ぐ */
-  })
-})
 ```
 
 `browserName`は`chromium` / `firefox` / `webkit`の3値。tagを使ったCLI絞り込み (`--grep @chromium-only`) と組み合わせるとCI設定の柔軟性が上がる。
@@ -287,7 +263,7 @@ reporter: process.env.CI
 
 ```bash
 # retry > 0 で最終 pass = flaky 候補
-jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status == "passed")' \
+jq '.suites[] | recurse(.suites[]?) | .specs[]? | select(any(.tests[]; .results | length > 1 and .[-1].status == "passed"))' \
   test-results/results.json
 ```
 
@@ -319,16 +295,7 @@ expect(await page.getByText("Success").isVisible()).toBe(true)
 | `expect(locator).toBeVisible()` / `toHaveText(...)`等                     | **auto-retryあり**(既定5s)。これを使う  |
 | `await locator.isVisible()` / `innerText()` / `count()` / `textContent()` | **1発読み取り、retryなし**。flakyの温床 |
 
-flakyなら高確率でone-shot APIをweb-first assertionに置換できる:
-
-```ts
-// BAD
-const n = await page.locator(".row").count()
-expect(n).toBeGreaterThan(0)
-
-// GOOD
-await expect(page.locator(".row")).not.toHaveCount(0)
-```
+1件以上を待つときは`count()`の即時読み取りを`await expect(locator).not.toHaveCount(0)`に置き換える。
 
 明示的な待機が必要なケース:
 

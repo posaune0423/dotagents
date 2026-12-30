@@ -1,25 +1,11 @@
 ---
 name: resolve-review-comments
-description: Collects PR review comments and unresolved threads, applies minimal fixes, resolves addressed review threads, and verifies CI is green. Use when the user says "review comment", "レビューコメント", "resolve", or asks to respond to PR review feedback.
+description: Use when asked to address PR review comments. Collect threads, make minimal fixes, resolve addressed threads, and verify CI.
 ---
 
 # Resolve Review Comments
 
-## Goals
-
-- **Gather** PR **review comments/threads** and fix what you can with minimal changes
-- **Resolve** review threads that have been addressed so that only threads deferred to the user stay open
-- Confirm **CI is green** after your changes
-
-## Prerequisites
-
-- The `gh` CLI is available
-- You know which PR to work on (step 1 reads the number for the current branch's PR)
-- This repository’s default branch may not be `main` (confirm with `gh repo view`)
-
-## Workflow
-
-Shell variables do not carry over between separate tool calls. When a later block runs in a new call, set `OWNER`, `NAME`, and `PR` at its top to the values chosen in step 1; keep a PR number the user gave instead of reading the current branch's PR again.
+Use `gh` with the target repository. If the default branch matters, confirm it with `gh repo view`. Keep any explicit PR number. Otherwise read the PR for the current branch. Reestablish `OWNER`, `NAME`, and `PR` when shell tool calls do not share variables.
 
 ### 1) Collect PR comments and review bodies
 
@@ -34,27 +20,33 @@ gh pr view "$PR" --comments
 
 ### 2) List unresolved review threads (GraphQL)
 
-Reuse the `OWNER`, `NAME`, and `PR` set in step 1.
+The query shows one page. If `pageInfo.hasNextPage`, rerun with `-f after=<endCursor>`. To read remaining comments on a thread, query `node(id: ...)` as `PullRequestReviewThread` with the comment cursor.
 
 ```bash
 gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
+query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$after){
+        pageInfo{hasNextPage endCursor}
         nodes{
           id
           isResolved
           isOutdated
-          comments(first:10){nodes{author{login} bodyText createdAt}}
+          comments(first:10){
+            pageInfo{hasNextPage endCursor}
+            nodes{author{login} bodyText createdAt}
+          }
         }
       }
     }
   }
 }' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '.data.repository.pullRequest.reviewThreads.nodes[]
-  | select(.isResolved==false)
-  | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}'
+--jq '.data.repository.pullRequest.reviewThreads
+  | {pageInfo, unresolved:[.nodes[]
+    | select(.isResolved==false)
+    | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),
+       commentPageInfo:.comments.pageInfo,snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}]}'
 ```
 
 ### 3) How to respond (minimal fixes)
@@ -85,19 +77,7 @@ If there are several, repeat the above (or loop in the shell).
 
 ### 6) Confirm that only deferred threads remain
 
-The count must equal the number of threads you deferred to the user in step 3.
-
-```bash
-gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      reviewThreads(first:100){ nodes{ isResolved } }
-    }
-  }
-}' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
-```
+Repeat step 2 across all pages. The remaining thread IDs must match the threads you deferred in step 3.
 
 ### 7) Check CI once and hand off the wait
 
@@ -108,9 +88,3 @@ bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts" --pr "$PR"
 ```
 
 Follow its handoff and end the turn if checks or review are pending. If called from update-pr, let that workflow do this step once.
-
-## Notes
-
-- `gh pr view --comments` shows PR issue comments. **Resolving review threads uses GraphQL**.
-- If `reviewThreads(first:100)` is not enough, you need pagination (100 is usually enough).
-- For failure logs use `gh run view <run-id> --log-failed`, then fix the root cause with minimal changes.

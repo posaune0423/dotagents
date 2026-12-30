@@ -1,24 +1,17 @@
 ---
 name: mermaid-er-diagram
-description: Generate professional, accurate Mermaid ER diagrams with complete database metadata. Use when creating ER diagrams that need to display all database information including primary keys (PK), foreign keys (FK), indexes, composite keys, data types, cardinality (1:1, 1:n, n:n), and comments. Triggers on requests for database diagrams, schema visualization, table relationship diagrams, or any Mermaid erDiagram creation.
+description: Draw Mermaid erDiagram blocks for database tables and relationships. Show keys, types, constraints, cardinality, and relevant indexes. For non-ER Mermaid diagrams use diagram-contrast for style.
 ---
 
-# Mermaid ER Diagram Skill
+# Mermaid ER Diagrams
 
-Generate precise, readable Mermaid ER diagrams with complete database metadata.
-
-## Rules
-
-- Draw a many-to-many relationship through its junction table: one 1:n line from each side, and no direct n:n line beside it.
-- Label every relationship, and comment columns whose meaning is not obvious.
+- Show all tables and columns in scope, grouped by role. Include types and mark each PK, FK, and UK, including every column in a composite key.
+- Label every relationship and match its cardinality to the business rules. Show many-to-many relationships through the junction table as two one-to-many lines, with no direct shortcut.
+- In comments, record relevant indexes and constraints and explain non-obvious columns.
 
 ## Light and Dark Themes
 
 Start every diagram you hand back with this header, so GitHub, VS Code, and Obsidian draw it the same way on light and dark pages. Relationship labels sit on `tertiaryColor` at 50% opacity, so keep text at `#111111`. Before handing a diagram back, run the checker from [diagram-contrast](../diagram-contrast/SKILL.md) and fix every `FAIL` line.
-
-```text
-%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ddf4ff", "primaryTextColor": "#111111", "primaryBorderColor": "#0969da", "lineColor": "#6e7781", "textColor": "#111111", "edgeLabelBackground": "#ffffff", "tertiaryColor": "#ffffff", "clusterBkg": "#f6f8fa", "titleColor": "#111111", "rowOdd": "#ffffff", "rowEven": "#f6f8fa"}}}%%
-```
 
 ## Complete Example
 
@@ -114,18 +107,3 @@ erDiagram
         timestamp assigned_at "Assigned time"
     }
 ```
-
-## Output Checklist
-
-Before finalizing, verify:
-
-- [ ] All PKs marked with `PK`
-- [ ] All FKs marked with `FK`
-- [ ] Composite keys are represented by marking each participating column as `PK`
-- [ ] Data types are specified for all columns
-- [ ] Cardinality accurately reflects business rules
-- [ ] Relationship labels are meaningful
-- [ ] Comments explain non-obvious columns
-- [ ] Indexes noted in comments where relevant
-- [ ] Tables logically grouped (masters vs transactions)
-- [ ] Theme header present, and the diagram-contrast checker reports no `FAIL`

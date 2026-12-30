@@ -1,6 +1,6 @@
 ---
 name: xai-x-search
-description: xAI (Grok) の x_search を使って、任意テーマのX/Web情報を横断調査し、根拠URL付きで結果を保存する汎用リサーチスキル。
+description: Grokのx_searchでXとWebを調査し、結果と根拠URLを保存する。調べるテーマがあるときに使う。
 disable-model-invocation: true
 metadata:
   { "openclaw": { "emoji": "🔎", "requires": { "config": ["skills.entries.xai-x-search.enabled"], "bins": ["bun"] } } }
@@ -8,51 +8,27 @@ metadata:
 
 # xAI X Search
 
-## Overview
+テーマがあれば1文のクエリにまとめ、なければ聞く。xAI Responses APIの`x_search`を使う。
 
-xAI Responses API + `x_search`を直接使う汎用リサーチスキル。記事用途に限定せず、任意のテーマで「要点 + 根拠URL」を短時間で収集する。
+```sh
+bun "<skill directory>/scripts/xai_x_search.ts" --query "..."
+```
 
-## Input
-
-- 調べたい内容(1文でOK)
-
-不足時の質問:
-
-- 「何を x_search で調べる？」
-
-## Workflow
-
-1. Queryを確定
-   調べたいテーマを1文で定義する。
-
-2. Grok delegate
-   次のコマンドで実行する。
-
-- `bun "<skill directory>/scripts/xai_x_search.ts" --query "..."`
-
-主なオプション:
+オプション
 
 - `--locale ja|global`
 - `--days 30`
 - `--out-dir data/xai-x-search`
-- `--dry-run`(API呼び出しなしでpayload確認)
+- `--dry-run`(API呼び出しなしでpayloadを確認)
 
-3. 結果確認
-   保存された`.md/.txt/.json`と標準出力を確認し、必要ならクエリを調整して再実行する。
+標準出力と保存したファイルを読み、必要ならクエリを変えて再実行する。
 
-## Output
+## 出力
 
-`data/xai-x-search/`に以下を保存する。
+既定の保存先は`data/xai-x-search/`。
 
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.md`
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.txt`
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.json`
 
-補足:
-
-- 固定テンプレートへの整形は不要。モデル出力をそのまま保存する。
-- 根拠を後から検証できるよう、参照URLを残す。
-
-## Hand-off
-
-- 調査結果をそのまま企画、仕様策定、記事執筆、検証タスクへ引き渡す。
+モデル出力は整形せず根拠URLごと保存し、企画、仕様、執筆、検証に渡す。

@@ -1,25 +1,11 @@
 ---
 name: resolve-review-comments
-description: Collects PR review comments and unresolved threads, applies minimal fixes, resolves addressed review threads, and verifies CI is green. Use when the user says "review comment", "レビューコメント", "resolve", or asks to respond to PR review feedback.
+description: Use when asked to address PR review comments. Collect threads, make minimal fixes, resolve addressed threads, and verify CI.
 ---
 
 # Resolve Review Comments
 
-## 目的
-
-- PRの **レビューコメント/スレッドを回収**し、対応できるものを最小修正で直す
-- 対応済みの**Review threadをResolve**し、未解決はユーザーに確認する保留分だけにする
-- 変更後に**CIがgreen**であることを確認する
-
-## 前提
-
-- `gh` CLIが利用できる
-- 対象のPRが分かっている(現在のbranchのPRなら下の手順1で番号を取れる)
-- このリポジトリのデフォルトブランチが`main`とは限らない(`gh repo view`で確認する)
-
-## 手順
-
-shellの変数は別々のtool呼び出しの間では引き継がれない。後のblockを新しい呼び出しで実行するときは、手順1で決めた`OWNER`・`NAME`・`PR`をblockの先頭で設定し直す。ユーザーが指定したPR番号は、現在のbranchのPRを読み直して上書きしない。
+対象repoで`gh`を使う。既定ブランチが必要なら`gh repo view`で確認する。指定されたPR番号を優先し、指定がなければ現在のbranchのPRを使う。シェルの呼び出し間で変数が引き継がれないときは`OWNER`、`NAME`、`PR`を再設定する。
 
 ### 1) PRのコメントとレビュー本文を回収する
 
@@ -34,27 +20,33 @@ gh pr view "$PR" --comments
 
 ### 2) 未解決のReview threadを列挙する(GraphQL)
 
-手順1で決めた`OWNER`・`NAME`・`PR`をそのまま使う。
+このGraphQLクエリは1ページ分を表示する。`pageInfo.hasNextPage`が真なら`-f after=<endCursor>`を渡して次のページを取得する。thread内の残りのコメントは、`node(id: ...)`を`PullRequestReviewThread`としてコメントのカーソルを渡して取得する。
 
 ```bash
 gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
+query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
-      reviewThreads(first:100){
+      reviewThreads(first:100,after:$after){
+        pageInfo{hasNextPage endCursor}
         nodes{
           id
           isResolved
           isOutdated
-          comments(first:10){nodes{author{login} bodyText createdAt}}
+          comments(first:10){
+            pageInfo{hasNextPage endCursor}
+            nodes{author{login} bodyText createdAt}
+          }
         }
       }
     }
   }
 }' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '.data.repository.pullRequest.reviewThreads.nodes[]
-  | select(.isResolved==false)
-  | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}'
+--jq '.data.repository.pullRequest.reviewThreads
+  | {pageInfo, unresolved:[.nodes[]
+    | select(.isResolved==false)
+    | {id,isOutdated,authors:(.comments.nodes|map(.author.login)|unique),
+       commentPageInfo:.comments.pageInfo,snippet:(.comments.nodes[0].bodyText|tostring|.[0:140])}]}'
 ```
 
 ### 3) 対応方針(最小修正)
@@ -85,19 +77,7 @@ gh api graphql -f query='mutation($thread:ID!){
 
 ### 6) 未解決threadが保留分だけになったことを確認する
 
-件数が、手順3でユーザーに確認するため保留したthreadの数と一致すること。
-
-```bash
-gh api graphql -f query='
-query($owner:String!,$name:String!,$number:Int!){
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      reviewThreads(first:100){ nodes{ isResolved } }
-    }
-  }
-}' -F owner="$OWNER" -F name="$NAME" -F number="$PR" \
---jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved==false)] | length'
-```
+手順2を全ページで繰り返す。残ったIDが手順3で保留したthreadのIDと一致することを確認する。
 
 ### 7) CIを1回確認して待機を引き継ぐ
 
@@ -108,9 +88,3 @@ bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts" --pr "$PR"
 ```
 
 CIやレビューの結果が未着なら、出力に従って引き継ぎ、ターンを終える。update-prから呼ばれた場合は、その手順側でこの確認を1回行う。
-
-## 注意点
-
-- `gh pr view --comments`はPRのissue commentsを表示する。**review threadsのresolveはGraphQL**で行う。
-- `reviewThreads(first:100)`で足りない場合はpagination対応が必要(通常は100で足りる前提)。
-- 失敗ログが必要な場合は`gh run view <run-id> --log-failed`を使い、根本原因を最小修正で潰す。

@@ -1,6 +1,6 @@
 ---
 name: playwright-test
-description: Best practices and reference for Playwright Test (E2E). Covers how to write tests, avoiding fixed waits, network triggers, DnD, shard/retry setup on GitHub Actions, and more. Use when writing, reviewing, or configuring CI for Playwright tests.
+description: Write, debug, or review Playwright Test suites and their CI. Covers locators, waits, network mocks, auth state, and sharding. Use browser-workflow for interactive browser tasks.
 ---
 
 # Playwright Test
@@ -207,24 +207,11 @@ Job count becomes `browsers x shards` (3 x 4 = 12 jobs), so watch the combinator
 
 ### Retry Strategy
 
-```ts
-// playwright.config.ts
-export default defineConfig({
-  retries: process.env.CI ? 2 : 0, // Up to 2 retries on CI
-
-  use: {
-    trace: "on-first-retry", // Capture trace on retry
-    screenshot: "only-on-failure",
-    video: "on-first-retry",
-  },
-})
-```
-
-Retries for one group of tests:
+Use the top-level configuration for CI defaults. Set group overrides with `test.describe.configure` and use `mode: "serial"` only for groups that share state in order.
 
 ```ts
 test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3 })
+  test.describe.configure({ retries: 3, mode: "serial" })
   // ...
 })
 ```
@@ -238,7 +225,7 @@ test.describe("payment flow", () => {
 | `'retain-on-failure'` | Kept on failure | When you want to catch a failure on the very first run. Useful when retries are disabled |
 | `'off'`               | Never captured  | Save artifact space on large suites                                                      |
 
-Selection criteria: **if you set retries >= 1, use `on-first-retry`** (initial fail -> trace on retry, half the size). **Without retries, or when you want to inspect a single failure immediately, use `retain-on-failure`**. When the requirement is phrased as "failure only," it usually means `retain-on-failure`.
+Use `on-first-retry` when retries are enabled. Use `retain-on-failure` to keep the first failure when retries are disabled or the initial trace matters.
 
 ### Browser-Conditional Tests
 
@@ -260,17 +247,6 @@ test.describe("chromium-only suite", () => {
     /* ... */
   })
 })
-
-// Change retry / mode per describe
-test.describe("payment flow", () => {
-  test.describe.configure({ retries: 3, mode: "serial" })
-  test("step 1", async ({ page }) => {
-    /* ... */
-  })
-  test("step 2", async ({ page }) => {
-    /* inherits state from step 1 */
-  })
-})
 ```
 
 `browserName` takes one of three values: `chromium` / `firefox` / `webkit`. Combining with tag-based CLI filtering (`--grep @chromium-only`) gives more flexibility in CI configuration.
@@ -289,7 +265,7 @@ reporter: process.env.CI
 
 ```bash
 # retry > 0 and final pass = flaky candidate
-jq '.suites[].specs[] | select(.tests[].results | length > 1 and .[-1].status == "passed")' \
+jq '.suites[] | recurse(.suites[]?) | .specs[]? | select(any(.tests[]; .results | length > 1 and .[-1].status == "passed"))' \
   test-results/results.json
 ```
 
@@ -321,16 +297,7 @@ expect(await page.getByText("Success").isVisible()).toBe(true)
 | `expect(locator).toBeVisible()` / `toHaveText(...)` etc.                  | **Auto-retry** (default 5s). Use these                |
 | `await locator.isVisible()` / `innerText()` / `count()` / `textContent()` | **One-shot read, no retry**. A hotbed for flaky tests |
 
-If a test is flaky, there's a good chance you can replace a one-shot API with a web-first assertion:
-
-```ts
-// BAD
-const n = await page.locator(".row").count()
-expect(n).toBeGreaterThan(0)
-
-// GOOD
-await expect(page.locator(".row")).not.toHaveCount(0)
-```
+Use `expect(locator).not.toHaveCount(0)` to wait for results instead of asserting on `await locator.count()`.
 
 Cases where explicit waiting is necessary:
 
