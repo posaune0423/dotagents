@@ -1,6 +1,6 @@
 ---
 name: playwright-test
-description: Playwright Test (E2E) のベストプラクティスとリファレンス。テストの書き方、固定 wait 回避、ネットワークトリガー、DnD、GitHub Actions での shard/retry 設定など。Playwright テストを書く・レビュー・CI 設定するときに使用。
+description: Playwright TestのE2EスイートやCIの作成・デバッグ・レビューに使う。locator、待機、ネットワークモック、認証状態、shardの手順を扱う。対話的なブラウザ操作はbrowser-workflowを使う。
 ---
 
 # Playwright Test
@@ -205,18 +205,7 @@ job数は`browsers × shards`倍になるので組み合わせ数に注意(3 × 
 
 ### Retry戦略
 
-```ts
-// playwright.config.ts
-export default defineConfig({
-  retries: process.env.CI ? 2 : 0, // CI で最大 2 回リトライ
-
-  use: {
-    trace: "on-first-retry", // リトライ時にトレース取得
-    screenshot: "only-on-failure",
-    video: "on-first-retry",
-  },
-})
-```
+CI共通の既定値は設定テンプレートを使う。
 
 グループ単位でリトライ:
 
@@ -236,7 +225,7 @@ test.describe("payment flow", () => {
 | `'retain-on-failure'` | 失敗時に保持   | 失敗を1発で確実に捕まえたい場合。retryなしの環境で有用  |
 | `'off'`               | 取得なし       | 大規模suiteでartifact容量を節約                         |
 
-選択基準: **retryを1回以上設定するなら`on-first-retry`**(初回失敗 → リトライ時にトレース、サイズ ½)。**retryなしor 1回失敗を即座に見たいなら`retain-on-failure`**。要件「failure のみ」と言われたら通常`retain-on-failure`を指す。
+retryを有効にしたら`on-first-retry`を使う。retryなし、または最初に失敗したrunのトレースが必要なら`retain-on-failure`を使う。
 
 ### Browser別の条件付きテスト
 

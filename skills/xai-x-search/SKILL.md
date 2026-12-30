@@ -1,6 +1,6 @@
 ---
 name: xai-x-search
-description: A general-purpose research skill that uses xAI (Grok) x_search to quickly investigate X/Web information across any topic and store results with evidence URLs.
+description: Search X and the web with Grok x_search and save results with source URLs. Invoke for a research topic.
 disable-model-invocation: true
 metadata:
   { "openclaw": { "emoji": "🔎", "requires": { "config": ["skills.entries.xai-x-search.enabled"], "bins": ["bun"] } } }
@@ -8,37 +8,20 @@ metadata:
 
 # xAI X Search
 
-## Overview
+Ask for the topic if absent, then use a one-sentence query with the xAI Responses API's `x_search` tool:
 
-General-purpose research skill that uses xAI Responses API + `x_search` directly. It is not limited to article writing tasks; it quickly collects “key points + evidence URLs” for any topic.
+```sh
+bun "<skill directory>/scripts/xai_x_search.ts" --query "..."
+```
 
-## Input
-
-- The topic to investigate (one sentence is enough).
-
-When details are missing, ask:
-
-- “What should I research with x_search?”
-
-## Workflow
-
-1. Finalize the query
-   Define the topic to investigate in one sentence.
-
-2. Run Grok delegate
-   Execute with the following command.
-
-- `bun "<skill directory>/scripts/xai_x_search.ts" --query "..."`
-
-Main options:
+Optional flags:
 
 - `--locale ja|global`
 - `--days 30`
 - `--out-dir data/xai-x-search`
 - `--dry-run` (check payload without calling the API)
 
-3. Review results
-   Check the saved `.md/.txt/.json` files and standard output, then rerun with an adjusted query if needed.
+Review standard output and the saved files. Refine the query and rerun if needed.
 
 ## Output
 
@@ -48,11 +31,4 @@ Store the following files in `data/xai-x-search/`.
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.txt`
 - `YYYYMMDD_HHMMSSZ_<locale>_x_search.json`
 
-Notes:
-
-- No fixed template formatting is required. Save the model output as-is.
-- Keep the reference URLs in the results so claims remain verifiable.
-
-## Hand-off
-
-- Pass the research results directly into planning, specification, writing, or validation tasks.
+Save the model output as-is with source URLs. Use the results directly in planning, specs, writing, or verification.

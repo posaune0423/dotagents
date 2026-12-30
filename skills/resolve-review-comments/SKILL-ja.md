@@ -1,25 +1,11 @@
 ---
 name: resolve-review-comments
-description: Collects PR review comments and unresolved threads, applies minimal fixes, resolves addressed review threads, and verifies CI is green. Use when the user says "review comment", "レビューコメント", "resolve", or asks to respond to PR review feedback.
+description: Use when asked to address PR review comments. Collect threads, make minimal fixes, resolve addressed threads, and verify CI.
 ---
 
 # Resolve Review Comments
 
-## 目的
-
-- PRの **レビューコメント/スレッドを回収**し、対応できるものを最小修正で直す
-- 対応済みの**Review threadをResolve**し、未解決はユーザーに確認する保留分だけにする
-- 変更後に**CIがgreen**であることを確認する
-
-## 前提
-
-- `gh` CLIが利用できる
-- 対象のPRが分かっている(現在のbranchのPRなら下の手順1で番号を取れる)
-- このリポジトリのデフォルトブランチが`main`とは限らない(`gh repo view`で確認する)
-
-## 手順
-
-shellの変数は別々のtool呼び出しの間では引き継がれない。後のblockを新しい呼び出しで実行するときは、手順1で決めた`OWNER`・`NAME`・`PR`をblockの先頭で設定し直す。ユーザーが指定したPR番号は、現在のbranchのPRを読み直して上書きしない。
+対象repoで`gh`を使う。既定ブランチが必要なら`gh repo view`で確認する。指定されたPR番号を優先し、指定がなければ現在のbranchのPRを使う。シェルの呼び出し間で変数が引き継がれないときは`OWNER`、`NAME`、`PR`を再設定する。
 
 ### 1) PRのコメントとレビュー本文を回収する
 
@@ -34,7 +20,7 @@ gh pr view "$PR" --comments
 
 ### 2) 未解決のReview threadを列挙する(GraphQL)
 
-手順1で決めた`OWNER`・`NAME`・`PR`をそのまま使う。
+threadはGraphQLで取得する。threadやコメントが1ページに収まらなければ、`pageInfo`とカーソルで続きを取得する。
 
 ```bash
 gh api graphql -f query='

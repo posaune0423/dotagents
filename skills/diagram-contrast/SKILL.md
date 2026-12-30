@@ -1,19 +1,16 @@
 ---
 name: diagram-contrast
-description: Keep Mermaid and draw.io diagrams readable on both light and dark pages with explicit fill and text color pairs, a pinned Mermaid theme, a tested palette, and a contrast checker. Use whenever you write or edit a Mermaid block or a .drawio file, including diagrams in READMEs, docs, and PR bodies.
+description: Check color contrast when creating or editing Mermaid blocks or draw.io files. Use a pinned theme, explicit colors, and the contrast checker for light and dark pages.
 ---
 
 # Diagram contrast
 
-The same diagram is shown on white pages and on near-black ones (GitHub, VS Code, and Obsidian in dark mode). Text left at the theme default ends up dark on a dark page, or light on a light fill that only looked right in light mode.
-
 ## Rules
 
-1. **Set text color wherever you set a fill.** A node, cluster, or label that gets a fill also gets its text color in the same declaration: Mermaid `classDef warn fill:#fff8c5,color:#111111,stroke:#9a6700`, draw.io `fillColor=#ddf4ff;fontColor=#111111;strokeColor=#0969da;`. Give draw.io edge labels `labelBackgroundColor` too.
+1. **Set fill and text colors together** for nodes, clusters, and labels, e.g. Mermaid `classDef warn fill:#fff8c5,color:#111111,stroke:#9a6700`. Put free text or edge labels on a fill. No bare-page text color reaches the target on both backgrounds (`#797979` reaches 4.35:1).
 2. **Contrast thresholds.** Text needs 4.5:1 against its own surface. Lines that sit on the page (edges, borders) need 3:1 against both `#ffffff` and `#0d1117`.
-3. **Keep text off the bare page.** No single text color reaches 4.5:1 on both pages; the best is `#797979` at 4.35:1. Put edge labels and free text on a label background or inside a filled shape.
-4. **Mermaid: pin the theme.** Start every block with the header below. With `default`, `dark`, or no directive, each viewer swaps in its own palette. ER relationship labels sit on `tertiaryColor` at 50% opacity, so the page shows through. Text darker than about `#161b22` stays at 4.5:1 there.
-5. **draw.io: make every shape carry its own colors.** Set `background` on `mxGraphModel`, and set explicit `fillColor`, `fontColor`, and `strokeColor` on every labelled cell and edge. Exported PNGs then carry their background, and draw.io's dark mode recolors each explicit pair together.
+3. **Mermaid: pin the theme.** Start every block with the header below. With `default`, `dark`, or no directive, each viewer swaps in its own palette. ER relationship labels sit on `tertiaryColor` at 50% opacity, so the page shows through. Text darker than about `#161b22` stays at 4.5:1 there.
+4. **draw.io.** Set `background` on `mxGraphModel`, and explicit `fillColor`, `fontColor`, and `strokeColor` on labelled cells and edges, e.g. `fillColor=#ddf4ff;fontColor=#111111;strokeColor=#0969da;`. Give edge labels `labelBackgroundColor`. This carries the background into PNG and lets dark mode recolor each pair together.
 
 ```text
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#ddf4ff", "primaryTextColor": "#111111", "primaryBorderColor": "#0969da", "lineColor": "#6e7781", "textColor": "#111111", "edgeLabelBackground": "#ffffff", "tertiaryColor": "#ffffff", "clusterBkg": "#f6f8fa", "titleColor": "#111111"}}}%%

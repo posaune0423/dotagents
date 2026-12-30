@@ -1,39 +1,23 @@
 ---
 name: evidence-work
-description: Handle specialist explanations, source-backed research, target-specific causal diagnosis, or business/personal decisions when the answer depends on evidence, scope, and user context. Do not use for casual everyday questions or implementation tasks.
+description: Use for specialist explanations, source-backed research, causal diagnosis, or decisions that depend on current facts, a specific target, or the user's constraints. Skip casual questions and implementation.
 ---
 
 # Evidence Work
 
-Use this skill when a plausible general answer would be insufficient because the task depends on current sources, a named entity or repository, causal evidence, or the user's actual constraints. Keep the main conversation and final judgment with the main agent.
+Identify the goal, scope, stakes, required freshness, and information that could change the result. Check permitted sources before asking. Ask one concise question if its answer would materially change the conclusion, scope, or authorized action. State low-risk assumptions and proceed.
 
-## Frame the request
+Read the [evidence contract](references/evidence-contract.md) before drawing a conclusion. Open the reference for the task's mode:
 
-Choose one mode (direct, research, causal diagnosis, or decision advice). Work out the goal, the scope, how current the evidence must be, the stakes, and any missing context that would change the decision.
-
-Retrieve discoverable context from the permitted source of truth before asking. Ask one concise question only when its answer would materially change the conclusion, scope, or authorized action. State low-risk assumptions rather than blocking on them.
-
-Read the common [evidence contract](references/evidence-contract.md) before forming a conclusion, then read only the reference for the selected mode:
-
-- [Specialist explanation](references/direct.md): a domain concept or mechanism such as a prop AMM.
-- [Source-backed research](references/research.md): a named entity, market, protocol, or broad factual investigation.
-- [Causal diagnosis](references/causal-diagnosis.md): why a target system, project, or experiment produced an outcome.
-- [Decision advice](references/decision-advice.md): business or personal decisions grounded in external and user-specific context.
+- [Specialist explanation](references/direct.md) for a concept or mechanism.
+- [Source-backed research](references/research.md) for a named entity, market, protocol, or broad factual investigation.
+- [Causal diagnosis](references/causal-diagnosis.md) for why a target produced an outcome.
+- [Decision advice](references/decision-advice.md) for trade-offs grounded in external facts and the user's context.
 
 ## Delegation
 
-Use a read-only subagent only when it owns an evidence lane that is independent of the main synthesis and is worth the added latency and tokens:
+Use a read-only subagent when it can own independent work worth the token and latency cost. Match the work to an available role: `researcher` for sources, `evidence-analyst` for comparisons or alternative hypotheses, and `evidence-auditor` for checking support and coverage. Keep the work in the main thread if no role fits, including routine explanations.
 
-- `researcher` for source, repository, or primary-material collection.
-- `evidence-analyst` for independent comparisons, causal decomposition, sensitivity, or alternative hypotheses.
-- `evidence-auditor` for a high-impact claim's support, coverage, source quality, or scope.
+For each delegated task specify the objective, scope, permitted sources/tools, exclusions, evidence to return, and stop condition. The main agent integrates the evidence and owns the final judgment, including personal and business recommendations.
 
-When the host does not define one of these agents, keep that lane in the main thread.
-
-Do not delegate routine specialist explanations merely to appear thorough. Do not hand personal or business recommendations to a subagent: it may supply evidence and analysis, but the main agent owns the user's context, trade-offs, and final recommendation.
-
-Give every delegated lane a bounded brief: objective, exact lane, permitted sources/tools, exclusions, required evidence packet, and stop condition. Integrate the returned material under the evidence contract rather than treating it as a conclusion.
-
-## Stop condition
-
-Finish when the requested deliverable is supported to a level proportionate to its stakes, material uncertainty is visible, and a further search or delegation would not change the conclusion. Do not pad the answer with generic frameworks or unsupported recommendations.
+Finish when the evidence supports the deliverable at its stakes, material uncertainty is visible, and more research would not change the conclusion. Omit generic frameworks and unsupported recommendations.

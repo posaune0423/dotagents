@@ -1,13 +1,9 @@
 ---
 name: create-pr
-description: >-
-  Create or update a PR from the current branch to main with a reviewer-first
-  body that follows the repo's PR template, then hand off pending CI and review.
-  Review threads go through skills/resolve-review-comments/SKILL.md; failing
-  checks are fixed from logs and CI config.
+description: Open a pull request or prepare its body from the current branch using the repository template. Use update-pr for CI or metadata, and resolve-review-comments for review threads.
 ---
 
-Start with `git status --short`, `git branch --show-current`, the upstream (`git rev-parse --abbrev-ref @{upstream}`), and any existing PR (`gh pr view --json number,title,url`).
+Check the current branch, upstream, and existing PR with `git branch --show-current`, `git rev-parse --abbrev-ref @{upstream}`, and `gh pr view --json number,title,url`. Run `git status --short` before editing or staging.
 
 Set `CREATE_PR_SKILL_DIR` to the absolute directory containing the **loaded copy of this SKILL.md**. Run its scripts by absolute path, keeping the working directory in the target repository. Do not assume that the repository has `.agents/skills/`.
 
@@ -18,35 +14,23 @@ bash "$CREATE_PR_SKILL_DIR/scripts/pr-template.sh"
 bash "$CREATE_PR_SKILL_DIR/scripts/pr-lang.sh"
 ```
 
-The template resolver returns the repository template when one exists, otherwise [assets/default-pr-template.md](assets/default-pr-template.md). There is no template-free path. Errors must remain visible: never use `2>/dev/null || echo none`. For multiple repository templates, select the applicable file with `--name <file.md>` and pass the same choice as `--template-name <file.md>` when creating or updating the PR.
+Use the repository template or [default template](assets/default-pr-template.md) returned by the resolver. Fix template errors before proceeding. If multiple templates exist, select one with `--name <file.md>` and pass the same choice as `--template-name <file.md>` to the create or update helper.
 
-All script names below refer to `$CREATE_PR_SKILL_DIR/scripts/`.
+All helper paths below are relative to `$CREATE_PR_SKILL_DIR/scripts/`.
 
 ## 1. Review, commit, push
 
-Review the change first: test coverage, silent failures, stale comments, new types, general quality. Fix what you find. Then `git diff`, load the [commit-style](../commit-style/SKILL.md) skill, commit per the user's instructions and the skill, and push (`git push -u origin HEAD` when there is no upstream).
+Inspect `git diff` for behavior, coverage, silent failures, stale comments, and new types. Fix issues and run the repository checks. Follow [commit-style](../commit-style/SKILL.md) and push (`git push -u origin HEAD` on a branch without upstream).
 
 ## 2. Write the PR body for the reviewer
 
-Read the whole PR, not the last commit: `git diff origin/main...` and `git log origin/main..`.
+Review `git diff origin/main...` and `git log origin/main..`. Use the language reported by `pr-lang.sh` (default `en`). If asked to remember a language, run `pr-lang.sh --set <lang> [--for owner]` to update the gitignored `pr-lang.local`.
 
-The reader has ten minutes and no context. Every sentence must save them time or it goes.
+Keep every template heading in order and preserve code and commands. Replace each placeholder with evidence or a reason it does not apply. Tick only completed items. Under the default template:
 
-- **Language.** Write the title and body in the PR language above (default `en`). Template headings, code, and commands stay as they are. When the user asks to remember a language for a repo or org, run `pr-lang.sh --set <lang> [--for owner]`; it persists in the gitignored `pr-lang.local` (format: `pr-lang.local.example`).
-- **Template first.** Use the body returned by `pr-template.sh` and keep every heading, in order, with no additions or drops. Replace each HTML comment with content or `N/A: <reason>`. Tick a checkbox only when it is true.
-- **Default template.** Without a repository template the default is [Orca's PR template](https://github.com/stablyai/orca/blob/main/.github/pull_request_template.md), generalized; every section is required.
-  - **What Changed:** before and after for users and callers, plus the mechanism changed. A before/after table beats a paragraph. Add a Mermaid diagram only when a flow across three or more components changes. When you include one, follow [diagram-contrast](../diagram-contrast/SKILL.md) so it reads in light and dark mode. Point the reviewer at the riskiest hunk and what to skip (generated, moved, renamed).
-  - **Why:** the problem in one or two sentences, and why this approach beats the alternatives you weighed.
-  - **Linked Issue:** `Fixes #N`, or `N/A`. Never leave a bare `Fixes #`.
-  - **Visual Proof:** any visible change gets before/after. Capture them yourself when the app can run locally. Use the project's screenshot skill when available, or use Playwright. Otherwise leave `TODO(author)` and say so in the report.
-  - **Testing:** each command you ran and its result, local, CI, and manual kept apart. Claim only what you ran.
-  - **Performance:** at minimum finish `None, because ...` with a real reason.
-  - **Risk:** what breaks for whom, then `**Level:** Low|Medium|High` and how to back it out.
-  - **Notes:** the concerns this repo's reviewers always check (from its AGENTS.md, CLAUDE.md, or CONTRIBUTING), known gaps, and follow-ups; `None` if there are none.
-  - **Checklist:** replace the placeholder with the repo's own check commands (for example `bun run check` or `make test`).
-- Keep only what the reviewer needs to judge the change. No marketing tone, no diff narration.
-
-Scripts check the template's headings and order; you check the contents against the actual diff.
+- Describe user-facing behavior before and after, how it changed, and why. Point to the riskiest part and mark generated, moved, or renamed content. For a flow change across three or more components, include a Mermaid diagram and follow [diagram-contrast](../diagram-contrast/SKILL.md).
+- Link an issue with `Fixes #N` or write `N/A`. For visible changes capture comparable before/after proof via the repository screenshot skill or Playwright. Mark unavailable proof `TODO(author)` and report the gap.
+- List actual local, CI, and manual results separately. For performance without an impact, give the reason. State risk level, affected users, failure mode, and rollback. Note reviewer concerns from repo instructions, known gaps, and follow-ups. Use the repository check commands in the checklist.
 
 Title: at most 72 characters, `${type}(${scope}): ${subject}` (or `${type}: ${subject}` without a scope) per the [commit-style](../commit-style/SKILL.md) skill. No emoji. With squash merges the title becomes the commit on the base branch.
 
@@ -55,7 +39,7 @@ Title: at most 72 characters, `${type}(${scope}): ${subject}` (or `${type}: ${su
 Write the body to a temp file, then:
 
 - **Existing PR:** `pr-body-update.sh --file <file>` (writes via GraphQL and verifies the result), then `pr-meta-sync.sh`.
-- **New PR:** `gh-pr-create-with-meta.sh --base main --title "<title>" --body-file <file>`. It validates required template headings before creating a draft (`CREATE_PR_DRAFT=0` opts out). Always use this wrapper, never plain `gh pr create`, `--fill`, or an alternative API that skips validation and assignment.
+- **New PR:** `gh-pr-create-with-meta.sh --base main --title "<title>" --body-file <file>`. Use this wrapper for template validation and assignment. It creates drafts by default. Use `CREATE_PR_DRAFT=0` when opening ready for review.
 - Creation and metadata sync always add `@me` (the authenticated GitHub user). `CREATE_PR_ASSIGNEES` in `pr-defaults.env` adds other assignees; leaving it empty cannot disable self-assignment. Labels still use `CREATE_PR_LABELS` / `CREATE_PR_NO_LABEL=1`; without an explicit label, one GitHub stock label is inferred from the branch prefix and must exist on the repo.
 - The helpers read back the saved body and assignees. A verification failure is not success: fix the existing PR at the reported URL and rerun verification with `pr-verify.sh <pr-url> <body-file>`. Never retry creation for a PR that already exists. Report the selected template path and verified assignees.
 
@@ -67,13 +51,11 @@ After pushing, run the CI handoff command from the PR's checkout:
 bun "$CREATE_PR_SKILL_DIR/scripts/wait-ci.ts"
 ```
 
-The command reads checks once, prints the PR URL and head, and tells you what to do next. In an Orca worker, report pending CI or review to the coordinator with `worker_done` and end the turn. The coordinator runs the same command with `--bot <name> --pr <url>` to register one `orca automations watch-pr` wake-up. It fires on the first CI result, review, comment, conflict, merge, or close, or at its 2-hour deadline, and answers in the chat that registered it. Add `--dispatch <id>` to route a needed fix back to the assigned worker. When checks are complete and only a review is pending, run `watch-pr` directly with the prompt in `orca skills get orca-cli --reference automations`.
+It prints the URL, head, and one CI snapshot. For pending CI or review, report the snapshot. The Orca coordinator can register a single wake-up with the same command plus `--bot <name> --pr <url>` and `--dispatch <id>` when fixes should return to a worker. This wakes on a CI or PR event or at the 2-hour deadline. If only review is pending, use `watch-pr` per `orca skills get orca-cli --reference automations`.
 
-When a repo lacks connector coverage, an interactive Claude Code session with task completion notifications can run the printed `gh pr checks <pr> --watch` command once with Bash's `run_in_background: true`. End the turn and resume on the notification. Other sessions report the snapshot and end. Report any pending review separately.
+Without connector coverage, Claude Code can use the printed `gh pr checks <pr> --watch` as a background call with completion notifications, then end the turn. Otherwise report the snapshot and any outstanding review wait separately.
 
-Read failed run logs with `gh run view <run-id> --log-failed`. Fix the cause, push, and run the handoff command for the new head. Resolve known conflicts against the base branch. Address new feedback with [resolve-review-comments](../resolve-review-comments/SKILL.md). If CI is green and the PR is a draft, mark it ready with `gh pr ready`.
-
-Keep `gh` non-interactive; CI needs `GH_TOKEN` or `GITHUB_TOKEN`.
+Diagnose failures with `gh run view <run-id> --log-failed` and CI config. Fix failures and known conflicts, push, and check the new head. Use [resolve-review-comments](../resolve-review-comments/SKILL.md) for review feedback. Once CI is green, run `gh pr ready` if the PR is still a draft. Keep `gh` non-interactive with `GH_TOKEN` or `GITHUB_TOKEN` in CI.
 
 ## 5. Merge and cleanup
 
