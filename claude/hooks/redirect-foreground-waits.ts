@@ -89,26 +89,58 @@ function parse(command: string) {
   return object(JSON.parse(result.stdout.toString()))
 }
 
-const ciValueFlags = new Set(["-R", "--repo", "-i", "--interval", "--json", "-q", "--jq", "-t", "--template"])
-const watchOnly = new Set(["--watch", "--watch=true", "--fail-fast", "-i", "--interval"])
+const ciValueFlags = new Set(["-R", "--repo", "--json", "-q", "--jq", "-t", "--template"])
+
+function booleanFlag(arg: string | undefined, flag: string) {
+  if (arg === flag) return true
+  if (!arg?.startsWith(`${flag}=`)) return
+  // gh uses pflag, which accepts Go's strconv.ParseBool spellings.
+  const value = arg.slice(flag.length + 1)
+  if (["1", "t", "T", "true", "True", "TRUE"].includes(value)) return true
+  if (["0", "f", "F", "false", "False", "FALSE"].includes(value)) return false
+}
+
+function intervalFitsDuration(value = ""): boolean | undefined {
+  // pflag uses Go's base-0 integer syntax, including legacy octal and separators.
+  const match = /^([+-]?)(0x(?:_?[\da-f])+|0o(?:_?[0-7])+|0b(?:_?[01])+|0(?:_?[0-7])*|[1-9](?:_?\d)*)$/i.exec(value)
+  if (!match) return
+  const [, sign, literal] = match
+  const digits = literal.replaceAll("_", "")
+  const magnitude = BigInt(/^0[0-7]+$/.test(digits) ? `0o${digits}` : digits)
+  const seconds = sign === "-" ? -magnitude : magnitude
+  // Each flag must parse as an int on 64-bit gh. Only the last becomes a duration.
+  if (BigInt.asIntN(64, seconds) !== seconds) return
+  return magnitude <= 9_223_372_036n
+}
+
+function readInterval(args: Args, index: number) {
+  const arg = args[index]
+  if (arg === "--interval" || arg === "-i")
+    return { endIndex: index + 1, fitsDuration: intervalFitsDuration(args[index + 1]) }
+  const attached = /^(?:--interval=|-i=?)(.*)$/.exec(arg ?? "")
+  if (attached) return { endIndex: index, fitsDuration: intervalFitsDuration(attached[1]) }
+}
 
 function inspectGh([executable, group, action, ...args]: Args) {
   if (group !== "pr" || action !== "checks") {
     if (group !== "run" || action !== "watch") return
     const output = [executable, "run", "view"]
     let runId = false
+    let fitsDuration = true
     for (let index = 0; index < args.length; index++) {
       const arg = args[index]
-      if (arg === "--compact") continue
-      if (arg === "--exit-status") {
+      if (booleanFlag(arg, "--compact") !== undefined) continue
+      if (arg && booleanFlag(arg, "--exit-status") !== undefined) {
         output.push(arg)
         continue
       }
-      if ((arg === "-i" || arg === "--interval") && /^\d+$/.test(args[index + 1] ?? "")) {
-        index++
+      const interval = readInterval(args, index)
+      if (interval) {
+        if (interval.fitsDuration === undefined) return { hint: ciHint }
+        fitsDuration = interval.fitsDuration
+        index = interval.endIndex
         continue
       }
-      if (arg && /^--interval=\d+$/.test(arg)) continue
       if ((arg === "-R" || arg === "--repo") && /^[\w./-]+$/.test(args[index + 1] ?? "")) {
         output.push(arg, args[++index])
       } else if (!runId && arg && /^\d+$/.test(arg)) {
@@ -116,10 +148,11 @@ function inspectGh([executable, group, action, ...args]: Args) {
         runId = true
       } else return { hint: ciHint }
     }
-    return { hint: ciHint, replacement: runId ? output : undefined }
+    return { hint: ciHint, replacement: runId && fitsDuration ? output : undefined }
   }
   let watch = false
   let safe = true
+  let fitsDuration = true
   const output = [executable, "pr", "checks"]
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]
@@ -127,24 +160,33 @@ function inspectGh([executable, group, action, ...args]: Args) {
       output.push(...args.slice(index))
       break
     }
-    if (arg === "--watch" || arg === "--watch=true") watch = true
-    if (arg === "--watch=false") {
-      watch = false
+    const watchFlag = booleanFlag(arg, "--watch")
+    if (watchFlag !== undefined) {
+      watch = watchFlag
+      continue
+    }
+    if (booleanFlag(arg, "--fail-fast") !== undefined) continue
+    const interval = readInterval(args, index)
+    if (interval) {
+      if (interval.fitsDuration === undefined) safe = false
+      else fitsDuration = interval.fitsDuration
+      index = interval.endIndex
       continue
     }
     const flag = arg?.split("=", 1)[0]
     if (ciValueFlags.has(flag ?? "")) {
       const value = flag === arg ? args[++index] : undefined
-      if (watchOnly.has(flag ?? "")) continue
       output.push(arg)
       if (flag === arg) output.push(value)
-      safe &&= flag === "-R" || flag === "--repo" || flag === "--json"
-    } else if (!watchOnly.has(arg ?? "")) {
+      safe &&= flag === "-R" || flag === "--repo"
+    } else {
       output.push(arg)
-      safe &&= arg === "--required" || Boolean(arg && /^[\w./:@%+-]+$/.test(arg) && !arg.startsWith("-"))
+      safe &&=
+        booleanFlag(arg, "--required") !== undefined ||
+        Boolean(arg && /^[\w./:@%+-]+$/.test(arg) && !arg.startsWith("-"))
     }
   }
-  if (watch) return { hint: ciHint, replacement: safe ? output : undefined }
+  if (watch) return { hint: ciHint, replacement: safe && fitsDuration ? output : undefined }
 }
 
 function* walk(value: unknown, depth = 0): Generator<Ast> {
