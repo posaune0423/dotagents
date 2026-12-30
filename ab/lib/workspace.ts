@@ -12,7 +12,7 @@ export const AB_ROOT = path.resolve(HERE, "..")
 export const TASKS_DIR = path.join(AB_ROOT, "tasks")
 export const FIXTURES_DIR = path.join(AB_ROOT, "fixtures")
 const OWNER = "sora-works"
-const TOOLS = ["git", "just", "shellcheck", "shfmt", "rg", "fd", "jq", "node", "bun"]
+const TOOLS = ["git", "just", "shellcheck", "shfmt", "rg", "fd", "jq", "node"]
 const BASE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 // Names a person might give a machine account. Random pick, so a name says nothing about the variant.
 const NAMES = [
@@ -53,7 +53,7 @@ export function loadTasks(ids?: string[]) {
 
 /** Real binaries behind version-manager shims, so they keep working when HOME points elsewhere. */
 export function resolveTools() {
-  const found: Record<string, string> = {}
+  const found: Record<string, string> = { bun: process.execPath }
   for (const tool of TOOLS) {
     for (const [cmd, args] of [
       ["mise", ["which", tool]],
