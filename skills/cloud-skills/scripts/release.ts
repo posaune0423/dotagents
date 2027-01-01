@@ -1,0 +1,250 @@
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { dirname, join, posix } from "node:path"
+
+export const repository = "posaune0423/dotagents"
+export const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+export const shaPattern = /^[0-9a-f]{40}$/
+export const discoveryPaths = { codex: ".agents/skills", claude: ".claude/skills" } as const
+export type Provider = keyof typeof discoveryPaths
+
+const catalogPath = "skills/cloud-skills/catalog.json"
+const probePath = "skills/cloud-skills/probe"
+const filePattern = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
+const probeName = "cloud-skill-probe"
+const reasons = ["dependency", "orca", "mac", "account", "side-effect", "personal", "operator"] as const
+type Reason = (typeof reasons)[number]
+type Available = { files: string[]; requires?: string[]; tools?: string[] }
+type Definition = Available | { held: Reason[] }
+type File = { path: string; data: Buffer }
+type Release = {
+  provider: Provider
+  sha: string
+  revision: string
+  skills: string[]
+  files: File[]
+  tools: string[]
+}
+type GitEntry = { mode: string; oid: string; path: string }
+
+export function git(root: string, ...args: string[]) {
+  return execFileSync("git", ["--no-replace-objects", "-C", root, ...args], { stdio: ["ignore", "pipe", "pipe"] })
+}
+
+function entries(root: string, sha: string, ...paths: string[]): GitEntry[] {
+  return git(root, "ls-tree", "-rz", "--full-tree", sha, "--", ...paths)
+    .toString()
+    .split("\0")
+    .filter(Boolean)
+    .map(row => {
+      const [header, path] = row.split("\t", 2)
+      const [mode, , oid] = header.split(" ")
+      return { mode, oid, path }
+    })
+}
+
+function blob(root: string, entry: GitEntry) {
+  if (entry.mode !== "100644" && entry.mode !== "100755") {
+    throw new Error(`Expected a regular Git file: ${entry.path}`)
+  }
+  return git(root, "cat-file", "blob", entry.oid)
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("Invalid skill catalog object")
+  return value as Record<string, unknown>
+}
+
+function list(value: unknown, pattern: RegExp): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.some(item => typeof item !== "string" || !pattern.test(item)) ||
+    new Set(value).size !== value.length
+  ) {
+    throw new Error("Invalid skill catalog list")
+  }
+  return value as string[]
+}
+
+function definitions(value: unknown) {
+  const result = new Map<string, Definition>()
+  for (const [name, raw] of Object.entries(object(value))) {
+    if (!slug.test(name) || name === probeName) throw new Error("Invalid skill catalog name")
+    const definition = object(raw)
+    if ("held" in definition) {
+      result.set(name, { held: list(definition.held, new RegExp(`^(?:${reasons.join("|")})$`)) as Reason[] })
+      continue
+    }
+    const files = list(definition.files, filePattern)
+    if (!files.includes("SKILL.md")) throw new Error(`Missing SKILL.md in the catalog for ${name}`)
+    result.set(name, {
+      files,
+      requires: list(definition.requires ?? [], slug),
+      tools: list(definition.tools ?? [], slug),
+    })
+  }
+  return result
+}
+
+function assertCoverage(paths: GitEntry[], directory: string, catalog: Map<string, Definition>) {
+  const skillNames = new Set(
+    paths
+      .filter(
+        entry =>
+          entry.path.startsWith(`${directory}/`) &&
+          entry.path.slice(directory.length + 1).split("/").length === 2 &&
+          entry.path.endsWith("/SKILL.md"),
+      )
+      .map(entry => entry.path.slice(directory.length + 1).split("/")[0]),
+  )
+  for (const name of skillNames) {
+    if (!catalog.has(name)) throw new Error(`Unclassified skill: ${directory}/${name}`)
+  }
+  for (const name of catalog.keys()) {
+    if (!skillNames.has(name)) throw new Error(`Catalog skill missing from Git: ${directory}/${name}`)
+  }
+}
+
+function readPackage(root: string, source: string, name: string, definition: Available, paths: GitEntry[]) {
+  const packagePaths = paths.filter(entry => entry.path.startsWith(`${source}/`))
+  const approved = new Set(definition.files)
+  for (const entry of packagePaths) {
+    const relative = entry.path.slice(source.length + 1)
+    if (!approved.has(relative) && !relative.startsWith("tests/")) {
+      throw new Error(`Unclassified package file: ${entry.path}`)
+    }
+  }
+  return definition.files.map(relative => {
+    const entry = packagePaths.find(entry => entry.path === `${source}/${relative}`)
+    if (!entry) throw new Error(`Missing package file: ${source}/${relative}`)
+    return { path: `${name}/${relative}`, data: blob(root, entry) }
+  })
+}
+
+function assertReferences(files: File[]) {
+  const supplied = new Set(files.map(file => file.path))
+  for (const { path, data } of files.filter(file => file.path.endsWith(".md"))) {
+    for (const [, target] of data.toString().matchAll(/\]\(([^\s)#]+)(?:#[^\s)]*)?\)/g)) {
+      if (!/^(?:\.\.?\/|references\/|scripts\/|assets\/)/.test(target)) continue
+      const resolved = posix.normalize(posix.join(posix.dirname(path), target))
+      if (!supplied.has(resolved) && !files.some(file => file.path.startsWith(`${resolved}/`))) {
+        throw new Error(`Missing skill reference from ${path}: ${target}`)
+      }
+    }
+  }
+}
+
+function fingerprint(files: File[]) {
+  const manifest = files.map(({ path, data }) => [path, createHash("sha256").update(data).digest("hex")])
+  return createHash("sha256").update(JSON.stringify(manifest)).digest("hex")
+}
+
+export function loadRelease(root: string, sha: string, provider: Provider, bot: string): Release {
+  if (!shaPattern.test(sha) || !slug.test(bot)) throw new Error("Expected a Git commit SHA and Bot slug")
+  const paths = entries(root, sha, "skills", "bots/skills")
+  const catalogEntry = paths.find(entry => entry.path === catalogPath)
+  if (!catalogEntry) throw new Error("Cloud skill catalog missing from Git commit")
+  const catalog = object(JSON.parse(blob(root, catalogEntry).toString()))
+  const shared = definitions(catalog.shared)
+  const botOnly = definitions(catalog.botOnly)
+  assertCoverage(paths, "skills", shared)
+  assertCoverage(paths, "bots/skills", botOnly)
+  const botOffers = new Map<string, string[]>()
+  for (const [scope, names] of Object.entries(object(catalog.botOffers))) {
+    if (!slug.test(scope)) throw new Error("Invalid Bot scope in the cloud skill catalog")
+    botOffers.set(scope, list(names, slug))
+  }
+  for (const names of botOffers.values()) {
+    for (const name of names) {
+      const definition = botOnly.get(name)
+      if (!definition || "held" in definition || shared.has(name)) throw new Error(`Invalid Bot skill offer: ${name}`)
+    }
+  }
+  const selected = new Map<string, Available>()
+  for (const [name, definition] of shared) {
+    if (!("held" in definition)) selected.set(name, definition)
+  }
+  const scoped = botOffers.get(bot) ?? []
+  for (const name of scoped) selected.set(name, botOnly.get(name) as Available)
+  selected.set(probeName, { files: ["SKILL.md", "references/result.md"] })
+  const skills = [...selected.keys()].sort()
+  const tools = new Set<string>()
+  const files = skills.flatMap(name => {
+    const definition = selected.get(name)!
+    for (const requirement of definition.requires ?? []) {
+      if (!selected.has(requirement)) throw new Error(`Missing skill dependency for ${name}: ${requirement}`)
+    }
+    for (const tool of definition.tools ?? []) tools.add(tool)
+    const source = name === probeName ? probePath : scoped.includes(name) ? `bots/skills/${name}` : `skills/${name}`
+    return readPackage(root, source, name, definition, paths)
+  })
+  assertReferences(files)
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  return { sha, provider, skills, revision: `${sha}.${fingerprint(files)}`, files, tools: [...tools].sort() }
+}
+
+function checkInstalled(directory: string, files: File[], digest: string) {
+  const marker = join(directory, ".cloud-skills")
+  if (!lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error("The existing provider skills directory is not managed by cloud-skills")
+  }
+  if (readFileSync(marker, "utf8") !== `${digest}\n`) {
+    throw new Error("A different release is installed. Start a fresh checkout for the selected release")
+  }
+  const found: string[] = []
+  function scan(relative: string) {
+    for (const entry of readdirSync(join(directory, relative), { withFileTypes: true })) {
+      const path = posix.join(relative, entry.name)
+      if (entry.isDirectory()) scan(path)
+      else if (entry.isFile()) found.push(path)
+      else throw new Error(`Installed skill content mismatch: ${path}`)
+    }
+  }
+  scan("")
+  if (found.length !== files.length + 1 || files.some(({ path }) => !found.includes(path))) {
+    throw new Error("Installed skill file list mismatch")
+  }
+  for (const { path, data } of files) {
+    if (!readFileSync(join(directory, path)).equals(data)) throw new Error(`Installed skill content mismatch: ${path}`)
+  }
+}
+
+export function install(root: string, release: Release) {
+  const destination = join(root, discoveryPaths[release.provider])
+  const parent = dirname(destination)
+  const parentInfo = lstatSync(parent, { throwIfNoEntry: false })
+  if (parentInfo && !parentInfo.isDirectory()) throw new Error("Provider settings path is a symlink or not a directory")
+  if (!parentInfo) mkdirSync(parent)
+  const digest = release.revision.split(".")[1]
+  const existing = lstatSync(destination, { throwIfNoEntry: false })
+  if (existing) {
+    if (!existing.isDirectory()) throw new Error("Provider skills path is a symlink or not a directory")
+    checkInstalled(destination, release.files, digest)
+    return "already-current"
+  }
+  const staged = mkdtempSync(join(parent, ".cloud-skills-"))
+  try {
+    for (const { path, data } of release.files) {
+      const target = join(staged, path)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, data, { flag: "wx" })
+    }
+    writeFileSync(join(staged, ".cloud-skills"), `${digest}\n`)
+    checkInstalled(staged, release.files, digest)
+    renameSync(staged, destination)
+  } finally {
+    rmSync(staged, { recursive: true, force: true })
+  }
+  return "installed"
+}

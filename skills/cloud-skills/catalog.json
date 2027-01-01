@@ -1,0 +1,59 @@
+{
+  "shared": {
+    "asuma-work-voice": { "held": ["personal"] },
+    "bot-self-improve": { "held": ["orca", "personal", "side-effect"] },
+    "browser-account-check": { "held": ["mac", "account"] },
+    "browser-workflow": { "held": ["mac", "dependency"] },
+    "cf-cli": { "held": ["account", "side-effect"] },
+    "cloud-skills": { "held": ["operator"] },
+    "cloudflare": { "held": ["account", "side-effect"] },
+    "code-review": { "held": ["dependency", "account", "side-effect"] },
+    "commit-style": { "held": ["side-effect"] },
+    "create-pr": { "held": ["account", "side-effect"] },
+    "defuddle": { "held": ["dependency"] },
+    "diagram-contrast": {
+      "files": ["SKILL.md", "scripts/check-contrast.ts"],
+      "tools": ["bun"]
+    },
+    "dotenvx": { "held": ["account", "side-effect"] },
+    "drawio-architecture": { "held": ["dependency"] },
+    "evidence-work": { "held": ["dependency", "orca"] },
+    "extract-taste": { "held": ["dependency", "side-effect"] },
+    "find-docs": { "held": ["dependency", "side-effect"] },
+    "find-skills": { "held": ["dependency", "side-effect"] },
+    "genmedia-image-artist": { "held": ["dependency", "account", "side-effect"] },
+    "grilling": { "files": ["SKILL.md", "agents/openai.yaml"] },
+    "init-agent": { "held": ["side-effect"] },
+    "json-canvas": { "files": ["SKILL.md", "agents/openai.yaml", "references/EXAMPLES.md"] },
+    "local-job-queue": { "held": ["mac", "side-effect"] },
+    "mermaid-er-diagram": {
+      "files": ["SKILL.md", "references/advanced-patterns.md"],
+      "requires": ["diagram-contrast"]
+    },
+    "natural-japanese": { "held": ["dependency", "personal"] },
+    "notion-cli": { "held": ["dependency", "account", "side-effect"] },
+    "obsidian-bases": { "files": ["SKILL.md", "agents/openai.yaml", "references/FUNCTIONS_REFERENCE.md"] },
+    "obsidian-cli": { "held": ["mac", "personal"] },
+    "obsidian-markdown": {
+      "files": [
+        "SKILL.md",
+        "agents/openai.yaml",
+        "references/CALLOUTS.md",
+        "references/EMBEDS.md",
+        "references/PROPERTIES.md"
+      ]
+    },
+    "playwright-cli": { "held": ["dependency"] },
+    "playwright-test": { "held": ["dependency"] },
+    "resolve-review-comments": { "held": ["account", "side-effect"] },
+    "shadcn": { "held": ["dependency", "side-effect"] },
+    "update-pr": { "held": ["account", "side-effect"] },
+    "wrangler": { "held": ["account", "side-effect"] },
+    "xai-x-search": { "held": ["account", "side-effect"] },
+    "you-might-not-need-an-effect": { "held": ["dependency"] }
+  },
+  "botOnly": {
+    "topic-chat": { "held": ["orca", "account", "side-effect"] }
+  },
+  "botOffers": {}
+}
