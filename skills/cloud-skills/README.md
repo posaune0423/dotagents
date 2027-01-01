@@ -10,7 +10,7 @@ bun skills/cloud-skills/resolve.ts --provider codex --repo posaune0423/dotagents
 
 `--provider claude`も同じ形式です。結果は`{revision, skills, instructions}`で、`revision`は`<Git SHA>.<配布ファイル一覧と内容のSHA-256>`です。`skills`は配布候補名で、実サービスによる認識は別途確認します。開始する環境、アカウント、refは呼び出し元が確認し、接続先や取得方法を切り替えません。
 
-公開GitHubの広告済みブランチかタグを毎回照会し、取得するコミットを固定します。SHA指定時もそのSHAを広告しているrefが必要です。GitHubに接続できない、refが曖昧、配布資産や依存が欠落している場合は終了コードが非0になります。GitHubから取得するのはdotagentsだけです。認証ヘルパーやMacのGit設定を使わず、一時bare repoを削除します。
+公開GitHubから参照できるブランチかタグを毎回照会し、取得するコミットを固定します。SHA指定時もそのSHAを公開しているrefが必要です。GitHubに接続できない、refが曖昧、配布資産や依存が欠落している場合は終了コードが非0になります。公開コミットがローカルにあればGitのオブジェクトを再利用します。無ければ認証ヘルパーやMacのGit設定を使わずにdotagentsのコミットを取得し、一時bare repoを削除します。
 
 ## Cloudタスクに配置する
 

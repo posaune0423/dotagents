@@ -6,6 +6,7 @@ import { dirname, join } from "node:path"
 import { install, loadRelease } from "../release.ts"
 
 let root: string
+const cli = join(import.meta.dir, "../../resolve.ts")
 
 function git(...args: string[]) {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim()
@@ -97,6 +98,46 @@ test("detects missing, added, and unclassified skills or dependencies", () => {
   git("reset", "--hard", sha)
   rmSync(join(root, "skills/common"), { recursive: true })
   expect(() => loadRelease(root, commit(), "codex", "first")).toThrow(/common/)
+})
+
+test("requires a matching checkout and release before creating provider files", () => {
+  const sha = commit()
+  const release = loadRelease(root, sha, "claude", "second")
+  function installCommand(ref: string, revision: string) {
+    return Bun.spawnSync(
+      [
+        process.execPath,
+        cli,
+        "--provider",
+        "claude",
+        "--repo",
+        "posaune0423/dotagents",
+        "--ref",
+        ref,
+        "--bot",
+        "second",
+        "--json",
+        "--install",
+        "--expect",
+        revision,
+      ],
+      { cwd: root },
+    )
+  }
+  const wrongCheckout = installCommand("0".repeat(40), release.revision)
+  expect(wrongCheckout.exitCode).toBe(1)
+  expect(wrongCheckout.stderr.toString()).toContain("Checkout SHA")
+  const wrongContent = installCommand(sha, `${sha}.${"0".repeat(64)}`)
+  expect(wrongContent.exitCode).toBe(1)
+  expect(wrongContent.stderr.toString()).toContain("Release content")
+  expect(() => readFileSync(join(root, ".claude/skills/common/SKILL.md"))).toThrow()
+  const success = installCommand(sha, release.revision)
+  expect(success.exitCode).toBe(0)
+  expect(JSON.parse(success.stdout.toString())).toEqual({
+    revision: release.revision,
+    skills: release.skills,
+    status: "installed",
+  })
 })
 
 test("detects damaged output and protects existing provider content and symlinks", () => {

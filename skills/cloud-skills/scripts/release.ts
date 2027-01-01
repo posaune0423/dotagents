@@ -47,8 +47,9 @@ function entries(root: string, sha: string, ...paths: string[]): GitEntry[] {
     .split("\0")
     .filter(Boolean)
     .map(row => {
-      const [header, path] = row.split("\t", 2)
-      const [mode, , oid] = header.split(" ")
+      const separator = row.indexOf("\t")
+      const path = row.slice(separator + 1)
+      const [mode, , oid] = row.slice(0, separator).split(" ")
       return { mode, oid, path }
     })
 }

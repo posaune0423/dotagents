@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import { discoveryPaths, git, install, loadRelease, repository, shaPattern, slug, type Provider } from "./release.ts"
 
@@ -72,9 +72,8 @@ function main() {
   const scratch = mkdtempSync(join(tmpdir(), "cloud-skills-source-"))
   try {
     const sha = resolvePublicRef(scratch, ref)
-    publicGit(scratch, "init", "--bare", "--quiet")
-    publicGit(scratch, "fetch", "--quiet", "--depth=1", "--no-tags", remote, sha)
-    const release = loadRelease(scratch, sha, provider, bot)
+    const source = findSource(scratch, sha)
+    const release = loadRelease(source, sha, provider, bot)
     const { revision, skills } = release
     console.log(
       JSON.stringify({
@@ -90,6 +89,19 @@ function main() {
     )
   } finally {
     rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+function findSource(scratch: string, sha: string) {
+  const localSource = resolve(import.meta.dir, "../../..")
+  try {
+    git(localSource, "cat-file", "-e", `${sha}^{commit}`)
+    return localSource
+  } catch {
+    // The approved ref may have advanced beyond the Bot's local checkout.
+    publicGit(scratch, "init", "--bare", "--quiet")
+    publicGit(scratch, "fetch", "--quiet", "--depth=1", "--no-tags", remote, sha)
+    return scratch
   }
 }
 
