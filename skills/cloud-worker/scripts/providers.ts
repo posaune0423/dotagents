@@ -1,9 +1,11 @@
 export type Provider = "codex" | "claude"
 export type Remote = { id: string; url: string }
+type TaskStatus = "succeeded" | "failed" | "refused" | "approval_required" | "quota_exceeded"
 export type Outcome = {
   status:
     | "succeeded"
     | "failed"
+    | "refused"
     | "blocked"
     | "approval_required"
     | "quota_exceeded"
@@ -14,12 +16,15 @@ export type Outcome = {
     | "result_unavailable"
     | "unverified_result"
   response?: string
+  collection?: "verified"
+  taskStatus?: TaskStatus
   detail?:
     | "repo_mismatch"
     | "commit_mismatch"
     | "final_response_missing"
     | "invalid_final_response"
     | "restricted_final_response"
+    | "task_status_unverified"
   observedCommit?: string
 }
 
@@ -112,7 +117,16 @@ export function verifiedAnswer(answer: Record<string, unknown>, repo: string, co
     return { status: "unverified_result", detail: "invalid_final_response" }
   }
   if (containsRestrictedText(response)) return { status: "unverified_result", detail: "restricted_final_response" }
-  return { status: "succeeded", response }
+  switch (answer.taskStatus) {
+    case "succeeded":
+    case "failed":
+    case "refused":
+    case "approval_required":
+    case "quota_exceeded":
+      return { status: answer.taskStatus, taskStatus: answer.taskStatus, collection: "verified", response }
+    default:
+      return { status: "unverified_result", detail: "task_status_unverified", collection: "verified", response }
+  }
 }
 
 export class CodexEvents {

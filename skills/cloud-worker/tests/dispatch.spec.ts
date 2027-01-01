@@ -11,17 +11,18 @@ const task = 'Literal $(exit 9), `exit 9` and "quotes"'
 
 async function fixture(
   provider: Provider,
-  options: { wrongAccount?: boolean; dropReceipt?: boolean; hold?: boolean } = {},
+  options: { wrongAccount?: boolean; dropReceipt?: boolean; hold?: boolean; wrongTurn?: boolean } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "cloud-worker-test-"))
   const bin = join(root, "bin")
   mkdirSync(bin)
   const fake = await Bun.file(join(import.meta.dir, "fake-cli.ts")).text()
-  for (const name of ["codex", "claude", "orca", "git"]) {
+  for (const name of ["codex", "claude", "orca", "git", "browse"]) {
     writeFileSync(join(bin, name), `#!${process.execPath}\n${fake}`, { mode: 0o700 })
   }
   if (options.dropReceipt) writeFileSync(join(root, "drop-receipt"), "")
   if (options.hold) writeFileSync(join(root, "hold"), "")
+  if (options.wrongTurn) writeFileSync(join(root, "wrong-turn"), "")
   const resolver = join(root, "resolve.ts")
   writeFileSync(
     resolver,
@@ -48,6 +49,7 @@ async function fixture(
           includedUsage: true,
           accountHome: root,
           environment: "env_test",
+          claudeBrowser: { connection: "fixture-chrome", window: 123 },
           verifiedUntil: new Date(Date.now() + 60_000).toISOString(),
           accountFingerprint: options.wrongAccount
             ? "0".repeat(64)
@@ -111,7 +113,7 @@ async function fixture(
       const until = Date.now() + 8_000
       while (Date.now() < until) {
         const { data } = await command(["status", "--id", "same-job"])
-        if (data.notification === state) return data
+        if (data.notification === state && data.wakeNotification === "sent") return data
         await Bun.sleep(50)
       }
       throw new Error(JSON.stringify(await command(["status", "--id", "same-job"])))
@@ -125,7 +127,8 @@ async function fixture(
       }
       throw new Error("The receipt status was not recorded.")
     },
-    collect: (evidence: object) => command(["collect", "--id", "same-job"], JSON.stringify(evidence)),
+    collect: () => command(["collect", "--id", "same-job"]),
+    allowMatchingTurn: () => rmSync(join(root, "wrong-turn"), { force: true }),
     resume: () => command(["resume", "--id", "same-job"]),
     cancel: () => command(["cancel", "--id", "same-job"]),
     async waitForThread() {
@@ -154,18 +157,22 @@ test("concurrent starts dispatch once, pin the resolver result, and publish one 
     expect(result.skills).toEqual({ revision, names: ["probe"] })
     expect(object(result.outcome)).toEqual({
       status: "succeeded",
+      collection: "verified",
+      taskStatus: "succeeded",
       response: "Fixture answer with `literal` <tag> @test",
     })
     expect(object(result.remote).id).toBe("12345678-1234-4234-9123-123456789abc")
     await f.resume()
     await f.start()
     const log = f.log()
-    expect(log.map(entry => entry.kind)).toEqual(["codex", "notify"])
+    expect(log.map(entry => entry.kind)).toEqual(["codex", "notify", "wake"])
     expect(log[0].prompt).toContain(JSON.stringify(task))
     expect(log[0].prompt).toContain("Run the public probe.")
     expect(log[1].item).toBe("1250")
     expect(log[1].body).toContain("untrusted data")
     expect(log[1].body).not.toContain("<tag>")
+    expect(log[2]).toMatchObject({ chat: "orca_session_id:chat-fixture", kind: "wake" })
+    expect(log[2].body).not.toContain("Fixture answer")
   } finally {
     f.cleanup()
   }
@@ -176,14 +183,15 @@ test("an account mismatch blocks both a Cloud launch and any completion claim", 
   try {
     expect((await f.start()).code).toBe(0)
     expect(object((await f.result("sent")).outcome).status).toBe("blocked")
-    expect(f.log().map(entry => entry.kind)).toEqual(["notify"])
+    await f.resume()
+    expect(f.log().map(entry => entry.kind)).toEqual(["notify", "wake"])
   } finally {
     f.cleanup()
   }
 })
 
 test("Claude's creation receipt stays distinct from a completed result and a lost Orca receipt does not resend", async () => {
-  const f = await fixture("claude", { dropReceipt: true })
+  const f = await fixture("claude", { dropReceipt: true, wrongTurn: true })
   try {
     expect((await f.start()).code).toBe(0)
     const result = await f.receipt()
@@ -191,20 +199,18 @@ test("Claude's creation receipt stays distinct from a completed result and a los
     expect(object(result.remote).url).toBe("https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ")
     await f.resume()
     expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify"])
-    const evidence = {
-      url: object(result.remote).url,
-      state: "completed",
-      answer: { repo: "owner/public-repo", commit: sha, resultKey: result.resultKey, result: "Public answer" },
-    }
-    const unrelated = { ...evidence, answer: { ...evidence.answer, resultKey: "different-turn" } }
-    expect((await f.collect(unrelated)).code).toBe(1)
-    expect((await f.collect({ ...evidence, url: "https://claude.ai/code/session_unrelated" })).code).toBe(1)
-    expect((await f.collect({ ...evidence, state: "running" })).code).toBe(1)
-    const collected = await Promise.all([f.collect(evidence), f.collect(evidence)])
+    expect((await f.collect()).code).toBe(1)
+    f.allowMatchingTurn()
+    const collected = await Promise.all([f.collect(), f.collect()])
     expect(collected.map(({ code }) => code)).toEqual([0, 0])
-    expect(object((await f.result("unconfirmed")).outcome)).toEqual({ status: "succeeded", response: "Public answer" })
+    expect(object((await f.result("unconfirmed")).outcome)).toEqual({
+      status: "refused",
+      collection: "verified",
+      taskStatus: "refused",
+      response: "Public answer",
+    })
     await f.resume()
-    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify"])
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
   } finally {
     f.cleanup()
   }
@@ -218,7 +224,8 @@ test("cancelling an accepted Codex turn reports an unconfirmed remote stop", asy
     expect((await f.cancel()).data.cancelRequested).toBe(true)
     const result = await f.result("sent")
     expect(object(result.outcome).status).toBe("cancel_unconfirmed")
-    expect(f.log().map(entry => entry.kind)).toEqual(["codex", "notify"])
+    await f.resume()
+    expect(f.log().map(entry => entry.kind)).toEqual(["codex", "notify", "wake"])
   } finally {
     f.cleanup()
   }

@@ -15,11 +15,20 @@ function runCodex(exitCode: number, ...events: object[]) {
 
 const final = {
   type: "item.completed",
-  item: { type: "agent_message", phase: "final_answer", text: JSON.stringify({ repo, commit, result: "Found it." }) },
+  item: {
+    type: "agent_message",
+    phase: "final_answer",
+    text: JSON.stringify({ repo, commit, taskStatus: "succeeded", result: "Found it." }),
+  },
 }
 
 test("Codex requires an answer for the pinned checkout, a completed turn, and exit zero", () => {
-  expect(runCodex(0, final, { type: "turn.completed" })).toEqual({ status: "succeeded", response: "Found it." })
+  expect(runCodex(0, final, { type: "turn.completed" })).toEqual({
+    status: "succeeded",
+    taskStatus: "succeeded",
+    collection: "verified",
+    response: "Found it.",
+  })
   expect(runCodex(1, final, { type: "turn.completed" }).status).toBe("interrupted")
   expect(runCodex(0, final).status).toBe("interrupted")
   expect(runCodex(0, { type: "turn.completed" }).status).toBe("unverified_result")
@@ -28,8 +37,20 @@ test("Codex requires an answer for the pinned checkout, a completed turn, and ex
       0,
       { ...final, item: { ...final.item, text: final.item.text.replace(commit, "b".repeat(40)) } },
       { type: "turn.completed" },
-    ).status,
-  ).toBe("unverified_result")
+    ),
+  ).toEqual({ status: "unverified_result", detail: "commit_mismatch", observedCommit: "b".repeat(40) })
+  expect(
+    runCodex(
+      0,
+      { ...final, item: { ...final.item, text: JSON.stringify({ repo, commit, result: "I succeeded." }) } },
+      { type: "turn.completed" },
+    ),
+  ).toEqual({
+    status: "unverified_result",
+    detail: "task_status_unverified",
+    collection: "verified",
+    response: "I succeeded.",
+  })
 })
 
 test("failures distinguish usage limits, approval and execution failure", () => {
