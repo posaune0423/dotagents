@@ -1,0 +1,4 @@
+{
+  "extends": "../../bots/tsconfig.json",
+  "include": ["scripts/*.ts", "tests/*.ts"]
+}

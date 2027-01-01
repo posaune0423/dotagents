@@ -1,0 +1,81 @@
+import { appendFileSync, existsSync } from "node:fs"
+import { basename, join } from "node:path"
+import { createInterface } from "node:readline"
+
+const kind = basename(Bun.main)
+const args = Bun.argv.slice(2)
+const root = join(import.meta.dir, "..")
+const commit = "a".repeat(40)
+const log = (entry: object) => appendFileSync(join(root, "effects.log"), JSON.stringify(entry) + "\n")
+const emit = (value: object) => console.log(JSON.stringify(value))
+
+if (kind === "orca") {
+  if (args[2] === "show") {
+    emit({
+      ok: true,
+      result: {
+        item: { number: 1250, uid: "item-id", owner: { botId: "public-bot-id" }, chat: { id: "chat-fixture" } },
+      },
+    })
+  } else if (args[2] === "comment") {
+    log({ kind: "notify", item: args[3], body: await Bun.stdin.text() })
+    if (existsSync(join(root, "drop-receipt"))) process.exit(21)
+    emit({ ok: true })
+  } else process.exit(22)
+} else if (kind === "git") {
+  if (args.includes("ls-remote")) console.log(`${commit}\trefs/heads/main`)
+  else if (args.includes("rev-parse")) console.log(commit)
+  else if (!args.includes("clone")) process.exit(23)
+} else if (["codex", "claude"].includes(kind)) {
+  if (process.env.OPENAI_API_KEY || process.env.ANTHROPIC_API_KEY || process.env.CCR_FORCE_BUNDLE) process.exit(24)
+  if (args[0] === "--version") console.log(kind === "codex" ? "codex-cli 0.180.0" : "2.1.358 (Claude Code)")
+  else if (args[0] === "app-server") {
+    const lines = createInterface({ input: process.stdin })
+    for await (const line of lines) {
+      const request = JSON.parse(line)
+      if (request.method === "initialize") emit({ id: 0, result: {} })
+      if (request.method === "account/read") {
+        emit({
+          id: 1,
+          result: {
+            userId: "user-individual",
+            account: { type: "chatgpt", planType: "plus" },
+            workspaceRouting: { chatgptAccountId: "workspace-individual" },
+          },
+        })
+        break
+      }
+    }
+    lines.close()
+  } else if (args[0] === "auth") {
+    emit({
+      loggedIn: true,
+      apiProvider: "firstParty",
+      authMethod: "claude.ai",
+      subscriptionType: "max",
+      email: "fixture@example.invalid",
+      orgId: "org-personal",
+    })
+  } else if (kind === "codex" && args[0] === "exec" && args.includes("--cloud") && args.includes("--json")) {
+    log({ kind: "codex", prompt: await Bun.stdin.text() })
+    emit({ type: "thread.started", thread_id: "12345678-1234-4234-9123-123456789abc" })
+    emit({ type: "turn.started" })
+    if (existsSync(join(root, "hold"))) await Bun.sleep(12000)
+    emit({
+      type: "item.completed",
+      item: {
+        type: "agent_message",
+        phase: "final_answer",
+        text: JSON.stringify({
+          repo: "owner/public-repo",
+          commit,
+          result: "Fixture answer with `literal` <tag> @test",
+        }),
+      },
+    })
+    emit({ type: "turn.completed" })
+  } else if (kind === "claude" && args.at(-2) === "--cloud" && process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS === "1") {
+    log({ kind: "claude", prompt: args.at(-1) })
+    console.log("View: https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ?from=cli")
+  } else process.exit(25)
+} else process.exit(26)

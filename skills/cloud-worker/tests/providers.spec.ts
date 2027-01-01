@@ -1,0 +1,61 @@
+import { expect, test } from "bun:test"
+import { CodexEvents, claudeReceipt, providerArgs } from "../scripts/providers"
+
+const commit = "a".repeat(40)
+const repo = "owner/public-repo"
+const thread = "12345678-1234-4234-9123-123456789abc"
+
+function runCodex(exitCode: number, ...events: object[]) {
+  const transport = new CodexEvents(repo, commit, () => {})
+  for (const event of [{ type: "thread.started", thread_id: thread }, { type: "turn.started" }, ...events]) {
+    transport.read(JSON.stringify(event))
+  }
+  return transport.finish(exitCode, "")
+}
+
+const final = {
+  type: "item.completed",
+  item: { type: "agent_message", phase: "final_answer", text: JSON.stringify({ repo, commit, result: "Found it." }) },
+}
+
+test("Codex requires an answer for the pinned checkout, a completed turn, and exit zero", () => {
+  expect(runCodex(0, final, { type: "turn.completed" })).toEqual({ status: "succeeded", response: "Found it." })
+  expect(runCodex(1, final, { type: "turn.completed" }).status).toBe("interrupted")
+  expect(runCodex(0, final).status).toBe("interrupted")
+  expect(runCodex(0, { type: "turn.completed" }).status).toBe("unverified_result")
+  expect(
+    runCodex(
+      0,
+      { ...final, item: { ...final.item, text: final.item.text.replace(commit, "b".repeat(40)) } },
+      { type: "turn.completed" },
+    ).status,
+  ).toBe("unverified_result")
+})
+
+test("failures distinguish usage limits, approval and execution failure", () => {
+  for (const [message, status] of [
+    ["You've hit your usage limit", "quota_exceeded"],
+    ["The Cloud turn requires human approval", "approval_required"],
+    ["Command failed", "failed"],
+  ] as const) {
+    expect(runCodex(1, { type: "turn.failed", error: { message } }).status).toBe(status)
+  }
+})
+
+test("Claude creation exposes a validated receipt but never a completed result", () => {
+  const url = "https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ"
+  expect(claudeReceipt(`View: ${url}?from=cli\n`)).toEqual({ id: "session_01HJKLMNOPQRSTUVWXYZ", url })
+  expect(claudeReceipt(`View: https://untrusted.invalid/?x=${url}`)).toBeNull()
+  expect(claudeReceipt("session_01HJKLMNOPQRSTUVWXYZ")).toBeNull()
+})
+
+test("provider commands select managed environments and treat the prompt as text", () => {
+  const prompt = "$(touch /tmp/should-not-run)"
+  expect(providerArgs("codex", "env-pinned", prompt)).toEqual({
+    argv: ["codex", "exec", "--cloud", "--env", "env-pinned", "--skip-git-repo-check", "--json", "-"],
+    stdin: prompt,
+  })
+  const claude = providerArgs("claude", "env_test", prompt)
+  expect(claude.argv.at(-1)).toBe(prompt)
+  expect(claude.argv).toContain(JSON.stringify({ remote: { defaultEnvironmentId: "env_test" } }))
+})

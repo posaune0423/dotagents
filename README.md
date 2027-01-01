@@ -129,6 +129,10 @@ just unlink-bot-skills --bot '<bot id>'
 - Each bot home's `skills/<name>` links to `bots/skills/<name>`. Skills with hooks expose `planHooks` in `scripts/install.ts`. [Set up and trust topic-chat](bots/skills/topic-chat/references/setup.md)
 - To remove a bot or skill, unlink it using the old manifest before editing. After editing, reapply the remaining skills.
 
+### Dispatch from an Orca bot
+
+Use [Cloud Worker](skills/cloud-worker/SKILL.md) to send a public GitHub task to an approved personal managed Cloud environment and track the result on the originating Orca item.
+
 ### Claude Code on the web
 
 Add this to the environment's setup script. It links tracked settings and updates them on SessionStart.
