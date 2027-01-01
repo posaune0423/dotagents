@@ -2,7 +2,7 @@
 
 ## 未マージ時と通常運用
 
-PR #152と[配布PR #151](https://github.com/posaune0423/dotagents/pull/151)が未マージの間は、#152の検証用checkoutにある`skills/cloud-worker/scripts/dispatch.ts`を絶対パスで起動します。配布の検証には、承認済み[#151の06b316ef](https://github.com/posaune0423/dotagents/tree/06b316efa021aed9dc43bed5fdf215600e186f81/skills/cloud-skills)から取得した`resolve.ts`の絶対パスを`CLOUD_WORKER_RESOLVER`に指定します。既存の試行用DBを読むときだけ、元の`CLOUD_WORKER_STATE`を指定します。
+PR #152と[配布PR #151](https://github.com/posaune0423/dotagents/pull/151)が未マージの間は、#152の検証用checkoutにある`bots/skills/cloud-worker/scripts/dispatch.ts`を絶対パスで起動します。配布の検証には、承認済み[#151の06b316ef](https://github.com/posaune0423/dotagents/tree/06b316efa021aed9dc43bed5fdf215600e186f81/skills/cloud-skills)から取得した`resolve.ts`の絶対パスを`CLOUD_WORKER_RESOLVER`に指定します。旧通知に以前のスクリプトパスがある場合は、コマンドのパスをこの入口に替え、旧通知にある`CLOUD_WORKER_STATE`とジョブIDを引き継いで`status`で読み取ります。
 
 両方がマージされた後は、所有者が維持するdotagentsのメインcheckoutから、選んだBotだけにスキルをリンクします。ローカル専用のマニフェストをBotの管理領域に置きます。
 
@@ -124,4 +124,4 @@ bun --no-env-file skills/cloud-worker/scripts/dispatch.ts collect --id <job>
 
 ## ローカル検証と切り戻し
 
-`bash skills/cloud-worker/tests/cloud-worker.test.sh`で型検査とCLIの試験を実行できます。試験のCLIと認証はfixtureで置き換え、契約枠を消費しません。この機能を止めるときはBotからの呼び出しを止め、導入時と同じ`--bot`と`--manifest`で`just unlink-bot-skills --dry-run`を確認してから`just unlink-bot-skills`で対象リンクを外し、承認ルートを無効にします。DBとCloudセッションは、旧ジョブの確認に使えます。
+`bash bots/skills/cloud-worker/tests/cloud-worker.test.sh`で型検査とCLIの試験を実行できます。試験のCLIと認証はfixtureで置き換え、契約枠を消費しません。この機能を止めるときはBotからの呼び出しを止め、導入時と同じ`--bot`と`--manifest`で`just unlink-bot-skills --dry-run`を確認してから`just unlink-bot-skills`で対象リンクを外し、承認ルートを無効にします。DBとCloudセッションは、旧ジョブの確認に使えます。

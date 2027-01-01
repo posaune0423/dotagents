@@ -5,7 +5,7 @@ description: Mac上のOrca Botから承認済みの個人用Codex Cloudまたは
 
 # Orca BotからCloudへ送る
 
-[初期設定と運用手順](../../../skills/cloud-worker/README.md)で、Bot単位の導入、個人用アカウントと環境、利用枠を確認します。このスキルの`SKILL.md`と同じディレクトリを`<cloud-worker>`に使います。通常のBotホームでは`skills/cloud-worker`です。
+[初期設定と運用手順](README.md)で、Bot単位の導入、個人用アカウントと環境、利用枠を確認します。このスキルの`SKILL.md`と同じディレクトリを`<cloud-worker>`に使います。通常のBotホームでは`skills/cloud-worker`です。
 
 1. 元のOrca項目、公開GitHubのブランチとSHA、再試行でも変えないジョブIDを決めます。
 2. `plan`でその組み合わせを確認し、`start`には公開情報だけをstdinで渡します。公開のプロジェクトスキルを固定する場合は`--with-skills`を付けます。

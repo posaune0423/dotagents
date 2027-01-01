@@ -111,9 +111,6 @@ test("leaves unrelated files untouched and refuses conflicting discovery paths",
 test("a Bot home can run the linked Cloud Worker and remove it without changing another Bot", () => {
   const cloudSkill = join(checkout, "bots/skills/cloud-worker")
   cpSync(join(import.meta.dir, "../skills/cloud-worker"), cloudSkill, { recursive: true })
-  cpSync(join(import.meta.dir, "../../skills/cloud-worker/scripts"), join(checkout, "skills/cloud-worker/scripts"), {
-    recursive: true,
-  })
   const local = join(fixture, "selected.json")
   writeFileSync(local, JSON.stringify({ version: 1, bots: [{ id: "other", skills: [{ name: "cloud-worker" }] }] }))
   const chosen = ["--manifest", local, "--bot", "other"]

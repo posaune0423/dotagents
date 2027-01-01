@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseObject, object, type Provider } from "../scripts/providers"
 
-const entry = join(import.meta.dir, "../../../bots/skills/cloud-worker/scripts/dispatch.ts")
+const entry = join(import.meta.dir, "../scripts/dispatch.ts")
 const sha = "a".repeat(40)
 const revision = `${sha}.${"b".repeat(64)}`
 const task = 'Literal $(exit 9), `exit 9` and "quotes"'
@@ -20,6 +20,8 @@ async function fixture(
     noClaudeReceipt?: boolean
     trustPrompt?: boolean
     prepared?: boolean
+    replyDuringShutdown?: boolean
+    openBrowserTab?: boolean
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "cloud-worker-test-"))
@@ -35,6 +37,8 @@ async function fixture(
   if (options.holdClaudeReceipt) writeFileSync(join(root, "hold-claude-receipt"), "")
   if (options.noClaudeReceipt) writeFileSync(join(root, "no-claude-receipt"), "")
   if (options.trustPrompt) writeFileSync(join(root, "trust-prompt"), "")
+  if (options.replyDuringShutdown) writeFileSync(join(root, "reply-during-shutdown"), "")
+  if (options.openBrowserTab) writeFileSync(join(root, "open-browser-tab"), "")
   const prepared = join(root, "public-checkout")
   if (options.prepared) mkdirSync(prepared)
   const resolver = join(root, "resolve.ts")
@@ -104,7 +108,7 @@ async function fixture(
     return { code, stdout, stderr, data: parseObject(stdout) }
   }
   return {
-    start: (mode = "start") =>
+    start: (mode = "start", timeout = "12") =>
       command(
         [
           mode,
@@ -124,7 +128,7 @@ async function fixture(
           "1250",
           "--with-skills",
           "--timeout",
-          "12",
+          timeout,
         ],
         task,
       ),
@@ -149,6 +153,7 @@ async function fixture(
     collect: () => command(["collect", "--id", "same-job"]),
     allowMatchingTurn: () => rmSync(join(root, "wrong-turn"), { force: true }),
     resume: () => command(["resume", "--id", "same-job"]),
+    allowShutdownReply: () => rmSync(join(root, "reply-during-shutdown"), { force: true }),
     cancel: () => command(["cancel", "--id", "same-job"]),
     async waitForThread() {
       const until = Date.now() + 8_000
@@ -180,14 +185,21 @@ test("Bot-home plan pins skills without launching or notifying either service", 
 })
 
 test("Claude persists a terminal receipt before exit and then collects from the Bot home without manual collection", async () => {
-  const f = await fixture("claude", { holdClaudeReceipt: true, prepared: true })
+  const f = await fixture("claude", { holdClaudeReceipt: true, prepared: true, openBrowserTab: true })
   try {
     expect((await f.start()).code).toBe(0)
     await f.waitForThread()
     expect(f.log().map(entry => entry.kind)).toEqual(["claude"])
     expect(object((await f.result("sent")).outcome).status).toBe("refused")
     await f.resume()
-    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
+    expect(f.log().map(entry => entry.kind)).toEqual([
+      "claude",
+      "notify",
+      "browse-open",
+      "browse-close",
+      "notify",
+      "wake",
+    ])
   } finally {
     f.cleanup()
   }
@@ -242,6 +254,24 @@ test("concurrent starts dispatch once, pin the resolver result, and publish one 
     expect(log[2]).toMatchObject({ chat: "orca_session_id:chat-fixture", kind: "wake" })
     expect(log[2].body).not.toContain("Fixture answer")
   } finally {
+    f.cleanup()
+  }
+})
+
+test("resuming after the deadline preserves the answer arriving during Codex shutdown", async () => {
+  const f = await fixture("codex", { replyDuringShutdown: true })
+  try {
+    const start = await f.start("start", "3")
+    expect(start.code).toBe(0)
+    await f.waitForThread()
+    await Bun.sleep(Number(start.data.deadline) - Date.now() + 350)
+    const resume = await f.resume()
+    expect(resume.data.outcome).toBeUndefined()
+    f.allowShutdownReply()
+    expect(object((await f.result("sent")).outcome).status).toBe("succeeded")
+    expect(f.log().map(entry => entry.kind)).toEqual(["codex", "notify", "wake"])
+  } finally {
+    f.allowShutdownReply()
     f.cleanup()
   }
 })

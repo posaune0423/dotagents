@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
 import { isatty } from "node:tty"
@@ -30,10 +30,32 @@ if (kind === "orca") {
   } else process.exit(22)
 } else if (kind === "browse") {
   const url = "https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ"
+  const openTab = existsSync(join(root, "open-browser-tab"))
   if (args[0] === "status") {
     emit({ extension: { browsers: [{ id: "fixture-chrome", connected: true }] } })
   } else if (args[0] === "tabs") {
-    emit({ tabs: [{ browser: "fixture-chrome", window: 123, tab: 456, url }] })
+    if (args[1] === "--json" && openTab) {
+      const tab = JSON.parse(args[2])
+      if (
+        tab.action !== "new" ||
+        tab.browser !== "fixture-chrome" ||
+        tab.windowOf !== 1234 ||
+        tab.url !== url ||
+        tab.readOnly !== true ||
+        JSON.stringify(tab.allowedOrigins) !== '["https://claude.ai"]'
+      )
+        process.exit(27)
+      writeFileSync(join(root, "opened-tab"), tab.id)
+      log({ kind: "browse-open" })
+      emit({ browser: tab.browser, window: 123, tab: 456, url })
+    } else if (args[1] === "close" && openTab) {
+      if (args[2] !== "--tab" || args[3] !== readFileSync(join(root, "opened-tab"), "utf8")) process.exit(27)
+      log({ kind: "browse-close" })
+      emit({ closed: 1 })
+    } else {
+      const tab = openTab ? { tab: 1234, url: "https://claude.ai/code" } : { tab: 456, url }
+      emit({ tabs: [{ browser: "fixture-chrome", window: 123, ...tab }] })
+    }
   } else if (args[0] === "execute" && args[2] === "456") {
     const script = args.at(-1) ?? ""
     const target = JSON.parse(script.slice(script.lastIndexOf(', {"url":') + 2, -2))
@@ -90,9 +112,12 @@ if (kind === "orca") {
     })
   } else if (kind === "codex" && args[0] === "exec" && args.includes("--cloud") && args.includes("--json")) {
     log({ kind: "codex", prompt: await Bun.stdin.text() })
+    const replyDuringShutdown = join(root, "reply-during-shutdown")
+    if (existsSync(replyDuringShutdown)) process.on("SIGINT", () => {})
     emit({ type: "thread.started", thread_id: "12345678-1234-4234-9123-123456789abc" })
     emit({ type: "turn.started" })
     if (existsSync(join(root, "hold"))) await Bun.sleep(12000)
+    while (existsSync(replyDuringShutdown)) await Bun.sleep(25)
     emit({
       type: "item.completed",
       item: {
