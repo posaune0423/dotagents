@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { CodexEvents, claudeReceipt, providerArgs } from "../scripts/providers"
+import { CodexEvents, claudeReceipt, failureStatus, providerArgs } from "../scripts/providers"
 
 const commit = "a".repeat(40)
 const repo = "owner/public-repo"
@@ -66,6 +66,8 @@ test("failures distinguish usage limits, approval and execution failure", () => 
 test("Claude creation exposes a validated receipt but never a completed result", () => {
   const url = "https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ"
   expect(claudeReceipt(`View: ${url}?from=cli\n`)).toEqual({ id: "session_01HJKLMNOPQRSTUVWXYZ", url })
+  expect(claudeReceipt(`View: ${String.fromCharCode(27)}[2G${url}\n`)?.url).toBe(url)
+  expect(failureStatus(`You've hit the weekly${String.fromCharCode(27)}[31m limit`)).toBe("quota_exceeded")
   expect(claudeReceipt(`View: https://untrusted.invalid/?x=${url}`)).toBeNull()
   expect(claudeReceipt("session_01HJKLMNOPQRSTUVWXYZ")).toBeNull()
 })

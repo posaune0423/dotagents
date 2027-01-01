@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util"
+
 export type Provider = "codex" | "claude"
 export type Remote = { id: string; url: string }
 type TaskStatus = "succeeded" | "failed" | "refused" | "approval_required" | "quota_exceeded"
@@ -66,11 +68,10 @@ export function providerArgs(provider: Provider, environment: string, prompt: st
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
 export function claudeReceipt(output: string): Remote | null {
-  const colorEscape = new RegExp(String.fromCharCode(27) + "\\[[0-9;]*m", "g")
   const matches = Array.from(
-    output
-      .replace(colorEscape, "")
-      .matchAll(/(?:^|\s)https:\/\/claude\.ai\/code\/((?:session|cse)_[A-Za-z0-9]{8,80})(?:\?[^\s]*)?(?=\s|$)/gm),
+    stripVTControlCharacters(output).matchAll(
+      /(?:^|\s)https:\/\/claude\.ai\/code\/((?:session|cse)_[A-Za-z0-9]{8,80})(?:\?[^\s]*)?(?=\s|$)/gm,
+    ),
   )
   const ids = new Set(matches.map(match => match[1]))
   if (ids.size !== 1) return null
@@ -79,6 +80,7 @@ export function claudeReceipt(output: string): Remote | null {
 }
 
 export function failureStatus(diagnostic: string): Outcome["status"] | undefined {
+  diagnostic = stripVTControlCharacters(diagnostic)
   if (/\b(?:usage|rate|session|weekly) limit\b|\b(?:usage|quota) exceeded\b|\binsufficient_quota\b/i.test(diagnostic)) {
     return "quota_exceeded"
   }

@@ -528,10 +528,11 @@ async function executeCloud(jobs: Jobs, job: Job, route: Route, cwd: string, pro
       const result = parser.finish(exitCode, diagnostic)
       if (result.status !== "interrupted" || !interrupted) return result
     } else {
-      const receipt = claudeReceipt(output + "\n" + diagnostic)
+      const terminalOutput = `${output}\n${diagnostic}`
+      const receipt = claudeReceipt(terminalOutput)
       if (receipt) saveRemote(receipt)
       if (receipt && exitCode === 0) return { status: "result_unavailable" }
-      const status = failureStatus(diagnostic)
+      const status = failureStatus(receipt ? diagnostic : terminalOutput)
       if (status) return { status }
     }
     return { status: interrupted ?? "interrupted" }
