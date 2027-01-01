@@ -46,7 +46,7 @@ Bot専用`topic-chat`はBotのローカル状態とOrcaに依存するため、C
 
 1. 起動側で旧版と新版の公開ref、SHA、配布ハッシュを記録します。同じrefへの次回起動で期待SHAが変わり、旧タスクが旧SHAのままか確認します。
 2. Cloud上で`git rev-parse HEAD`が期待SHAと一致することを確認します。一致した場合にだけ、最初のネイティブスキル一覧でプロジェクトの出典と名前を確認します。プロバイダーのUIやホストが一覧を提供しない場合は、認識を未確認と記録します。
-3. 一覧確認後にCodexでは`$cloud-skill-probe`、Claudeでは`/cloud-skill-probe`を明示して、返った値とSHAをローカルの`git show <SHA>:skills/cloud-skills/probe/references/result.md`と照合します。期待値はCloudへのプロンプトに入れません。CLIを使う代表検証では`diagram-contrast`を合成データに対して実行し、実際の終了コードと出力を記録します。
+3. 一覧確認後にCodexでは`$cloud-skill-probe`、Claudeでは`/cloud-skill-probe`を明示して、返った値とSHAをローカルの`git show <SHA>:skills/cloud-skills/cloud-skill-probe/references/result.md`と照合します。期待値はCloudへのプロンプトに入れません。CLIを使う代表検証では`diagram-contrast`を合成データに対して実行し、実際の終了コードと出力を記録します。
 4. スキルの静的棚卸し、配置結果、ネイティブ認識、代表実行を、プロバイダーと版ごとに集計します。ローカルのBunテストや任意ファイルの読めた件数はCloudの認識・実行件数に含めません。
 
 差分と更新は`bash skills/cloud-skills/tests/cloud-skills.test.sh`で確認できます。

@@ -19,7 +19,7 @@ export const discoveryPaths = { codex: ".agents/skills", claude: ".claude/skills
 export type Provider = keyof typeof discoveryPaths
 
 const catalogPath = "skills/cloud-skills/catalog.json"
-const probePath = "skills/cloud-skills/probe"
+const probePath = "skills/cloud-skills/cloud-skill-probe"
 const filePattern = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 const probeName = "cloud-skill-probe"
 const reasons = ["dependency", "orca", "mac", "account", "side-effect", "personal", "operator"] as const

@@ -43,8 +43,8 @@ beforeEach(() => {
     }),
   )
   skill("skills/common", "common", "[Reference](references/data.md)")
-  skill("skills/cloud-skills/probe", "cloud-skill-probe", "[Result](references/result.md)")
-  put("skills/cloud-skills/probe/references/result.md", "probe")
+  skill("skills/cloud-skills/cloud-skill-probe", "cloud-skill-probe", "[Result](references/result.md)")
+  put("skills/cloud-skills/cloud-skill-probe/references/result.md", "probe")
   skill("bots/skills/private", "private")
   put("skills/common/references/data.md", "first release")
 })
