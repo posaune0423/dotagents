@@ -45,8 +45,8 @@ export function git(root: string, ...args: string[]) {
   return execFileSync("git", ["--no-replace-objects", "-C", root, ...args], { stdio: ["ignore", "pipe", "pipe"] })
 }
 
-function entries(root: string, sha: string, ...paths: string[]): GitEntry[] {
-  return git(root, "ls-tree", "-rz", "--full-tree", sha, "--", ...paths)
+function entries(root: string, sha: string, paths: string[], includeDirectories = false): GitEntry[] {
+  return git(root, "ls-tree", includeDirectories ? "-rzt" : "-rz", "--full-tree", sha, "--", ...paths)
     .toString()
     .split("\0")
     .filter(Boolean)
@@ -59,18 +59,25 @@ function entries(root: string, sha: string, ...paths: string[]): GitEntry[] {
 }
 
 function blob(root: string, entry: GitEntry) {
-  if (entry.mode !== "100644" && entry.mode !== "100755") {
+  if (!isRegularBlob(entry.mode)) {
     throw new Error(`Expected a regular Git file: ${entry.path}`)
   }
   return readGitBlob(root, entry)
+}
+
+function isRegularBlob(mode: string) {
+  return mode === "100644" || mode === "100755"
+}
+
+function blobId(data: Buffer) {
+  return createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex")
 }
 
 function readGitBlob(root: string, { oid, path }: GitEntry) {
   // A successful Git subprocess can still return incomplete output.
   for (let attempt = 0; attempt < 2; attempt++) {
     const data = git(root, "cat-file", "blob", oid)
-    const actual = createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex")
-    if (actual === oid) return data
+    if (blobId(data) === oid) return data
   }
   throw new Error(`Git blob contents do not match the object ID: ${path}`)
 }
@@ -171,7 +178,7 @@ export function loadRelease(root: string, sha: string, provider: Provider, bot: 
   if (git(root, "rev-parse", "--verify", `${sha}^{commit}`).toString().trim() !== sha) {
     throw new Error("Expected a Git commit SHA, not a tag object")
   }
-  const paths = entries(root, sha, "skills", "bots/skills")
+  const paths = entries(root, sha, ["skills", "bots/skills"])
   const catalogEntry = paths.find(entry => entry.path === catalogPath)
   if (!catalogEntry) throw new Error("Cloud skill catalog missing from Git commit")
   const catalog = object(JSON.parse(blob(root, catalogEntry).toString()))
@@ -231,7 +238,7 @@ export function verifyNativeTree(root: string, release: Release) {
       expected.set(`${directory}/${name}`, posix.relative(directory, source))
     }
   }
-  const tracked = entries(root, release.sha, ...Object.values(discoveryPaths))
+  const tracked = entries(root, release.sha, Object.values(discoveryPaths))
   if (tracked.length !== expected.size) throw new Error("Incomplete or unexpected tracked native skill links")
   for (const entry of tracked) {
     const { path, mode } = entry
@@ -261,14 +268,38 @@ export function verifyNative(root: string, release: Release) {
       throw new Error(`Invalid native skill destination: ${path}`)
     }
   }
-  const canonicalRoot = realpathSync(root)
-  for (const { path, data } of release.files) {
-    const [name, ...relative] = path.split("/")
-    const source = join(canonicalRoot, release.sources.get(name)!, ...relative)
-    if (realpathSync(source) !== source || !lstatSync(source).isFile() || !readFileSync(source).equals(data)) {
+  verifyNativeSources(realpathSync(root), release)
+}
+
+function verifyNativeSources(root: string, release: Release) {
+  const sources = [...release.sources.values()]
+  const expected = new Map<string, GitEntry>()
+  for (const entry of entries(root, release.sha, sources, true)) {
+    if (sources.some(source => entry.path === source || entry.path.startsWith(`${source}/`))) {
+      expected.set(entry.path, entry)
+    }
+  }
+
+  function scan(path: string) {
+    const target = join(root, path)
+    const entry = expected.get(path)
+    if (!entry) throw new Error(`Unexpected native source entry: ${path}`)
+    expected.delete(path)
+    const info = lstatSync(target)
+    if (entry.mode === "040000" && info.isDirectory()) {
+      for (const name of readdirSync(target)) scan(posix.join(path, name))
+    } else if (!isRegularBlob(entry.mode) || !info.isFile() || blobId(readFileSync(target)) !== entry.oid) {
       throw new Error(`Native skill content mismatch: ${path}`)
     }
   }
+
+  for (const source of sources) {
+    const target = join(root, source)
+    if (realpathSync(target) !== target) throw new Error(`Invalid native source directory: ${source}`)
+    scan(source)
+  }
+  const missing = expected.keys().next()
+  if (!missing.done) throw new Error(`Missing native source entry: ${missing.value}`)
 }
 
 function checkInstalled(directory: string, files: File[], digest: string) {
@@ -298,7 +329,7 @@ function checkInstalled(directory: string, files: File[], digest: string) {
 }
 
 export function install(root: string, release: Release) {
-  if (entries(root, release.sha, ...Object.values(discoveryPaths)).length > 0) {
+  if (entries(root, release.sha, Object.values(discoveryPaths)).length > 0) {
     verifyNative(root, release)
     return "already-current"
   }

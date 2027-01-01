@@ -277,6 +277,25 @@ test("rejects an untracked link, provider drift, or a dirty shared source", () =
   expect(() => verifyNative(root, loadRelease(root, good, "claude", "second"))).toThrow(/content/)
 })
 
+test("verifies everything exposed by a tracked native skill link", () => {
+  linkNativeFixtures()
+  put("skills/common/tests/public-fixture.md", "public")
+  const release = loadRelease(root, commit(".agents", ".claude"), "claude", "second")
+  verifyNative(root, release)
+
+  put(".git/info/exclude", "unreviewed.md\n")
+  put("skills/common/unreviewed.md", "worktree-only")
+  expect(git("status", "--porcelain", "--untracked-files=all")).toBe("")
+  expect(() => verifyNative(root, release)).toThrow(/unreviewed\.md/)
+  expect(() => install(root, release)).toThrow(/unreviewed\.md/)
+  rmSync(join(root, "skills/common/unreviewed.md"))
+
+  put("skills/common/tests/public-fixture.md", "uncommitted edit")
+  expect(() => verifyNative(root, release)).toThrow(/public-fixture\.md/)
+  rmSync(join(root, "skills/common/tests/public-fixture.md"))
+  expect(() => verifyNative(root, release)).toThrow(/Missing native source entry: .*public-fixture\.md/)
+})
+
 test("the repository tracks both project layouts for the public release", () => {
   const repo = join(import.meta.dir, "../../../..")
   const sha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
