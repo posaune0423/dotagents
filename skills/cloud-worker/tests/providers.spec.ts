@@ -67,6 +67,10 @@ test("Claude creation exposes a validated receipt but never a completed result",
   const url = "https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ"
   expect(claudeReceipt(`View: ${url}?from=cli\n`)).toEqual({ id: "session_01HJKLMNOPQRSTUVWXYZ", url })
   expect(claudeReceipt(`View: ${String.fromCharCode(27)}[2G${url}\n`)?.url).toBe(url)
+  const esc = String.fromCharCode(27)
+  const bell = String.fromCharCode(7)
+  expect(claudeReceipt(`${esc}]8;;${url}${bell}Open on the web${esc}]8;;${bell}\n`)?.url).toBe(url)
+  expect(claudeReceipt(`View: ${url}\nSession ID: session_01Different12345\n`)).toBeNull()
   expect(failureStatus(`You've hit the weekly${String.fromCharCode(27)}[31m limit`)).toBe("quota_exceeded")
   expect(claudeReceipt(`View: https://untrusted.invalid/?x=${url}`)).toBeNull()
   expect(claudeReceipt("session_01HJKLMNOPQRSTUVWXYZ")).toBeNull()

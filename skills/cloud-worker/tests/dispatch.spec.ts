@@ -4,14 +4,23 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseObject, object, type Provider } from "../scripts/providers"
 
-const entry = join(import.meta.dir, "../scripts/dispatch.ts")
+const entry = join(import.meta.dir, "../../../bots/skills/cloud-worker/scripts/dispatch.ts")
 const sha = "a".repeat(40)
 const revision = `${sha}.${"b".repeat(64)}`
 const task = 'Literal $(exit 9), `exit 9` and "quotes"'
 
 async function fixture(
   provider: Provider,
-  options: { wrongAccount?: boolean; dropReceipt?: boolean; hold?: boolean; wrongTurn?: boolean } = {},
+  options: {
+    wrongAccount?: boolean
+    dropReceipt?: boolean
+    hold?: boolean
+    wrongTurn?: boolean
+    holdClaudeReceipt?: boolean
+    noClaudeReceipt?: boolean
+    trustPrompt?: boolean
+    prepared?: boolean
+  } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "cloud-worker-test-"))
   const bin = join(root, "bin")
@@ -23,6 +32,11 @@ async function fixture(
   if (options.dropReceipt) writeFileSync(join(root, "drop-receipt"), "")
   if (options.hold) writeFileSync(join(root, "hold"), "")
   if (options.wrongTurn) writeFileSync(join(root, "wrong-turn"), "")
+  if (options.holdClaudeReceipt) writeFileSync(join(root, "hold-claude-receipt"), "")
+  if (options.noClaudeReceipt) writeFileSync(join(root, "no-claude-receipt"), "")
+  if (options.trustPrompt) writeFileSync(join(root, "trust-prompt"), "")
+  const prepared = join(root, "public-checkout")
+  if (options.prepared) mkdirSync(prepared)
   const resolver = join(root, "resolve.ts")
   writeFileSync(
     resolver,
@@ -50,6 +64,8 @@ async function fixture(
           accountHome: root,
           environment: "env_test",
           claudeBrowser: { connection: "fixture-chrome", window: 123 },
+          claudeCheckout: options.prepared ? prepared : undefined,
+          autoCollect: !options.wrongTurn,
           verifiedUntil: new Date(Date.now() + 60_000).toISOString(),
           accountFingerprint: options.wrongAccount
             ? "0".repeat(64)
@@ -60,8 +76,11 @@ async function fixture(
     { mode: 0o600 },
   )
 
+  const botHome = join(root, "bot-home")
+  mkdirSync(botHome)
   async function command(args: string[], input?: string) {
     const child = Bun.spawn([process.execPath, entry, ...args], {
+      cwd: botHome,
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
@@ -85,10 +104,10 @@ async function fixture(
     return { code, stdout, stderr, data: parseObject(stdout) }
   }
   return {
-    start: () =>
+    start: (mode = "start") =>
       command(
         [
-          "start",
+          mode,
           "--id",
           "same-job",
           "--provider",
@@ -141,9 +160,58 @@ async function fixture(
       throw new Error("The Cloud CLI did not report its session ID.")
     },
     log: () => readFileSync(join(root, "effects.log"), "utf8").trim().split("\n").map(parseObject),
+    effects: () => Bun.file(join(root, "effects.log")).exists(),
     cleanup: () => rmSync(root, { recursive: true, force: true }),
   }
 }
+
+test("Bot-home plan pins skills without launching or notifying either service", async () => {
+  const f = await fixture("claude", { prepared: true })
+  try {
+    const plan = await f.start("plan")
+    expect({ code: plan.code, error: plan.stderr }).toEqual({ code: 0, error: "" })
+    expect(plan.data.skills).toEqual({ revision, names: ["probe"] })
+    expect(plan.data.automaticCollection).toBe(true)
+    expect(plan.data.preparedCheckout).toBe(true)
+    expect(await f.effects()).toBe(false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude persists a terminal receipt before exit and then collects from the Bot home without manual collection", async () => {
+  const f = await fixture("claude", { holdClaudeReceipt: true, prepared: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    await f.waitForThread()
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude"])
+    expect(object((await f.result("sent")).outcome).status).toBe("refused")
+    await f.resume()
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude refuses to replay a missing receipt or automatically approve workspace trust", async () => {
+  for (const [options, expected] of [
+    [{ noClaudeReceipt: true }, { status: "launch_unconfirmed" }],
+    [{ trustPrompt: true }, { status: "approval_required", detail: "workspace_trust_required" }],
+  ] as const) {
+    const f = await fixture("claude", options)
+    try {
+      expect((await f.start()).code).toBe(0)
+      const result = await f.result("sent")
+      expect(result.outcome).toEqual(expected)
+      expect(result.remote).toBeUndefined()
+      await f.start()
+      await f.resume()
+      expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "wake"])
+    } finally {
+      f.cleanup()
+    }
+  }
+})
 
 test("concurrent starts dispatch once, pin the resolver result, and publish one local item comment", async () => {
   const f = await fixture("codex")
@@ -202,7 +270,10 @@ test("Claude's creation receipt stays distinct from a completed result and a los
     expect((await f.collect()).code).toBe(1)
     f.allowMatchingTurn()
     const collected = await Promise.all([f.collect(), f.collect()])
-    expect(collected.map(({ code }) => code)).toEqual([0, 0])
+    expect(collected.map(({ code, stderr }) => ({ code, stderr }))).toEqual([
+      { code: 0, stderr: "" },
+      { code: 0, stderr: "" },
+    ])
     expect(object((await f.result("unconfirmed")).outcome)).toEqual({
       status: "refused",
       collection: "verified",

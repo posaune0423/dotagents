@@ -41,8 +41,8 @@ function unique<T>(items: T[], label: string) {
   if (new Set(items).size !== items.length) throw new Error("Duplicate " + label)
 }
 
-function readManifest(): Target[] {
-  const data = object(JSON.parse(readFileSync(join(repo, "bots/manifest.json"), "utf8")))
+function readManifest(path: string): Target[] {
+  const data = object(JSON.parse(readFileSync(path, "utf8")))
   if (data.version !== 1 || !Array.isArray(data.bots)) throw new Error("Expected version 1 and a bots array.")
   const targets = data.bots.map((entry: unknown) => {
     const { id, skills: declared } = object(entry)
@@ -205,15 +205,23 @@ async function main() {
   const { positionals, values } = parseArgs({
     args: process.argv.slice(2),
     allowPositionals: true,
-    options: { bot: { type: "string" }, "bots-root": { type: "string" }, "dry-run": { type: "boolean" } },
+    options: {
+      bot: { type: "string" },
+      "bots-root": { type: "string" },
+      manifest: { type: "string" },
+      "dry-run": { type: "boolean" },
+    },
   })
   const [action] = positionals
   if (positionals.length !== 1 || !["install", "verify", "uninstall"].includes(action))
-    throw new Error("Usage: link.ts install|verify|uninstall [--bot <id>] [--bots-root <path>] [--dry-run]")
+    throw new Error(
+      "Usage: link.ts install|verify|uninstall [--bot <id>] [--bots-root <path>] [--manifest <path>] [--dry-run]",
+    )
+  if (values.manifest && !values.bot) throw new Error("A local --manifest requires an explicit --bot.")
   requireMainCheckout()
-  const declared = readManifest()
+  const declared = readManifest(values.manifest ?? join(repo, "bots/manifest.json"))
   const targets = values.bot === undefined ? declared : declared.filter(bot => bot.id === values.bot)
-  if (values.bot !== undefined && !targets.length) throw new Error("Bot ID is not in bots/manifest.json.")
+  if (values.bot !== undefined && !targets.length) throw new Error("Bot ID is not in the selected manifest.")
   if (!targets.length) {
     console.log("No bots declared in bots/manifest.json.")
     return

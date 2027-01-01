@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync } from "node:fs"
 import { basename, join } from "node:path"
 import { createInterface } from "node:readline"
+import { isatty } from "node:tty"
 
 const kind = basename(Bun.main)
 const args = Bun.argv.slice(2)
@@ -51,6 +52,10 @@ if (kind === "orca") {
   } else process.exit(27)
 } else if (kind === "git") {
   if (args.includes("ls-remote")) console.log(`${commit}\trefs/heads/main`)
+  else if (args.includes("--show-toplevel")) console.log(process.cwd())
+  else if (args.includes("get-url")) console.log("https://github.com/owner/public-repo.git")
+  else if (args.includes("symbolic-ref")) console.log("refs/heads/main")
+  else if (args.includes("status")) process.exit(0)
   else if (args.includes("rev-parse")) console.log(commit)
   else if (!args.includes("clone")) process.exit(23)
 } else if (["codex", "claude"].includes(kind)) {
@@ -103,7 +108,18 @@ if (kind === "orca") {
     })
     emit({ type: "turn.completed" })
   } else if (kind === "claude" && args.at(-2) === "--cloud" && process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS === "1") {
+    if (!isatty(0) || !isatty(1)) process.exit(28)
     log({ kind: "claude", prompt: args.at(-1) })
+    if (existsSync(join(root, "no-claude-receipt"))) {
+      console.log("Learn more")
+      process.exit(1)
+    }
+    if (existsSync(join(root, "trust-prompt"))) {
+      console.log("Yes, I trust this folder")
+      await Bun.sleep(10_000)
+      process.exit(29)
+    }
     console.log("View: https://claude.ai/code/session_01HJKLMNOPQRSTUVWXYZ?from=cli")
+    if (existsSync(join(root, "hold-claude-receipt"))) await Bun.sleep(1_100)
   } else process.exit(25)
 } else process.exit(26)

@@ -131,7 +131,7 @@ just unlink-bot-skills --bot '<bot id>'
 
 ### Dispatch from an Orca bot
 
-Use [Cloud Worker](skills/cloud-worker/SKILL.md) to send a public GitHub task to an approved personal managed Cloud environment and track the result on the originating Orca item.
+Opt in a single bot to [Cloud Worker](bots/skills/cloud-worker/SKILL.md) to send public GitHub tasks to an approved personal managed Cloud environment. See the [Cloud Worker runbook](skills/cloud-worker/README.md) for setup, supported routes, and result collection.
 
 ### Claude Code on the web
 

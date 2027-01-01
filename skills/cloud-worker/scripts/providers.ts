@@ -15,6 +15,7 @@ export type Outcome = {
     | "cancelled"
     | "cancel_unconfirmed"
     | "interrupted"
+    | "launch_unconfirmed"
     | "result_unavailable"
     | "unverified_result"
   response?: string
@@ -27,6 +28,7 @@ export type Outcome = {
     | "invalid_final_response"
     | "restricted_final_response"
     | "task_status_unverified"
+    | "workspace_trust_required"
   observedCommit?: string
 }
 
@@ -67,16 +69,35 @@ export function providerArgs(provider: Provider, environment: string, prompt: st
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
 
-export function claudeReceipt(output: string): Remote | null {
-  const matches = Array.from(
-    stripVTControlCharacters(output).matchAll(
-      /(?:^|\s)https:\/\/claude\.ai\/code\/((?:session|cse)_[A-Za-z0-9]{8,80})(?:\?[^\s]*)?(?=\s|$)/gm,
-    ),
+export function claudeReceipts(output: string): Remote[] {
+  const urls = Array.from(
+    // OSC 8 links may contain a receipt whose URL is hidden behind the terminal's visible label.
+    // eslint-disable-next-line no-control-regex
+    output.matchAll(/\u001b\]8;[^;\r\n]*;(https:\/\/claude\.ai\/code\/[^\u0007\u001b]+)(?:\u0007|\u001b\\)/g),
+    match => match[1],
   )
-  const ids = new Set(matches.map(match => match[1]))
-  if (ids.size !== 1) return null
-  const id = matches[0][1]
-  return { id, url: `https://claude.ai/code/${id}` }
+  const text = stripVTControlCharacters(output)
+  const ids = new Set([
+    ...Array.from(
+      `${text}\n${urls.join("\n")}`.matchAll(
+        /(?:^|\s)https:\/\/claude\.ai\/code\/((?:session|cse)_[A-Za-z0-9]{8,80})(?:\?[^\s]*)?(?=\s|$)/gm,
+      ),
+      match => match[1],
+    ),
+    ...Array.from(text.matchAll(/^\s*Session ID:\s*((?:session|cse)_[A-Za-z0-9]{8,80})\s*$/gm), match => match[1]),
+  ])
+  return Array.from(ids, id => ({ id, url: `https://claude.ai/code/${id}` }))
+}
+
+export function claudeReceipt(output: string): Remote | null {
+  const receipts = claudeReceipts(output)
+  return receipts.length === 1 ? receipts[0] : null
+}
+
+export function claudeTrustPrompt(output: string) {
+  return /do you trust the files in this folder|yes, i trust this folder|workspace not trusted/i.test(
+    stripVTControlCharacters(output),
+  )
 }
 
 export function failureStatus(diagnostic: string): Outcome["status"] | undefined {

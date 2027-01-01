@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { parseArgs } from "node:util"
@@ -7,6 +7,8 @@ import { accountIdentity, capture, childEnvironment, readLines } from "./account
 import { readClaudeBrowser, type BrowserPin } from "./claude-browser"
 import {
   claudeReceipt,
+  claudeReceipts,
+  claudeTrustPrompt,
   CodexEvents,
   containsRestrictedText,
   failureStatus,
@@ -35,6 +37,8 @@ type Route = {
   environment: string
   verifiedUntil: number
   browser?: BrowserPin
+  autoCollect: boolean
+  claudeCheckout?: string
   existing?: { url: string; resultKey: string; commit: string }
 }
 type Notification = "claimed" | "sent" | "unconfirmed"
@@ -54,6 +58,7 @@ type Job = Request & {
   notification?: Notification
   wakeNotification?: Notification
   wakeRequestId?: string
+  collectionIssue?: "browser_unavailable" | "deadline_elapsed"
 }
 
 const sha = /^[a-f0-9]{40}$/
@@ -118,12 +123,15 @@ async function approvedRoute(request: Request, adopting = false): Promise<Route>
     )
   const { connection, window } = object(route.claudeBrowser)
   const { url, resultKey, commit } = object(route.existing)
+  const claudeCheckout = route.claudeCheckout
   return {
     botId,
     accountHome,
     accountFingerprint,
     environment,
     verifiedUntil,
+    autoCollect: route.autoCollect !== false,
+    claudeCheckout: typeof claudeCheckout === "string" && isAbsolute(claudeCheckout) ? claudeCheckout : undefined,
     browser:
       typeof connection === "string" &&
       slug.test(connection) &&
@@ -352,7 +360,7 @@ async function publish(jobs: Jobs, id: string, cwd: string) {
   await wake(jobs, id, cwd)
 }
 
-async function collect(jobs: Jobs, job: Job) {
+async function collect(jobs: Jobs, job: Job, wait = false) {
   if (job.provider !== "claude" || !job.resultKey || !job.remote) {
     throw new Blocked("This job has no Claude session to collect.")
   }
@@ -378,17 +386,44 @@ async function collect(jobs: Jobs, job: Job) {
     },
   )
   const answer = object(evidence.answer)
-  if (evidence.url !== job.remote.url || evidence.state !== "completed" || answer.resultKey !== job.resultKey)
+  if (evidence.url !== job.remote.url || evidence.state !== "completed" || answer.resultKey !== job.resultKey) {
+    if (wait) return false
     throw new Blocked("No unambiguous completed response was found for this Claude session and request.")
+  }
 
   const outcome = verifiedAnswer(answer, job.repo, job.commit)
   const saved = jobs.update(job.id, row => {
-    if (row.outcome?.status === "result_unavailable") return { ...row, outcome }
+    if (row.outcome?.status === "result_unavailable") return { ...row, outcome, collectionIssue: undefined }
     if (row.outcome && JSON.stringify(row.outcome) === JSON.stringify(outcome)) return row
     return null
   })
   if (!saved) throw new Blocked("This job has no matching Claude result to collect.")
   await publish(jobs, job.id, process.cwd())
+  return true
+}
+
+async function collectUntilDeadline(jobs: Jobs, id: string) {
+  let delay = 1_000
+  while (true) {
+    const job = jobs.get(id)
+    if (!job || job.cancelRequested || job.outcome?.status !== "result_unavailable") return
+    if (Date.now() >= job.deadline) {
+      jobs.update(id, row =>
+        row.outcome?.status === "result_unavailable" ? { ...row, collectionIssue: "deadline_elapsed" } : null,
+      )
+      return
+    }
+    try {
+      if (await collect(jobs, job, true)) return
+    } catch {
+      jobs.update(id, row =>
+        row.outcome?.status === "result_unavailable" ? { ...row, collectionIssue: "browser_unavailable" } : null,
+      )
+      return
+    }
+    await Bun.sleep(Math.max(0, Math.min(delay, job.deadline - Date.now())))
+    delay = Math.min(delay * 2, 15_000)
+  }
 }
 
 function canLaunch(row: Job) {
@@ -399,14 +434,31 @@ function complete(jobs: Jobs, id: string, outcome: Outcome, blockedBy?: string) 
   jobs.update(id, row => (row.outcome ? null : { ...row, outcome, blockedBy }))
 }
 
-async function verifyRef(request: Request, cwd: string) {
+async function verifyRef(request: Request, cwd: string, route: Route, plan = false) {
   const branch = `refs/heads/${request.ref}`
   const url = `https://github.com/${request.repo}.git`
   const git = ["git", "-c", "http.followRedirects=false", "-c", "core.hooksPath=/dev/null"]
   try {
     const ref = await capture([...git, "ls-remote", "--exit-code", "--refs", url, branch], cwd)
     if (ref.trim() !== `${request.commit}\t${branch}`) throw new Error()
-    if (request.provider === "claude") {
+    if (request.provider === "claude" && route.claudeCheckout) {
+      const local = route.claudeCheckout
+      const [top, remote, current, head, status] = await Promise.all([
+        capture([...git, "rev-parse", "--show-toplevel"], local),
+        capture([...git, "remote", "get-url", "origin"], local),
+        capture([...git, "symbolic-ref", "HEAD"], local),
+        capture([...git, "rev-parse", "HEAD"], local),
+        capture([...git, "status", "--porcelain", "--untracked-files=all", "--ignored"], local),
+      ])
+      if (
+        realpathSync(top.trim()) !== realpathSync(local) ||
+        remote.trim() !== url ||
+        current.trim() !== branch ||
+        head.trim() !== request.commit ||
+        status.trim()
+      )
+        throw new Error()
+    } else if (request.provider === "claude" && !plan) {
       await capture(
         [...git, "clone", "--depth", "1", "--single-branch", "--no-tags", "--branch", request.ref, "--", url, "."],
         cwd,
@@ -419,7 +471,7 @@ async function verifyRef(request: Request, cwd: string) {
   }
 }
 
-async function skillInstructions(job: Job, cwd: string) {
+async function skillInstructions(job: Request, cwd: string) {
   const path = process.env.CLOUD_WORKER_RESOLVER ?? join(import.meta.dir, "../../cloud-skills/resolve.ts")
   if (!isAbsolute(path) || !(await Bun.file(path).exists()))
     throw new Blocked("The cloud-skills resolver is unavailable.")
@@ -429,6 +481,7 @@ async function skillInstructions(job: Job, cwd: string) {
       await capture(
         [
           process.execPath,
+          "--no-env-file",
           path,
           "--provider",
           job.provider,
@@ -481,31 +534,26 @@ function promptFor(job: Job, task: string, instructions: string) {
 
 async function executeCloud(jobs: Jobs, job: Job, route: Route, cwd: string, prompt: string): Promise<Outcome> {
   const selected = providerArgs(job.provider, route.environment, prompt)
-  // Claude's creation command requires a terminal. The macOS recorder discards its transcript.
-  const argv =
-    job.provider === "claude" && process.platform === "darwin"
-      ? ["/usr/bin/script", "-q", "/dev/null", ...selected.argv]
-      : selected.argv
-  const child = Bun.spawn(argv, {
+  const env = childEnvironment(job.provider, route.accountHome)
+  const saveRemote = (receipt: Remote) => jobs.update(job.id, row => ({ ...row, remote: receipt }))
+  if (job.provider === "claude") {
+    return await launchClaude(jobs, job, selected.argv, route.claudeCheckout ?? cwd, env, saveRemote)
+  }
+  const child = Bun.spawn(selected.argv, {
     cwd,
-    env: childEnvironment(job.provider, route.accountHome),
-    stdin: selected.stdin ? Buffer.from(selected.stdin) : "ignore",
+    env,
+    stdin: Buffer.from(selected.stdin),
     stdout: "pipe",
     stderr: "pipe",
   })
   let remote: Remote | null = null
-  const saveRemote = (receipt: Remote) => {
+  const parser = new CodexEvents(job.repo, job.commit, receipt => {
     remote = receipt
-    jobs.update(job.id, row => ({ ...row, remote: receipt }))
-  }
-  const parser = new CodexEvents(job.repo, job.commit, saveRemote)
-  let output = ""
+    saveRemote(receipt)
+  })
   let diagnostic = ""
   const stdout = (async () => {
-    for await (const line of readLines(child.stdout)) {
-      if (job.provider === "codex") parser.read(line)
-      else if (output.length < 32_000) output += line.slice(0, 32_000) + "\n"
-    }
+    for await (const line of readLines(child.stdout)) parser.read(line)
   })()
   const stderr = (async () => {
     for await (const line of readLines(child.stderr))
@@ -518,28 +566,89 @@ async function executeCloud(jobs: Jobs, job: Job, route: Route, cwd: string, pro
     if (!interrupted && (current?.cancelRequested || Date.now() >= job.deadline)) {
       interrupted = current?.cancelRequested ? "cancel_unconfirmed" : "timed_out"
       killAt = Date.now() + 4_000
-      child.kill(job.provider === "codex" && remote ? "SIGINT" : "SIGTERM")
+      child.kill(remote ? "SIGINT" : "SIGTERM")
     }
     if (interrupted && Date.now() >= killAt) child.kill("SIGKILL")
   }, 250)
   try {
     const [exitCode] = await Promise.all([child.exited, stdout, stderr])
-    if (job.provider === "codex") {
-      const result = parser.finish(exitCode, diagnostic)
-      if (result.status !== "interrupted" || !interrupted) return result
-    } else {
-      const terminalOutput = `${output}\n${diagnostic}`
-      const receipt = claudeReceipt(terminalOutput)
-      if (receipt) saveRemote(receipt)
-      if (receipt && exitCode === 0) return { status: "result_unavailable" }
-      const status = failureStatus(receipt ? diagnostic : terminalOutput)
-      if (status) return { status }
-    }
-    return { status: interrupted ?? "interrupted" }
+    const result = parser.finish(exitCode, diagnostic)
+    return result.status === "interrupted" && interrupted ? { status: interrupted } : result
   } finally {
     clearInterval(timer)
     if (child.exitCode === null) child.kill("SIGKILL")
   }
+}
+
+async function launchClaude(
+  jobs: Jobs,
+  job: Job,
+  argv: string[],
+  cwd: string,
+  env: ReturnType<typeof childEnvironment>,
+  saveRemote: (remote: Remote) => void,
+): Promise<Outcome> {
+  const decoder = new TextDecoder()
+  let output = ""
+  let receipt: Remote | undefined
+  let ambiguous = false
+  const captureReceipt = (text: string) => {
+    const parsed = claudeReceipts(text)
+    if (parsed.length > 1 || (receipt && parsed.some(value => value.id !== receipt?.id))) {
+      ambiguous = true
+      return
+    }
+    if (!ambiguous && !receipt && parsed[0]) {
+      saveRemote(parsed[0])
+      receipt = parsed[0]
+    }
+  }
+  const child = Bun.spawn(argv, {
+    cwd,
+    env,
+    terminal: {
+      cols: 140,
+      rows: 32,
+      data(_terminal, data) {
+        output = (output + decoder.decode(data, { stream: true })).slice(-48_000)
+        const lineEnd = output.lastIndexOf("\n")
+        if (lineEnd >= 0) captureReceipt(output.slice(0, lineEnd + 1))
+      },
+    },
+  })
+  const deadline = Math.min(job.deadline, Date.now() + 60_000)
+  const timer = setInterval(() => {
+    if (Date.now() >= deadline || jobs.get(job.id)?.cancelRequested || (!receipt && claudeTrustPrompt(output))) {
+      child.kill("SIGKILL")
+    }
+  }, 200)
+  try {
+    await child.exited
+    output += decoder.decode()
+    captureReceipt(output)
+    if (ambiguous) {
+      jobs.update(job.id, row => ({ ...row, remote: undefined }))
+      return { status: "launch_unconfirmed" }
+    }
+    if (jobs.get(job.id)?.cancelRequested) return { status: "cancel_unconfirmed" }
+    if (receipt) return { status: "result_unavailable" }
+    if (claudeTrustPrompt(output)) return { status: "approval_required", detail: "workspace_trust_required" }
+    return { status: failureStatus(output) ?? "launch_unconfirmed" }
+  } finally {
+    clearInterval(timer)
+    child.terminal?.close()
+  }
+}
+
+async function preflight(job: Request, route: Route, cwd: string, plan = false) {
+  const workspace = route.environment.includes("~") ? route.environment.split("~", 1)[0] : undefined
+  const identity = await accountIdentity(job.provider, route.accountHome, cwd, workspace).catch(() => {
+    throw new Blocked("The installed CLI could not verify the approved personal subscription.")
+  })
+  if (identity.fingerprint !== route.accountFingerprint)
+    throw new Blocked("The selected CLI account or workspace changed.")
+  await verifyRef(job, cwd, route, plan)
+  return job.withSkills ? await skillInstructions(job, cwd) : undefined
 }
 
 async function work(jobs: Jobs, job: Job, task: string) {
@@ -550,14 +659,7 @@ async function work(jobs: Jobs, job: Job, task: string) {
     if (route.environment !== job.environment || route.botId !== job.destination.botId) {
       throw new Blocked("The approved Cloud environment or Bot changed before launch.")
     }
-    const workspace = route.environment.includes("~") ? route.environment.split("~", 1)[0] : undefined
-    const identity = await accountIdentity(job.provider, route.accountHome, cwd, workspace).catch(() => {
-      throw new Blocked("The installed CLI could not verify the approved personal subscription.")
-    })
-    if (identity.fingerprint !== route.accountFingerprint)
-      throw new Blocked("The selected CLI account or workspace changed.")
-    await verifyRef(job, cwd)
-    const skills = job.withSkills ? await skillInstructions(job, cwd) : undefined
+    const skills = await preflight(job, route, cwd)
     if (route.verifiedUntil <= Date.now()) throw new Blocked("The included-usage approval expired before launch.")
     const prompt = promptFor(job, task, skills?.instructions ?? "")
     const admitted = jobs.update(job.id, row =>
@@ -569,8 +671,14 @@ async function work(jobs: Jobs, job: Job, task: string) {
           }
         : null,
     )
-    if (admitted) complete(jobs, job.id, await executeCloud(jobs, admitted, route, cwd, prompt))
-    else complete(jobs, job.id, { status: jobs.get(job.id)?.cancelRequested ? "cancelled" : "timed_out" })
+    if (admitted) {
+      const result = await executeCloud(jobs, admitted, route, cwd, prompt)
+      complete(jobs, job.id, result)
+      if (result.status === "result_unavailable" && route.browser && route.autoCollect) {
+        await publish(jobs, job.id, cwd)
+        await collectUntilDeadline(jobs, job.id)
+      }
+    } else complete(jobs, job.id, { status: jobs.get(job.id)?.cancelRequested ? "cancelled" : "timed_out" })
   } catch (error) {
     const launched = jobs.get(job.id)?.launched
     complete(
@@ -590,6 +698,7 @@ async function work(jobs: Jobs, job: Job, task: string) {
 
 const usage = `cloud-worker identity --provider codex|claude --account-home <path>
 cloud-worker start --id <job> --provider codex|claude --repo <owner/name> --ref <branch> --commit <sha> --bot <slug> --item <n> [--with-skills] [--timeout <seconds>] < public-task.txt
+cloud-worker plan (same options as start, no task input)
 cloud-worker adopt --id <job> --provider claude --repo <owner/name> --ref <branch> --commit <sha> --bot <slug> --item <n>
 cloud-worker status|resume|cancel|collect --id <job>`
 
@@ -624,8 +733,8 @@ async function main() {
     }
     return
   }
-  const jobs = new Jobs(command === "status")
-  if (command !== "start" && command !== "adopt") {
+  if (!["start", "adopt", "plan"].includes(command)) {
+    const jobs = new Jobs(command === "status")
     if (!["status", "resume", "cancel", "collect"].includes(command)) throw new Blocked("Unknown command. Use --help.")
     const { values } = parseArgs({ args, options: { id: { type: "string" } } })
     const id = required(values.id, slug, "--id")
@@ -635,6 +744,8 @@ async function main() {
     if (command === "collect") await collect(jobs, job)
     if (command === "resume" || command === "cancel") {
       jobs.update(id, row => {
+        if (command === "cancel" && row.outcome?.status === "result_unavailable")
+          return { ...row, cancelRequested: true }
         if (row.outcome) return null
         if (row.deadline <= Date.now()) return { ...row, outcome: { status: "timed_out" } }
         if (command === "cancel")
@@ -642,6 +753,10 @@ async function main() {
         return null
       })
       await publish(jobs, id, process.cwd())
+      if (command === "resume" && job.outcome?.status === "result_unavailable" && !job.cancelRequested) {
+        const route = await approvedRoute(job, job.adopted)
+        if (route.browser && route.autoCollect) await collect(jobs, job, true)
+      }
     }
     console.log(JSON.stringify(jobs.get(id)))
     return
@@ -675,11 +790,30 @@ async function main() {
   }
   const sender = currentSender()
   const destination = await itemDestination(item, sender, process.cwd())
-  const existing = jobs.get(request.id)
+  const jobs = command === "plan" ? undefined : new Jobs()
+  const existing = jobs?.get(request.id)
   if (existing) return console.log(JSON.stringify(existingRequest(existing, request, destination)))
   const route = await approvedRoute(request, command === "adopt")
   if (route.botId !== destination.botId)
     throw new Blocked("The original item belongs to a different bot than the approved route.")
+  if (!jobs) {
+    const cwd = mkdtempSync(join(tmpdir(), "orca-cloud-plan-"))
+    try {
+      const skills = await preflight(request, route, cwd, true)
+      console.log(
+        JSON.stringify({
+          ...request,
+          environment: route.environment,
+          skills: skills && { revision: skills.revision, names: skills.names },
+          automaticCollection: request.provider === "codex" || Boolean(route.browser && route.autoCollect),
+          preparedCheckout: request.provider === "claude" ? Boolean(route.claudeCheckout) : undefined,
+        }),
+      )
+    } finally {
+      rmSync(cwd, { recursive: true, force: true })
+    }
+    return
+  }
   if (command === "adopt") {
     const previous = route.existing
     const remote = previous && claudeReceipt(previous.url)
