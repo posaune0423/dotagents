@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { install, loadRelease, verifyNative, verifyNativeTree } from "../release.ts"
@@ -93,6 +102,55 @@ test("a current resolver can roll back to the first public probe layout", () => 
   expect(previous.revision.split(".")[1]).toBe(current.revision.split(".")[1])
   expect(install(root, previous)).toBe("installed")
   expect(readFileSync(join(root, ".agents/skills/cloud-skill-probe/references/result.md"), "utf8")).toBe("probe")
+})
+
+test("recovers one incomplete Git blob read and rejects repeated incomplete reads", () => {
+  linkNativeFixtures()
+  const sha = commit(".agents", ".claude")
+  const oid = git("rev-parse", "HEAD:skills/common/SKILL.md")
+  const release = loadRelease(root, sha, "codex", "second")
+  const realGit = Bun.which("git")!
+  put(
+    "fixture-bin/git",
+    `#!/usr/bin/env bun
+import { existsSync, writeFileSync } from "node:fs"
+const args = process.argv.slice(2)
+const [operation, type, oid] = args.slice(-3)
+const marker = ${JSON.stringify(join(root, "read-interrupted"))}
+if (operation === "cat-file" && type === "blob" && oid === ${JSON.stringify(oid)}) {
+  if (process.env.FIXTURE_INTERRUPT_ALWAYS === "1" || !existsSync(marker)) {
+    writeFileSync(marker, "")
+    process.exit(0)
+  }
+}
+const result = Bun.spawnSync([${JSON.stringify(realGit)}, ...args], { stdout: "inherit", stderr: "inherit" })
+process.exit(result.exitCode)
+`,
+  )
+  chmodSync(join(root, "fixture-bin/git"), 0o755)
+  const args = [
+    process.execPath,
+    cli,
+    "--provider",
+    "codex",
+    "--repo",
+    "posaune0423/dotagents",
+    "--ref",
+    sha,
+    "--bot",
+    "second",
+    "--json",
+    "--verify-native",
+    "--expect",
+    release.revision,
+  ]
+  const env = { ...process.env, PATH: `${join(root, "fixture-bin")}:${dirname(process.execPath)}:${process.env.PATH}` }
+  const interrupted = Bun.spawnSync(args, { cwd: root, env })
+  expect(interrupted.exitCode).toBe(0)
+  expect(JSON.parse(interrupted.stdout.toString()).revision).toBe(release.revision)
+  const broken = Bun.spawnSync(args, { cwd: root, env: { ...env, FIXTURE_INTERRUPT_ALWAYS: "1" } })
+  expect(broken.exitCode).toBe(1)
+  expect(broken.stderr.toString()).toContain("Git blob contents do not match the object ID: skills/common/SKILL.md")
 })
 
 test("detects missing, added, and unclassified skills or dependencies", () => {

@@ -62,7 +62,17 @@ function blob(root: string, entry: GitEntry) {
   if (entry.mode !== "100644" && entry.mode !== "100755") {
     throw new Error(`Expected a regular Git file: ${entry.path}`)
   }
-  return git(root, "cat-file", "blob", entry.oid)
+  return readGitBlob(root, entry)
+}
+
+function readGitBlob(root: string, { oid, path }: GitEntry) {
+  // A successful Git subprocess can still return incomplete output.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const data = git(root, "cat-file", "blob", oid)
+    const actual = createHash("sha1").update(`blob ${data.length}\0`).update(data).digest("hex")
+    if (actual === oid) return data
+  }
+  throw new Error(`Git blob contents do not match the object ID: ${path}`)
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -223,8 +233,9 @@ export function verifyNativeTree(root: string, release: Release) {
   }
   const tracked = entries(root, release.sha, ...Object.values(discoveryPaths))
   if (tracked.length !== expected.size) throw new Error("Incomplete or unexpected tracked native skill links")
-  for (const { path, mode, oid } of tracked) {
-    if (mode !== "120000" || expected.get(path) !== git(root, "cat-file", "blob", oid).toString()) {
+  for (const entry of tracked) {
+    const { path, mode } = entry
+    if (mode !== "120000" || expected.get(path) !== readGitBlob(root, entry).toString()) {
       throw new Error(`Invalid tracked native skill destination: ${path}`)
     }
   }
