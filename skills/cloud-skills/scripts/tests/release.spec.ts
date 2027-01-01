@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { install, loadRelease } from "../release.ts"
@@ -83,6 +83,15 @@ test("only the selected Bot receives its assets and Claude has its own path", ()
   expect(install(root, other)).toBe("installed")
   expect(readFileSync(join(root, ".claude/skills/common/references/data.md"), "utf8")).toBe("first release")
   expect(() => readFileSync(join(root, ".claude/skills/private/SKILL.md"))).toThrow()
+})
+
+test("a current resolver can roll back to the first public probe layout", () => {
+  const current = loadRelease(root, commit(), "codex", "first")
+  renameSync(join(root, "skills/cloud-skills/cloud-skill-probe"), join(root, "skills/cloud-skills/probe"))
+  const previous = loadRelease(root, commit(), "codex", "first")
+  expect(previous.revision.split(".")[1]).toBe(current.revision.split(".")[1])
+  expect(install(root, previous)).toBe("installed")
+  expect(readFileSync(join(root, ".agents/skills/cloud-skill-probe/references/result.md"), "utf8")).toBe("probe")
 })
 
 test("detects missing, added, and unclassified skills or dependencies", () => {

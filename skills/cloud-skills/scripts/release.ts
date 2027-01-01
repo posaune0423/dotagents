@@ -19,9 +19,10 @@ export const discoveryPaths = { codex: ".agents/skills", claude: ".claude/skills
 export type Provider = keyof typeof discoveryPaths
 
 const catalogPath = "skills/cloud-skills/catalog.json"
-const probePath = "skills/cloud-skills/cloud-skill-probe"
 const filePattern = /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 const probeName = "cloud-skill-probe"
+const probePath = `skills/cloud-skills/${probeName}`
+const originalProbePath = "skills/cloud-skills/probe"
 const reasons = ["dependency", "orca", "mac", "account", "side-effect", "personal", "operator"] as const
 type Reason = (typeof reasons)[number]
 type Available = { files: string[]; requires?: string[]; tools?: string[] }
@@ -179,6 +180,10 @@ export function loadRelease(root: string, sha: string, provider: Provider, bot: 
   const scoped = botOffers.get(bot) ?? []
   for (const name of scoped) selected.set(name, botOnly.get(name) as Available)
   selected.set(probeName, { files: ["SKILL.md", "references/result.md"] })
+  const probeSources = [probePath, originalProbePath].filter(source =>
+    paths.some(entry => entry.path === `${source}/SKILL.md`),
+  )
+  if (probeSources.length !== 1) throw new Error("Expected one cloud-skill-probe source in the public release")
   const skills = [...selected.keys()].sort()
   const tools = new Set<string>()
   const files = skills.flatMap(name => {
@@ -187,7 +192,8 @@ export function loadRelease(root: string, sha: string, provider: Provider, bot: 
       if (!selected.has(requirement)) throw new Error(`Missing skill dependency for ${name}: ${requirement}`)
     }
     for (const tool of definition.tools ?? []) tools.add(tool)
-    const source = name === probeName ? probePath : scoped.includes(name) ? `bots/skills/${name}` : `skills/${name}`
+    const source =
+      name === probeName ? probeSources[0] : scoped.includes(name) ? `bots/skills/${name}` : `skills/${name}`
     return readPackage(root, source, name, definition, paths)
   })
   assertReferences(files)
