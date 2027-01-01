@@ -3,7 +3,17 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
-import { discoveryPaths, git, install, loadRelease, repository, shaPattern, slug, type Provider } from "./release.ts"
+import {
+  discoveryPaths,
+  git,
+  install,
+  loadRelease,
+  repository,
+  shaPattern,
+  slug,
+  verifyNative,
+  type Provider,
+} from "./release.ts"
 
 const remote = `https://github.com/${repository}.git`
 const refPattern = /^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/
@@ -22,18 +32,19 @@ function publicGit(root: string, ...args: string[]) {
   }).trim()
 }
 
-function resolvePublicRef(root: string, ref: string) {
-  const list = publicGit(root, "ls-remote", "--branches", "--tags", remote)
+export function selectPublicCommit(list: string, ref: string) {
   const rows = list.split("\n").map(row => row.split("\t"))
-  if (shaPattern.test(ref) && rows.some(([sha]) => ref === sha)) return ref
-  const candidates = rows.filter(
+  const matchSha = shaPattern.test(ref)
+  const byName = rows.filter(
     ([, name]) => name && (name === ref || name === `refs/heads/${ref}` || name === `refs/tags/${ref}`),
   )
-  if (candidates.length !== 1) throw new Error("The requested ref must identify a single advertised public GitHub ref")
-  const [oid, canonical] = candidates[0]
-  const peeled = rows.find(([, name]) => name === `${canonical}^{}`)?.[0] ?? oid
-  if (!shaPattern.test(peeled)) throw new Error("GitHub did not return a valid Git commit")
-  return peeled
+  const peel = ([oid, name]: string[]) => rows.find(([, candidate]) => candidate === `${name}^{}`)?.[0] ?? oid
+  const candidates = matchSha ? rows.filter(([oid]) => oid === ref) : byName.length === 1 ? byName : []
+  const commits = [...new Set(candidates.map(peel))]
+  if (commits.length !== 1 || !shaPattern.test(commits[0])) {
+    throw new Error("The requested ref must identify a single advertised public GitHub commit")
+  }
+  return commits[0]
 }
 
 const options = {
@@ -43,6 +54,7 @@ const options = {
   bot: { type: "string" },
   json: { type: "boolean" },
   install: { type: "boolean" },
+  "verify-native": { type: "boolean" },
   expect: { type: "string" },
 } as const
 
@@ -58,20 +70,21 @@ function main() {
     bot.length > 100 ||
     !slug.test(bot) ||
     !values.json ||
-    Boolean(values.install) !== Boolean(values.expect)
+    (Boolean(values.install) || Boolean(values["verify-native"])) !== Boolean(values.expect) ||
+    (values.install && values["verify-native"])
   ) {
     throw new Error(
-      `Usage: bun skills/cloud-skills/resolve.ts --provider codex|claude --repo ${repository} --ref REF --bot SLUG --json [--install --expect REVISION]`,
+      `Usage: bun skills/cloud-skills/resolve.ts --provider codex|claude --repo ${repository} --ref REF --bot SLUG --json [--install|--verify-native --expect REVISION]`,
     )
   }
-  if (values.install) {
-    if (!shaPattern.test(ref)) throw new Error("Install requires an immutable Git commit SHA")
-    installAtCheckout(provider, ref, bot, values.expect!)
+  if (values.install || values["verify-native"]) {
+    if (!shaPattern.test(ref)) throw new Error("Checkout verification requires an immutable Git commit SHA")
+    checkCheckout(provider, ref, bot, values.expect!, Boolean(values["verify-native"]))
     return
   }
   const scratch = mkdtempSync(join(tmpdir(), "cloud-skills-source-"))
   try {
-    const sha = resolvePublicRef(scratch, ref)
+    const sha = selectPublicCommit(publicGit(scratch, "ls-remote", "--branches", "--tags", remote), ref)
     const source = findSource(scratch, sha)
     const release = loadRelease(source, sha, provider, bot)
     const { revision, skills } = release
@@ -105,7 +118,7 @@ function findSource(scratch: string, sha: string) {
   }
 }
 
-function installAtCheckout(provider: Provider, sha: string, bot: string, expected: string) {
+function checkCheckout(provider: Provider, sha: string, bot: string, expected: string, nativeOnly: boolean) {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel").toString().trim()
   if (git(root, "rev-parse", "HEAD").toString().trim() !== sha)
     throw new Error("Checkout SHA does not match the release")
@@ -113,6 +126,11 @@ function installAtCheckout(provider: Provider, sha: string, bot: string, expecte
   if (release.revision !== expected) throw new Error("Release content does not match the expected revision")
   const missing = release.tools.filter(tool => !Bun.which(tool))
   if (missing.length) throw new Error(`Required CLI tools missing: ${missing.join(", ")}`)
+  if (nativeOnly) {
+    verifyNative(root, release)
+    console.log(JSON.stringify({ revision: release.revision, skills: release.skills, status: "native-ready" }))
+    return
+  }
   const status = install(root, release)
   console.log(JSON.stringify({ revision: release.revision, skills: release.skills, status }))
 }

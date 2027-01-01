@@ -6,6 +6,8 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -35,6 +37,7 @@ type Release = {
   skills: string[]
   files: File[]
   tools: string[]
+  sources: Map<string, string>
 }
 type GitEntry = { mode: string; oid: string; path: string }
 
@@ -139,8 +142,9 @@ function assertReferences(files: File[]) {
   for (const { path, data } of files.filter(file => file.path.endsWith(".md"))) {
     for (const [, target] of data.toString().matchAll(/\]\(([^\s)#]+)(?:#[^\s)]*)?\)/g)) {
       if (!/^(?:\.\.?\/|references\/|scripts\/|assets\/)/.test(target)) continue
-      const resolved = posix.normalize(posix.join(posix.dirname(path), target))
-      if (!supplied.has(resolved) && !files.some(file => file.path.startsWith(`${resolved}/`))) {
+      const resolved = posix.join(posix.dirname(path), target).replace(/\/$/, "")
+      const isFile = !target.endsWith("/") && supplied.has(resolved)
+      if (!isFile && !files.some(file => file.path.startsWith(`${resolved}/`))) {
         throw new Error(`Missing skill reference from ${path}: ${target}`)
       }
     }
@@ -154,6 +158,9 @@ function fingerprint(files: File[]) {
 
 export function loadRelease(root: string, sha: string, provider: Provider, bot: string): Release {
   if (!shaPattern.test(sha) || !slug.test(bot)) throw new Error("Expected a Git commit SHA and Bot slug")
+  if (git(root, "rev-parse", "--verify", `${sha}^{commit}`).toString().trim() !== sha) {
+    throw new Error("Expected a Git commit SHA, not a tag object")
+  }
   const paths = entries(root, sha, "skills", "bots/skills")
   const catalogEntry = paths.find(entry => entry.path === catalogPath)
   if (!catalogEntry) throw new Error("Cloud skill catalog missing from Git commit")
@@ -179,13 +186,18 @@ export function loadRelease(root: string, sha: string, provider: Provider, bot: 
   }
   const scoped = botOffers.get(bot) ?? []
   for (const name of scoped) selected.set(name, botOnly.get(name) as Available)
-  selected.set(probeName, { files: ["SKILL.md", "references/result.md"] })
   const probeSources = [probePath, originalProbePath].filter(source =>
     paths.some(entry => entry.path === `${source}/SKILL.md`),
   )
   if (probeSources.length !== 1) throw new Error("Expected one cloud-skill-probe source in the public release")
+  const probeFiles = ["SKILL.md", "references/result.md"]
+  if (paths.some(entry => entry.path === `${probeSources[0]}/agents/openai.yaml`)) {
+    probeFiles.push("agents/openai.yaml")
+  }
+  selected.set(probeName, { files: probeFiles })
   const skills = [...selected.keys()].sort()
   const tools = new Set<string>()
+  const sources = new Map<string, string>()
   const files = skills.flatMap(name => {
     const definition = selected.get(name)!
     for (const requirement of definition.requires ?? []) {
@@ -194,11 +206,58 @@ export function loadRelease(root: string, sha: string, provider: Provider, bot: 
     for (const tool of definition.tools ?? []) tools.add(tool)
     const source =
       name === probeName ? probeSources[0] : scoped.includes(name) ? `bots/skills/${name}` : `skills/${name}`
+    sources.set(name, source)
     return readPackage(root, source, name, definition, paths)
   })
   assertReferences(files)
   files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-  return { sha, provider, skills, revision: `${sha}.${fingerprint(files)}`, files, tools: [...tools].sort() }
+  return { sha, provider, skills, revision: `${sha}.${fingerprint(files)}`, files, tools: [...tools].sort(), sources }
+}
+
+export function verifyNativeTree(root: string, release: Release) {
+  const expected = new Map<string, string>()
+  for (const directory of Object.values(discoveryPaths)) {
+    for (const [name, source] of release.sources) {
+      expected.set(`${directory}/${name}`, posix.relative(directory, source))
+    }
+  }
+  const tracked = entries(root, release.sha, ...Object.values(discoveryPaths))
+  if (tracked.length !== expected.size) throw new Error("Incomplete or unexpected tracked native skill links")
+  for (const { path, mode, oid } of tracked) {
+    if (mode !== "120000" || expected.get(path) !== git(root, "cat-file", "blob", oid).toString()) {
+      throw new Error(`Invalid tracked native skill destination: ${path}`)
+    }
+  }
+  return expected
+}
+
+export function verifyNative(root: string, release: Release) {
+  const targets = verifyNativeTree(root, release)
+  for (const directory of Object.values(discoveryPaths)) {
+    for (const part of [dirname(directory), directory]) {
+      if (!lstatSync(join(root, part), { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error(`Invalid native skill directory: ${part}`)
+      }
+    }
+    const actual = readdirSync(join(root, directory)).sort()
+    if (actual.join("\0") !== release.skills.join("\0")) {
+      throw new Error(`Unexpected native skill entries: ${directory}`)
+    }
+  }
+  for (const [path, target] of targets) {
+    const link = join(root, path)
+    if (!lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() || readlinkSync(link) !== target) {
+      throw new Error(`Invalid native skill destination: ${path}`)
+    }
+  }
+  const canonicalRoot = realpathSync(root)
+  for (const { path, data } of release.files) {
+    const [name, ...relative] = path.split("/")
+    const source = join(canonicalRoot, release.sources.get(name)!, ...relative)
+    if (realpathSync(source) !== source || !lstatSync(source).isFile() || !readFileSync(source).equals(data)) {
+      throw new Error(`Native skill content mismatch: ${path}`)
+    }
+  }
 }
 
 function checkInstalled(directory: string, files: File[], digest: string) {
@@ -228,6 +287,10 @@ function checkInstalled(directory: string, files: File[], digest: string) {
 }
 
 export function install(root: string, release: Release) {
+  if (entries(root, release.sha, ...Object.values(discoveryPaths)).length > 0) {
+    verifyNative(root, release)
+    return "already-current"
+  }
   const destination = join(root, discoveryPaths[release.provider])
   const parent = dirname(destination)
   const parentInfo = lstatSync(parent, { throwIfNoEntry: false })

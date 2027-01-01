@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { install, loadRelease } from "../release.ts"
+import { install, loadRelease, verifyNative, verifyNativeTree } from "../release.ts"
+import { selectPublicCommit } from "../resolve.ts"
 
 let root: string
 const cli = join(import.meta.dir, "../../resolve.ts")
@@ -22,8 +23,8 @@ function skill(path: string, name: string, body = "") {
   put(`${path}/SKILL.md`, `---\nname: ${name}\ndescription: A fixture.\n---\n${body}\n`)
 }
 
-function commit() {
-  git("add", "--", "skills", "bots")
+function commit(...extraPaths: string[]) {
+  git("add", "--", "skills", "bots", ...extraPaths)
   git("commit", "-qm", "Test fixture")
   return git("rev-parse", "HEAD")
 }
@@ -109,6 +110,27 @@ test("detects missing, added, and unclassified skills or dependencies", () => {
   expect(() => loadRelease(root, commit(), "codex", "first")).toThrow(/common/)
 })
 
+test("a directory reference can end with a slash", () => {
+  skill("skills/common", "common", "[Reference directory](./references/)")
+  expect(loadRelease(root, commit(), "codex", "second").skills).toContain("common")
+  skill("skills/common", "common", "[Missing directory](./references/missing/)")
+  expect(() => loadRelease(root, commit(), "codex", "second")).toThrow(/Missing skill reference/)
+})
+
+test("public tag names and advertised tag object SHAs resolve to the checkout commit", () => {
+  const actual = commit()
+  git("tag", "-am", "Release", "release")
+  const tag = git("rev-parse", "refs/tags/release")
+  const refs = git("ls-remote", "--tags", root)
+  expect(tag).not.toBe(actual)
+  for (const ref of ["release", "refs/tags/release", tag, actual]) {
+    const resolved = selectPublicCommit(refs, ref)
+    expect(resolved).toBe(actual)
+    expect(loadRelease(root, resolved, "codex", "second").revision).toStartWith(`${actual}.`)
+  }
+  expect(() => loadRelease(root, tag, "codex", "second")).toThrow(/commit SHA/)
+})
+
 test("requires a matching checkout and release before creating provider files", () => {
   const sha = commit()
   const release = loadRelease(root, sha, "claude", "second")
@@ -161,4 +183,45 @@ test("detects damaged output and protects existing provider content and symlinks
   install(root, offer)
   put(".agents/skills/common/references/data.md", "tampered")
   expect(() => install(root, offer)).toThrow(/mismatch/)
+})
+
+function linkNativeFixtures() {
+  for (const provider of [".agents", ".claude"]) {
+    mkdirSync(join(root, provider, "skills"), { recursive: true })
+    symlinkSync("../../skills/common", join(root, provider, "skills/common"))
+    symlinkSync("../../skills/cloud-skills/cloud-skill-probe", join(root, provider, "skills/cloud-skill-probe"))
+  }
+}
+
+test("both tracked native skill folders share one release and installation leaves Git clean", () => {
+  linkNativeFixtures()
+  const offer = loadRelease(root, commit(".agents", ".claude"), "claude", "second")
+  verifyNative(root, offer)
+  expect(install(root, offer)).toBe("already-current")
+  expect(git("status", "--porcelain", "--untracked-files=all")).toBe("")
+  expect(readFileSync(join(root, ".claude/skills/common/references/data.md"), "utf8")).toBe("first release")
+})
+
+test("rejects an untracked link, provider drift, or a dirty shared source", () => {
+  const sha = commit()
+  linkNativeFixtures()
+  expect(() => verifyNative(root, loadRelease(root, sha, "codex", "second"))).toThrow(/tracked/)
+  const good = commit(".agents", ".claude")
+  const path = join(root, ".agents/skills/common")
+  rmSync(path)
+  symlinkSync("../../bots/skills/private", path)
+  expect(() => verifyNative(root, loadRelease(root, good, "claude", "second"))).toThrow(/destination/)
+  expect(() => verifyNative(root, loadRelease(root, commit(".agents", ".claude"), "claude", "second"))).toThrow(
+    /destination/,
+  )
+  git("reset", "--hard", good)
+  put("skills/common/references/data.md", "local change")
+  expect(() => verifyNative(root, loadRelease(root, good, "claude", "second"))).toThrow(/content/)
+})
+
+test("the repository tracks both project layouts for the public release", () => {
+  const repo = join(import.meta.dir, "../../../..")
+  const sha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+  const release = loadRelease(repo, sha, "codex", "public")
+  expect(verifyNativeTree(repo, release).size).toBe(release.skills.length * 2)
 })

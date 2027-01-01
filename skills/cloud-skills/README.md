@@ -1,6 +1,6 @@
 # Cloudスキルの配布と検証
 
-MacのBotは起動ごとに公開GitHubのrefを解決します。Cloudでは取得済みの同じdotagentsコミットから、確認済みのスキルと同梱ファイルだけをプロジェクトのスキル検出先に配置できます。前のタスクのファイルやBotホームは参照しません。
+MacのBotは起動ごとに公開GitHubのrefを解決します。公開7件は取得したdotagentsコミットのプロジェクトスキルとして提供します。CodexとClaudeは追跡済みの相対リンクから同じ正本を読みます。
 
 ## 起動前
 
@@ -10,22 +10,22 @@ bun skills/cloud-skills/resolve.ts --provider codex --repo posaune0423/dotagents
 
 `--provider claude`も同じ形式です。結果は`{revision, skills, instructions}`で、`revision`は`<Git SHA>.<配布ファイル一覧と内容のSHA-256>`です。`skills`は配布候補名で、実サービスによる認識は別途確認します。開始する環境、アカウント、refは呼び出し元が確認し、接続先や取得方法を切り替えません。
 
-公開GitHubから参照できるブランチかタグを毎回照会し、取得するコミットを固定します。SHA指定時もそのSHAを公開しているrefが必要です。GitHubに接続できない、refが曖昧、配布資産や依存が欠落している場合は終了コードが非0になります。公開コミットがローカルにあればGitのオブジェクトを再利用します。無ければ認証ヘルパーやMacのGit設定を使わずにdotagentsのコミットを取得し、一時bare repoを削除します。
+公開GitHubから参照できるブランチかタグを毎回照会し、取得するコミットを固定します。SHA指定時もそのSHAを公開しているrefが必要です。注釈タグは、タグ名を指定した場合もタグオブジェクトSHAを指定した場合も、参照先のコミットSHAにそろえます。GitHubに接続できない、refが曖昧、配布資産や依存が欠落している場合は終了コードが非0になります。公開コミットがローカルにあればGitのオブジェクトを再利用します。無ければ認証ヘルパーやMacのGit設定を使わずにdotagentsのコミットを取得し、一時bare repoを削除します。
 
-## Cloudタスクに配置する
+## 最初の検出に間に合わせる
 
-開始前にコマンドを実行できる、許可済みの使い捨てチェックアウトで実行します。必要なCLIはGitとBunです。`BOT_SLUG`は環境側で指定する配布スコープです。全Bot共通分だけなら`public`を使います。
+起動側で期待SHAを固定し、プロバイダーが起動時にそのコミットをチェックアウトする環境を選びます。Codexは`.agents/skills/`、Claudeは`.claude/skills/`から、このリポジトリの正本への相対リンクを検出します。追跡済みリンクがある版では、セットアップやタスク内のファイル生成は不要です。
 
 ```sh
 bun skills/cloud-skills/resolve.ts --provider codex --repo posaune0423/dotagents \
-  --ref "$EXPECTED_SHA" --bot "$BOT_SLUG" --json --install --expect "$EXPECTED_REVISION"
+  --ref "$EXPECTED_SHA" --bot public --json --verify-native --expect "$EXPECTED_REVISION"
 ```
 
-現物のHEADとハッシュが一致し、必要なCLIがある場合にだけ、Codexは`.agents/skills/`、Claudeは`.claude/skills/`へファイルを書きます。再実行時は内容を照合して同じ場合の書き込みを省きます。未管理の既存ディレクトリ、内容の破損、別の配布版があればエラーを返します。配布用ディレクトリは新しいチェックアウトのタスク内で管理し、Gitでステージしないでください。共通の設定、アカウントのスキル一覧、個別repoの既存設定には変更が入りません。
+このコマンドは実際のHEAD、配布ハッシュ、両方の追跡済みリンクと作業ツリー上の内容を読み取り専用で照合します。`native-ready`はファイル配置の確認です。旧版の`--install`は、明示的に配布を再現する使い捨ての検証用チェックアウトで使います。追跡済みリンクがある版で`--install`を使っても既存ファイルは書き換えません。
 
-現在のCodex Cloudの環境は準備済みの状態を再利用し、リポジトリのリフレッシュだけでインストールを再実行しません。Claudeの環境セットアップにもキャッシュがあります。先行配置ができる既存環境でのみ起動時からのネイティブ認識を検証してください。Claudeにはプロジェクトの`SessionStart`から`reloadSkills`を返す公式手段があります。別途許可された環境以外にフックを書き込みません。スキル実行中の版を保持するため、更新・切り戻しは指定SHAをチェックアウトした新規タスクで行います。切り戻し対象版の公開refをGitHub上に保持してください。
+Codex Cloudは準備済みの環境を再利用し、リポジトリの更新時にインストールを再実行しません。Claudeの環境セットアップにもキャッシュがあり、一部のCloudプロジェクトスレッドではスキルを読み込まない場合があります。期待SHAのチェックアウトが最初のスキル検出より後だった場合、その実行で記録できるのは後続ターンの検出です。更新・切り戻しは選択した版から始める別タスクで実施し、戻す版の公開refを保持します。
 
-[Codex Cloudの環境と更新](https://learn.chatgpt.com/docs/environments/cloud-environments) · [Codexのスキル検出パス](https://learn.chatgpt.com/docs/build-skills) · [ClaudeのCloudセットアップ](https://code.claude.com/docs/en/cloud-environments#setup-scripts) · [ClaudeのCloudスキル](https://code.claude.com/docs/en/skills#use-skills-in-cowork-and-cloud-sessions) · [SessionStartの再検出](https://code.claude.com/docs/en/hooks#reload-skills-that-a-hook-installs)
+[Codex Cloudの環境と更新](https://learn.chatgpt.com/docs/environments/cloud-environments) · [Codexのプロジェクトスキル](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [ClaudeのCloud設定の適用範囲](https://code.claude.com/docs/en/cloud-environments#what-carries-over-from-your-setup) · [Claudeのプロジェクトスキルとsymlink](https://code.claude.com/docs/en/skills#choose-where-skills-load)
 
 ## 棚卸し
 
@@ -46,7 +46,13 @@ Bot専用`topic-chat`はBotのローカル状態とOrcaに依存するため、C
 
 1. 起動側で旧版と新版の公開ref、SHA、配布ハッシュを記録します。同じrefへの次回起動で期待SHAが変わり、旧タスクが旧SHAのままか確認します。
 2. Cloud上で`git rev-parse HEAD`が期待SHAと一致することを確認します。一致した場合にだけ、最初のネイティブスキル一覧でプロジェクトの出典と名前を確認します。プロバイダーのUIやホストが一覧を提供しない場合は、認識を未確認と記録します。
-3. 一覧確認後にCodexでは`$cloud-skill-probe`、Claudeでは`/cloud-skill-probe`を明示して、返った値とSHAをローカルの`git show <SHA>:skills/cloud-skills/cloud-skill-probe/references/result.md`と照合します。期待値はCloudへのプロンプトに入れません。CLIを使う代表検証では`diagram-contrast`を合成データに対して実行し、実際の終了コードと出力を記録します。
-4. スキルの静的棚卸し、配置結果、ネイティブ認識、代表実行を、プロバイダーと版ごとに集計します。ローカルのBunテストや任意ファイルの読めた件数はCloudの認識・実行件数に含めません。
+3. モデルから呼び出せる代表例として、既存の合成入力`skills/diagram-contrast/tests/fixtures/pass.drawio`の色コントラスト検証を自然文で頼みます。プロンプトにスキル名、実行コマンド、期待結果を入れず、ツール履歴で`diagram-contrast`の起動とプロジェクト出典を確認します。出力の期待値は終了コード0、テキスト4/4、線1/1です。ファイルの直読やCLIの直接実行は、それぞれ読取・実行の証跡として記録します。
+4. ユーザー明示呼び出し専用の`cloud-skill-probe`は、Codexで`$cloud-skill-probe`、Claudeで`/cloud-skill-probe`をユーザー入力できる場合に検証します。モデルの自動呼び出しの確認には使いません。期待値は承認SHAのGitオブジェクトを手元で読み、新旧レイアウトを区別します。Cloudへのプロンプトには期待値を含めません。
+5. スキルの静的棚卸し、配置結果、ネイティブ認識、ネイティブ呼び出し、代表実行を、プロバイダーと版ごとに集計します。
+
+```sh
+git show "${EXPECTED_SHA}:skills/cloud-skills/cloud-skill-probe/references/result.md" 2>/dev/null ||
+  git show "${EXPECTED_SHA}:skills/cloud-skills/probe/references/result.md"
+```
 
 差分と更新は`bash skills/cloud-skills/tests/cloud-skills.test.sh`で確認できます。
