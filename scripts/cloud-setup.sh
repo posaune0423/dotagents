@@ -61,9 +61,14 @@ hook_command="bash \"${REPO_ROOT}/scripts/cloud-setup.sh\" --refresh"
 [[ -s "${settings}" ]] || printf '%s\n' '{}' >"${settings}"
 tmp="$(mktemp)"
 jq --arg cmd "${hook_command}" '
-	def refresh: (.command // "") | test("cloud-setup\\.sh\"? --refresh$");
+	def managed_refresh: .type == "command" and .command == $cmd;
 	.hooks.SessionStart = (
-		[(.hooks.SessionStart // [])[] | select(any(.hooks[]?; refresh) | not)]
+		(.hooks.SessionStart // [] | map(
+			if any(.hooks[]?; managed_refresh) then
+				.hooks |= map(select(managed_refresh | not))
+				| select(.hooks | length > 0)
+			else . end
+		))
 		+ [{hooks: [{type: "command", command: $cmd, timeout: 60}]}]
 	)
 ' "${settings}" >"${tmp}"
