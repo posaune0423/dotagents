@@ -404,6 +404,45 @@ test("Claude does not verify work reported for a different SHA in rendered JSON"
   }
 })
 
+test("Claude collects a split result with a title-only sidebar after the live response completes", async () => {
+  const f = await fixture("claude", { wrongTurn: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    const receipt = await f.receipt("sent")
+    for (const state of [
+      "no-composer",
+      "no-voice",
+      "no-action",
+      "no-done-marker",
+      "other-turn-action",
+      "earlier-tool-action",
+      "approval",
+      "modal",
+      "stop",
+      "streaming",
+      "other-key",
+      "multiple",
+      "old-request",
+      "wrong-url",
+      "running-sidebar",
+    ]) {
+      f.renderClaudeResult("compact-" + state)
+      expect((await f.collect()).stderr).toContain("No unambiguous completed response")
+    }
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify"])
+    f.renderClaudeResult("compact-complete")
+    const collected = await f.collect()
+    expect({ code: collected.code, stderr: collected.stderr }).toEqual({ code: 0, stderr: "" })
+    const result = await f.result("sent")
+    expect(result.remote).toEqual(receipt.remote)
+    expect(object(result.outcome).status).toBe("succeeded")
+    expect((await f.collect()).code).toBe(0)
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
+  } finally {
+    f.cleanup()
+  }
+})
+
 test("cancelling an accepted Codex turn reports an unconfirmed remote stop", async () => {
   const f = await fixture("codex", { hold: true })
   try {

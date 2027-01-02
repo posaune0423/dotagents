@@ -12,14 +12,76 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
   const active = [...document.querySelectorAll<HTMLAnchorElement>('a[aria-current="page"]')].filter(
     link => link.href === url && visible(link),
   )
-  if (active.length !== 1 || !/(?:入力待ち|Waiting for input)$/i.test(active[0].innerText.trim())) return null
+  if (active.length !== 1) return null
+  const sidebar = active[0].innerText.trim()
+  const waiting = /(?:入力待ち|Waiting for input)$/i.test(sidebar)
+  if (!waiting && !/(?:…|\.{3})$/.test(sidebar)) return null
 
   const userMessages = [...document.querySelectorAll<HTMLElement>('[data-testid="user-message"]')].filter(visible)
   const requests = userMessages.filter(message => message.innerText.includes(resultKey))
   if (requests.length !== 1 || requests[0] !== userMessages.at(-1)) return null
+  const follows = (node: HTMLElement, before: HTMLElement) =>
+    (before.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+  const afterRequest = (node: HTMLElement) => visible(node) && follows(node, requests[0])
   const blocks = [...document.querySelectorAll<HTMLElement>('[data-testid="assistant-message"] :is(p, pre)')].filter(
-    block => visible(block) && (requests[0].compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    afterRequest,
   )
+
+  const hasCompletedTurn = (block: HTMLElement) => {
+    const turn = (node: HTMLElement | undefined) => node?.closest("[data-turn-key]")
+    const key = turn(block)?.getAttribute("data-turn-key")
+    const messages = [...document.querySelectorAll<HTMLElement>('[data-testid="assistant-message"]')].filter(
+      afterRequest,
+    )
+    if (!key || turn(messages.at(-1))?.getAttribute("data-turn-key") !== key) return false
+    const turnMessages = messages.filter(message => turn(message)?.getAttribute("data-turn-key") === key)
+    const pending = (node: HTMLElement) => node.closest('[data-is-streaming="true"], [aria-busy="true"]')
+    if (
+      !turnMessages.some(message => message.getAttribute("data-is-streaming") === "false") ||
+      pending(block) ||
+      messages.some(pending)
+    )
+      return false
+
+    const accessibleLabel = (button: HTMLButtonElement) =>
+      (button.getAttribute("aria-label") || button.getAttribute("title") || button.innerText).trim()
+    const available = (node: HTMLElement) =>
+      !node.closest(':disabled, [aria-disabled="true"], [aria-busy="true"], [inert]')
+    const controls = [...document.querySelectorAll<HTMLButtonElement>("button")].filter(visible)
+    if (
+      [...document.querySelectorAll<HTMLElement>('[role="alertdialog"], [aria-modal="true"]')].some(visible) ||
+      controls.some(button =>
+        /^(?:stop(?: generation| response| task)?|allow(?: once| always)?|always allow|approve|停止|応答を停止|許可|今回のみ許可|常に許可|承認)$/i.test(
+          accessibleLabel(button),
+        ),
+      )
+    )
+      return false
+
+    const inMessage = (node: HTMLElement) =>
+      node.closest('[data-testid="assistant-message"], [data-testid="user-message"]')
+    const editor = [...document.querySelectorAll<HTMLElement>('[contenteditable="true"]')].filter(
+      node => visible(node) && available(node) && !inMessage(node) && !node.closest('[aria-readonly="true"]'),
+    )
+    const voiceInput = controls.some(
+      button =>
+        available(button) &&
+        !inMessage(button) &&
+        /^(?:voice input|dictate|start dictation|音声入力(?:を開始)?)$/i.test(accessibleLabel(button)),
+    )
+    const visibleTurnParts = new Set(turnMessages.map(turn))
+    const responseAction = controls.some(
+      button =>
+        available(button) &&
+        visibleTurnParts.has(turn(button)) &&
+        follows(button, block) &&
+        !button.closest("p, pre") &&
+        /^(?:copy(?: response)?|good response|bad response|コピー|応答をコピー|回答をコピー)$/i.test(
+          accessibleLabel(button),
+        ),
+    )
+    return editor.length === 1 && voiceInput && responseAction
+  }
   const parseEnvelope = (raw: string) => {
     const keys = new Set(["repo", "commit", "taskStatus", "resultKey", "result"])
     const answer: Record<string, string> = {}
@@ -57,7 +119,7 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
       (answer.resultKey === resultKey ||
         (adopted && answer.resultKey === undefined && answer.result?.startsWith(`${resultKey}:`)))
     ) {
-      answers.push(answer)
+      answers.push({ answer, block })
     } else if (!answer) {
       const parts =
         adopted &&
@@ -65,10 +127,11 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
           /^\{\s*“repo”\s*:\s*“([^”]+)”\s*,\s*“commit”\s*:\s*“([a-f0-9]{40})”\s*,\s*“result”\s*:\s*“([\s\S]+)”\s*\}$/,
         )
       if (!parts || !parts[3].startsWith(`${resultKey}:`)) return null
-      answers.push({ repo: parts[1], commit: parts[2], result: parts[3] })
+      answers.push({ answer: { repo: parts[1], commit: parts[2], result: parts[3] }, block })
     }
   }
-  return answers.length === 1 ? { url, state: "completed", answer: { ...answers[0], resultKey } } : null
+  if (answers.length !== 1 || (!waiting && !hasCompletedTurn(answers[0].block))) return null
+  return { url, state: "completed", answer: { ...answers[0].answer, resultKey } }
 }
 
 export async function readClaudeBrowser(pin: BrowserPin, remote: Remote, resultKey: string, adopted: boolean) {
