@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -10,9 +11,11 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { dirname, join, posix } from "node:path"
+import { homedir } from "node:os"
+import { basename, dirname, join, posix } from "node:path"
 
 export const repository = "posaune0423/dotagents"
 export const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -335,9 +338,7 @@ export function install(root: string, release: Release) {
   }
   const destination = join(root, discoveryPaths[release.provider])
   const parent = dirname(destination)
-  const parentInfo = lstatSync(parent, { throwIfNoEntry: false })
-  if (parentInfo && !parentInfo.isDirectory()) throw new Error("Provider settings path is a symlink or not a directory")
-  if (!parentInfo) mkdirSync(parent)
+  ensureProviderDirectory(parent)
   const digest = release.revision.split(".")[1]
   const existing = lstatSync(destination, { throwIfNoEntry: false })
   if (existing) {
@@ -347,16 +348,82 @@ export function install(root: string, release: Release) {
   }
   const staged = mkdtempSync(join(parent, ".cloud-skills-"))
   try {
-    for (const { path, data } of release.files) {
-      const target = join(staged, path)
-      mkdirSync(dirname(target), { recursive: true })
-      writeFileSync(target, data, { flag: "wx" })
-    }
-    writeFileSync(join(staged, ".cloud-skills"), `${digest}\n`)
-    checkInstalled(staged, release.files, digest)
+    populateSnapshot(staged, release.files, digest)
     renameSync(staged, destination)
   } finally {
     rmSync(staged, { recursive: true, force: true })
+  }
+  return "installed"
+}
+
+function ensureProviderDirectory(directory: string) {
+  const info = lstatSync(directory, { throwIfNoEntry: false })
+  if (info && !info.isDirectory()) throw new Error("Provider settings path is a symlink or not a directory")
+  if (!info) mkdirSync(directory)
+}
+
+function populateSnapshot(directory: string, files: File[], digest: string) {
+  for (const { path, data } of files) {
+    const target = join(directory, path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, data, { flag: "wx" })
+  }
+  writeFileSync(join(directory, ".cloud-skills"), `${digest}\n`)
+  checkInstalled(directory, files, digest)
+}
+
+export function installWorkspace(root: string, workspaceRoot: string, release: Release) {
+  const workspace = realpathSync(workspaceRoot)
+  const canonicalRoot = realpathSync(root)
+  if (canonicalRoot !== join(workspace, "dotagents") || workspace === realpathSync(homedir())) {
+    throw new Error("Expected a dedicated workspace with dotagents as its direct child")
+  }
+  for (let ancestor = workspace; ; ancestor = dirname(ancestor)) {
+    if (lstatSync(join(ancestor, ".git"), { throwIfNoEntry: false })) {
+      throw new Error("Expected a dedicated workspace outside any Git checkout")
+    }
+    if (ancestor === dirname(ancestor)) break
+  }
+  if (
+    readdirSync(workspace, { withFileTypes: true }).some(
+      entry => entry.name !== "dotagents" && entry.name !== ".agents" && !entry.isFile(),
+    )
+  ) {
+    throw new Error("Expected a dedicated workspace containing only the dotagents checkout")
+  }
+  if (release.provider !== "codex" || [...release.sources.values()].some(source => source.startsWith("bots/"))) {
+    throw new Error("Workspace installation is limited to public Codex skills")
+  }
+
+  const destination = join(workspace, discoveryPaths.codex)
+  const parent = dirname(destination)
+  ensureProviderDirectory(parent)
+  if (lstatSync(join(parent, ".git"), { throwIfNoEntry: false })) {
+    throw new Error("Expected a dedicated workspace without a Git checkout in .agents")
+  }
+  const digest = release.revision.split(".")[1]
+  const existing = lstatSync(destination, { throwIfNoEntry: false })
+  if (existing) {
+    const target = existing.isSymbolicLink() ? readlinkSync(destination) : ""
+    const snapshot = join(parent, target)
+    if (
+      !/^\.cloud-skills-[a-zA-Z0-9]{6}$/.test(target) ||
+      !lstatSync(snapshot, { throwIfNoEntry: false })?.isDirectory()
+    ) {
+      throw new Error("The existing workspace skills path is not managed by cloud-skills")
+    }
+    checkInstalled(snapshot, release.files, digest)
+    return "already-current"
+  }
+
+  const snapshot = mkdtempSync(join(parent, ".cloud-skills-"))
+  try {
+    populateSnapshot(snapshot, release.files, digest)
+    chmodSync(snapshot, 0o755)
+    symlinkSync(basename(snapshot), destination)
+  } catch (error) {
+    rmSync(snapshot, { recursive: true, force: true })
+    throw error
   }
   return "installed"
 }

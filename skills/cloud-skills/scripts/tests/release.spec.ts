@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -16,6 +17,7 @@ import { install, loadRelease, verifyNative, verifyNativeTree } from "../release
 import { selectPublicCommit } from "../resolve.ts"
 
 let root: string
+let workspace: string
 const cli = join(import.meta.dir, "../../resolve.ts")
 
 function git(...args: string[]) {
@@ -39,7 +41,9 @@ function commit(...extraPaths: string[]) {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "cloud-skills-test-"))
+  workspace = mkdtempSync(join(tmpdir(), "cloud-skills-test-"))
+  root = join(workspace, "dotagents")
+  mkdirSync(root)
   git("init", "-q")
   git("config", "user.email", "fixture@example.invalid")
   git("config", "user.name", "Fixture")
@@ -59,7 +63,7 @@ beforeEach(() => {
   put("skills/common/references/data.md", "first release")
 })
 
-afterEach(() => rmSync(root, { recursive: true, force: true }))
+afterEach(() => rmSync(workspace, { recursive: true, force: true }))
 
 test("versions come from Git, preserve old runs and skip unchanged content", () => {
   const first = commit()
@@ -253,6 +257,106 @@ function linkNativeFixtures() {
     symlinkSync("../../skills/cloud-skills/cloud-skill-probe", join(root, provider, "skills/cloud-skill-probe"))
   }
 }
+
+function installWorkspace(sha: string, revision: string, provider = "codex", bot = "public") {
+  return Bun.spawnSync(
+    [
+      process.execPath,
+      cli,
+      "--provider",
+      provider,
+      "--repo",
+      "posaune0423/dotagents",
+      "--ref",
+      sha,
+      "--bot",
+      bot,
+      "--json",
+      "--install",
+      "--workspace-root",
+      workspace,
+      "--expect",
+      revision,
+    ],
+    { cwd: root },
+  )
+}
+
+test("publishes a pinned public snapshot from the workspace root for Codex", () => {
+  linkNativeFixtures()
+  const first = commit(".agents", ".claude")
+  const initial = loadRelease(root, first, "codex", "public")
+  const destination = join(workspace, ".agents/skills")
+  const file = join(destination, "common/references/data.md")
+  expect(installWorkspace(first, `${first}.${"0".repeat(64)}`).stderr.toString()).toContain("Release content")
+  expect(() => readFileSync(file)).toThrow()
+  const installed = installWorkspace(first, initial.revision)
+  expect(installed.stderr.toString()).toBe("")
+  expect(installed.exitCode).toBe(0)
+  expect(JSON.parse(installed.stdout.toString())).toEqual({
+    revision: initial.revision,
+    skills: initial.skills,
+    status: "installed",
+  })
+  const link = readlinkSync(destination)
+  expect(JSON.parse(installWorkspace(first, initial.revision).stdout.toString()).status).toBe("already-current")
+  expect(readlinkSync(destination)).toBe(link)
+  expect(() => readFileSync(join(destination, "private/SKILL.md"))).toThrow()
+  expect(git("status", "--porcelain", "--untracked-files=all")).toBe("")
+
+  put("skills/common/references/data.md", "second release")
+  const second = commit()
+  const next = loadRelease(root, second, "codex", "public")
+  expect(installWorkspace(first, initial.revision).stderr.toString()).toContain("Checkout SHA")
+  expect(installWorkspace(second, next.revision).stderr.toString()).toContain("different release")
+  expect(readFileSync(file, "utf8")).toBe("first release")
+  rmSync(join(workspace, ".agents"), { recursive: true })
+  expect(installWorkspace(second, next.revision).exitCode).toBe(0)
+  expect(readFileSync(file, "utf8")).toBe("second release")
+  git("checkout", "--detach", first)
+  rmSync(join(workspace, ".agents"), { recursive: true })
+  expect(installWorkspace(first, initial.revision).exitCode).toBe(0)
+  expect(readFileSync(file, "utf8")).toBe("first release")
+  writeFileSync(file, "locally changed copy")
+  expect(installWorkspace(first, initial.revision).stderr.toString()).toContain("content mismatch")
+})
+
+test("workspace setup rejects other repositories, unmanaged paths and Bot-scoped releases", () => {
+  linkNativeFixtures()
+  const sha = commit(".agents", ".claude")
+  const publicRelease = loadRelease(root, sha, "codex", "public")
+  const botRelease = loadRelease(root, sha, "codex", "first")
+  const agents = join(workspace, ".agents")
+  const destination = join(agents, "skills")
+  const otherRepo = join(workspace, "other-repo")
+  expect(installWorkspace(sha, publicRelease.revision, "claude").exitCode).toBe(1)
+  expect(installWorkspace(sha, botRelease.revision, "codex", "first").exitCode).toBe(1)
+  mkdirSync(join(otherRepo, ".git"), { recursive: true })
+  expect(installWorkspace(sha, publicRelease.revision).stderr.toString()).toContain("dedicated workspace")
+  expect(() => readlinkSync(destination)).toThrow()
+  rmSync(otherRepo, { recursive: true })
+
+  mkdirSync(destination, { recursive: true })
+  const keep = join(destination, "keep.md")
+  writeFileSync(keep, "leave in place")
+  expect(installWorkspace(sha, publicRelease.revision).stderr.toString()).toContain("not managed")
+  expect(readFileSync(keep, "utf8")).toBe("leave in place")
+  rmSync(destination, { recursive: true })
+  symlinkSync("../dotagents/.agents/skills", destination)
+  expect(installWorkspace(sha, publicRelease.revision).stderr.toString()).toContain("not managed")
+  expect(readlinkSync(destination)).toBe("../dotagents/.agents/skills")
+})
+
+test("workspace setup will not expose Bot-only skills offered to the public slug", () => {
+  const path = "skills/cloud-skills/catalog.json"
+  const catalog = JSON.parse(readFileSync(join(root, path), "utf8"))
+  catalog.botOffers.public = ["private"]
+  put(path, JSON.stringify(catalog))
+  const sha = commit()
+  const release = loadRelease(root, sha, "codex", "public")
+  expect(installWorkspace(sha, release.revision).stderr.toString()).toContain("public Codex skills")
+  expect(() => readlinkSync(join(workspace, ".agents/skills"))).toThrow()
+})
 
 test("both tracked native skill folders share one release and installation leaves Git clean", () => {
   linkNativeFixtures()
