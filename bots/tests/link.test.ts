@@ -108,6 +108,29 @@ test("leaves unrelated files untouched and refuses conflicting discovery paths",
   expect(readlinkSync(join(home, ".agents"))).toBe(outside)
 })
 
+test("a Bot home can run the linked Cloud Worker and remove it without changing another Bot", () => {
+  const cloudSkill = join(checkout, "bots/skills/cloud-worker")
+  cpSync(join(import.meta.dir, "../skills/cloud-worker"), cloudSkill, { recursive: true })
+  const local = join(fixture, "selected.json")
+  writeFileSync(local, JSON.stringify({ version: 1, bots: [{ id: "other", skills: [{ name: "cloud-worker" }] }] }))
+  const chosen = ["--manifest", local, "--bot", "other"]
+  expect(run("install", "--manifest", local).exitCode).toBe(2)
+  expect(run("install", "--dry-run", ...chosen).exitCode).toBe(0)
+  expect(existsSync(join(other, "skills"))).toBe(false)
+  expect(run("install", ...chosen).exitCode).toBe(0)
+  expect(run("verify", ...chosen).exitCode).toBe(0)
+  expect(existsSync(join(home, "skills"))).toBe(false)
+  expect(readlinkSync(join(other, "skills/cloud-worker"))).toBe(cloudSkill)
+  const help = Bun.spawnSync([process.execPath, "--no-env-file", "skills/cloud-worker/scripts/dispatch.ts", "--help"], {
+    cwd: other,
+    env,
+  })
+  expect(help.exitCode).toBe(0)
+  expect(help.stdout.toString()).toContain("cloud-worker plan")
+  expect(run("uninstall", ...chosen).exitCode).toBe(0)
+  expect(existsSync(join(other, "skills/cloud-worker"))).toBe(false)
+})
+
 test("rejects undeclared and ambiguous IDs and needs no profiles when the manifest is empty", () => {
   expect(run("install", "--bot", "other").exitCode).toBe(2)
   writeFileSync(join(other, "bot.json"), '{"id":"selected","name":"Other Desk"}')
