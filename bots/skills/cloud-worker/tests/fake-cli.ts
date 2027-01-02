@@ -136,7 +136,18 @@ if (kind === "orca") {
             const current = { ...request, innerText: target.resultKey.padEnd(2312, "依") }
             return state === "old-request" ? [current, { ...request, innerText: "new request" }] : [current]
           }
-          if (selector === '[data-testid="assistant-message"]') return [heading, completion]
+          if (selector === '[data-testid="assistant-message"]') {
+            if (state === "pending-fragment") {
+              const pending = {
+                ...completion,
+                getAttribute: (name: string) => (name === "data-is-streaming" ? "true" : null),
+                closest: (selector: string) =>
+                  selector.includes('[data-is-streaming="true"]') ? turn : completion.closest(selector),
+              }
+              return [heading, completion, pending]
+            }
+            return [heading, completion]
+          }
           if (selector === '[data-testid="assistant-message"] :is(p, pre)') {
             return state === "multiple" ? [compactResult, { ...compactResult }] : [compactResult]
           }

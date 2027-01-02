@@ -420,6 +420,7 @@ test("Claude collects a split result with a title-only sidebar after the live re
       "modal",
       "stop",
       "streaming",
+      "pending-fragment",
       "other-key",
       "multiple",
       "old-request",
