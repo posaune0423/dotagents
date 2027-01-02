@@ -7,6 +7,7 @@ import {
   discoveryPaths,
   git,
   install,
+  installWorkspace,
   loadRelease,
   repository,
   shaPattern,
@@ -54,6 +55,7 @@ const options = {
   bot: { type: "string" },
   json: { type: "boolean" },
   install: { type: "boolean" },
+  "workspace-root": { type: "string" },
   "verify-native": { type: "boolean" },
   expect: { type: "string" },
 } as const
@@ -61,6 +63,7 @@ const options = {
 function main() {
   const { values } = parseArgs({ options })
   const { provider, repo, ref, bot } = values
+  const workspaceRoot = values["workspace-root"]
   if (
     (provider !== "codex" && provider !== "claude") ||
     repo !== repository ||
@@ -71,15 +74,16 @@ function main() {
     !slug.test(bot) ||
     !values.json ||
     (Boolean(values.install) || Boolean(values["verify-native"])) !== Boolean(values.expect) ||
-    (values.install && values["verify-native"])
+    (values.install && values["verify-native"]) ||
+    (workspaceRoot !== undefined && (!workspaceRoot || !values.install || provider !== "codex" || bot !== "public"))
   ) {
     throw new Error(
-      `Usage: bun skills/cloud-skills/resolve.ts --provider codex|claude --repo ${repository} --ref REF --bot SLUG --json [--install|--verify-native --expect REVISION]`,
+      `Usage: bun skills/cloud-skills/resolve.ts --provider codex|claude --repo ${repository} --ref REF --bot SLUG --json [--install [--workspace-root DIR] | --verify-native] [--expect REVISION]`,
     )
   }
   if (values.install || values["verify-native"]) {
     if (!shaPattern.test(ref)) throw new Error("Checkout verification requires an immutable Git commit SHA")
-    checkCheckout(provider, ref, bot, values.expect!, Boolean(values["verify-native"]))
+    checkCheckout(provider, ref, bot, values.expect!, Boolean(values["verify-native"]), workspaceRoot)
     return
   }
   const scratch = mkdtempSync(join(tmpdir(), "cloud-skills-source-"))
@@ -118,7 +122,14 @@ function findSource(scratch: string, sha: string) {
   }
 }
 
-function checkCheckout(provider: Provider, sha: string, bot: string, expected: string, nativeOnly: boolean) {
+function checkCheckout(
+  provider: Provider,
+  sha: string,
+  bot: string,
+  expected: string,
+  nativeOnly: boolean,
+  workspaceRoot?: string,
+) {
   const root = git(process.cwd(), "rev-parse", "--show-toplevel").toString().trim()
   if (git(root, "rev-parse", "HEAD").toString().trim() !== sha)
     throw new Error("Checkout SHA does not match the release")
@@ -131,7 +142,7 @@ function checkCheckout(provider: Provider, sha: string, bot: string, expected: s
     console.log(JSON.stringify({ revision: release.revision, skills: release.skills, status: "native-ready" }))
     return
   }
-  const status = install(root, release)
+  const status = workspaceRoot === undefined ? install(root, release) : installWorkspace(root, workspaceRoot, release)
   console.log(JSON.stringify({ revision: release.revision, skills: release.skills, status }))
 }
 

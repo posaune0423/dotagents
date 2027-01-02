@@ -27,6 +27,23 @@ Codex Cloudは準備済みの環境を再利用し、リポジトリの更新時
 
 [Codex Cloudの環境と更新](https://learn.chatgpt.com/docs/environments/cloud-environments) · [Codexのプロジェクトスキル](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [ClaudeのCloud設定の適用範囲](https://code.claude.com/docs/en/cloud-environments#what-carries-over-from-your-setup) · [Claudeのプロジェクトスキルとsymlink](https://code.claude.com/docs/en/skills#choose-where-skills-load)
 
+### Codexの初期作業ディレクトリがGitルートの親にある場合
+
+本人限定のCodex環境で、初期作業ディレクトリが`/workspace`、唯一のチェックアウトが公開`/workspace/dotagents`の場合に使います。Codexは作業ディレクトリから上に`.agents/skills`を探します。公開前の環境セットアップで、Mac側のresolverが返した承認済みSHAと`revision`を指定します。
+
+```sh
+cd /workspace/dotagents
+bun --no-env-file skills/cloud-skills/resolve.ts --provider codex --repo posaune0423/dotagents \
+  --ref "$EXPECTED_SHA" --bot public --json --install --workspace-root /workspace \
+  --expect "$EXPECTED_REVISION"
+```
+
+`installed`は承認コミットと同じ配布ファイルだけを`/workspace/.agents/`に保存し、`/workspace/.agents/skills`から参照できるようにした結果です。同じ内容での再実行は`already-current`です。他のチェックアウトを置ける兄弟ディレクトリやリンク、管理外の`skills`パス、改変されたスナップショットがあれば公開を止めます。Bot専用スキル、ホーム、信頼設定は対象外です。
+
+更新・切り戻しでは、親に`skills`がない新しいセットアップ領域と承認済みの公開コミットを選び、同じ手順で版を照合して公開します。すでに別の配布内容がある場合は失敗します。リポジトリの自動更新でセットアップは再実行されないため、次の起動でも初期HEADと承認SHAを照合します。最初のネイティブ一覧にプロジェクト由来の7件が出るかを記録し、ツールの絞り込み検索やファイルの直読とは区別します。[環境の公開と更新](https://learn.chatgpt.com/docs/environments/cloud-environments#reuse-and-update-saved-state)
+
+切り戻し先のコミットに`--workspace-root`がない場合は、このオプションを含む承認済みの公開コミットを`/workspace`外に取得し、その`resolve.ts`を絶対パスで指定します。作業ディレクトリは切り戻し先の`/workspace/dotagents`に保ち、`EXPECTED_SHA`と`EXPECTED_REVISION`には切り戻し先の値を渡します。
+
 ## 棚卸し
 
 [配布カタログ](catalog.json)は公開Gitにある共通スキルとBot専用スキルを対象にしています。`files`は配布内容、`requires`は同時に必要なスキル、`tools`はCloudで必要なCLIです。スキルや配布ファイルの追加・削除は、対応するカタログの更新も必要です。ファイルの内容だけが変わった場合は、次の起動時に新しい版を解決します。
