@@ -357,7 +357,15 @@ test("Claude collects the same accepted session when rendering changes the JSON 
     const receipt = await f.receipt("sent")
     expect(object(receipt.outcome).status).toBe("result_unavailable")
     expect(f.log()[0].prompt).toContain("single fenced JSON code block")
-    for (const mode of ["multiple", "wrong-key", "duplicate-key", "conflicting", "curved-result", "streaming"]) {
+    for (const mode of [
+      "multiple",
+      "wrong-key",
+      "duplicate-key",
+      "conflicting",
+      "curved-result",
+      "streaming",
+      "partial",
+    ]) {
       f.renderClaudeResult(mode)
       expect((await f.collect()).code).toBe(1)
     }

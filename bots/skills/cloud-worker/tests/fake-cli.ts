@@ -93,6 +93,9 @@ if (kind === "orca") {
           if (mode === "multiple") return [block, { ...block }]
           if (mode === "conflicting") return [{ ...block, innerText: JSON.stringify(answer) }, block]
           if (mode === "mixed") return [block, { ...block, innerText: `Hook reports ${answer.resultKey}.` }]
+          if (mode === "partial") {
+            return [{ ...block, innerText: JSON.stringify({ resultKey: answer.resultKey, result: "partial" }) }]
+          }
           return [block]
         }
         return []

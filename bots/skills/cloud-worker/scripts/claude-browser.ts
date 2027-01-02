@@ -38,7 +38,10 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
       } catch {
         return null
       }
-      if (separator === "}") return field.lastIndex === raw.length ? answer : null
+      if (separator === "}") {
+        if (field.lastIndex !== raw.length || keys.has("repo") || keys.has("commit") || keys.has("result")) return null
+        return answer
+      }
     }
     return null
   }
