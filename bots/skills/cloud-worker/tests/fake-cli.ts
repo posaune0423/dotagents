@@ -85,8 +85,85 @@ if (kind === "orca") {
     }
     const request = { ...block, innerText: target.resultKey, compareDocumentPosition: () => 4 }
     const link = { ...block, href: url, innerText: "Fixture · 入力待ち" }
-    const document = {
+    const compact = mode.startsWith("compact-")
+    const state = mode.slice("compact-".length)
+    const button = (label: string, ancestor?: { getAttribute: (name: string) => string | null }) => ({
+      innerText: label,
+      getAttribute: (name: string) => (name === "aria-label" ? label : null),
+      getClientRects: () => [true],
+      closest: (selector: string) => (selector === "[data-turn-key]" ? (ancestor ?? null) : null),
+    })
+    const turn = { getAttribute: (name: string) => (name === "data-turn-key" ? "answer" : null) }
+    const earlierTurn = { getAttribute: () => "earlier" }
+    const completion = {
+      ...block,
+      closest: (selector: string) => (selector === "[data-turn-key]" ? turn : null),
+      getAttribute: () => null,
+    }
+    const heading = {
+      ...completion,
+      innerText: `Claude の応答： ツール実行 ${target.resultKey}`.padEnd(203, "見"),
+      getAttribute: (name: string) =>
+        name === "data-is-streaming" && state !== "no-done-marker" ? String(state === "streaming") : null,
+      closest: (selector: string) => {
+        if (state === "streaming" && selector.includes('[data-is-streaming="true"]')) return turn
+        return completion.closest(selector)
+      },
+    }
+    const compactJSON = mixed.replace(JSON.stringify(answer.result), '""')
+    const compactResult = {
+      ...completion,
+      compareDocumentPosition: () => (state === "earlier-tool-action" ? 2 : 4),
+      innerText: compactJSON
+        .replace('""', '"' + "結".repeat(1300 - compactJSON.length) + '"')
+        .replace(
+          `“resultKey”:“${target.resultKey}”`,
+          `“resultKey”:“${state === "other-key" ? "unrelated" : target.resultKey}”`,
+        ),
+    }
+    const compactDocument = {
       querySelectorAll(selector: string) {
+        if (compact) {
+          if (selector === 'a[aria-current="page"]') {
+            return [
+              {
+                ...link,
+                href: state === "wrong-url" ? url + "-other" : url,
+                innerText: state === "running-sidebar" ? "Fixture · 実行中" : "題".repeat(75) + "…",
+              },
+            ]
+          }
+          if (selector === '[data-testid="user-message"]') {
+            const current = { ...request, innerText: target.resultKey.padEnd(2312, "依") }
+            return state === "old-request" ? [current, { ...request, innerText: "new request" }] : [current]
+          }
+          if (selector === '[data-testid="assistant-message"]') {
+            if (state === "pending-fragment") {
+              const pending = {
+                ...completion,
+                getAttribute: (name: string) => (name === "data-is-streaming" ? "true" : null),
+                closest: (selector: string) =>
+                  selector.includes('[data-is-streaming="true"]') ? turn : completion.closest(selector),
+              }
+              return [heading, completion, pending]
+            }
+            return [heading, completion]
+          }
+          if (selector === '[data-testid="assistant-message"] :is(p, pre)') {
+            return state === "multiple" ? [compactResult, { ...compactResult }] : [compactResult]
+          }
+          if (selector === '[contenteditable="true"]') return state === "no-composer" ? [] : [button("")]
+          if (selector === '[role="alertdialog"], [aria-modal="true"]') return state === "modal" ? [button("")] : []
+          if (selector === "button") {
+            const controls = state === "no-voice" ? [] : [button("Voice input")]
+            if (state !== "no-action")
+              controls.push(button("Copy response", state === "other-turn-action" ? earlierTurn : turn))
+            if (state === "approval") controls.push(button("Allow once"))
+            if (state === "stop") controls.push(button("Stop generation"))
+            return controls
+          }
+          return []
+        }
         if (selector.startsWith("a[")) return [link]
         if (selector.includes("user-message")) return [request]
         if (selector.includes("assistant-message")) {
@@ -101,6 +178,155 @@ if (kind === "orca") {
         return []
       },
     }
+    const transcriptDocument = () => {
+      class Element {
+        parentElement: Element | null = null
+        children: Element[] = []
+        constructor(
+          readonly tagName: string,
+          readonly attrs: Record<string, string>,
+          readonly innerText = "",
+          readonly shown = true,
+        ) {}
+        append(...children: Element[]) {
+          for (const child of children) child.parentElement = this
+          this.children.push(...children)
+        }
+        get lastElementChild(): Element | null {
+          return this.children.at(-1) ?? null
+        }
+        get previousElementSibling(): Element | null {
+          const siblings = this.parentElement?.children ?? []
+          return siblings[siblings.indexOf(this) - 1] ?? null
+        }
+        getAttribute(name: string) {
+          return this.attrs[name] ?? null
+        }
+        getClientRects() {
+          return this.shown ? [true] : []
+        }
+        matches(selector: string) {
+          return selector.split(",").some(part => {
+            const rule = part.trim()
+            const attribute = rule.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/)
+            if (attribute) {
+              const value = this.getAttribute(attribute[1])
+              return attribute[2] === undefined ? value !== null : value === attribute[2]
+            }
+            return this.tagName.toLowerCase() === rule
+          })
+        }
+        closest(selector: string): Element | null {
+          return this.matches(selector) ? this : (this.parentElement?.closest(selector) ?? null)
+        }
+        descendants(): Element[] {
+          return this.children.flatMap(child => [child, ...child.descendants()])
+        }
+        querySelectorAll(selector: string) {
+          return this.descendants().filter(node =>
+            selector === '[data-testid="assistant-message"] :is(p, pre)'
+              ? node.matches("p, pre") && node.closest('[data-testid="assistant-message"]')
+              : node.matches(selector),
+          )
+        }
+        compareDocumentPosition(other: Element) {
+          const ordered = [root, ...root.descendants()]
+          return ordered.indexOf(this) < ordered.indexOf(other) ? 4 : 2
+        }
+      }
+      const div = (testId: string, attrs: Record<string, string> = {}, value = "") =>
+        new Element("DIV", { "data-testid": testId, ...attrs }, value)
+      const root = new Element("HTML", {})
+      const sizer = div("transcript-sizer")
+      const rows = div("transcript-rows")
+      const requestRow = div("transcript-row", { "data-article-part": "only", "data-perf-row-streaming": "false" })
+      const firstRow = div("transcript-row", {
+        "data-article-part": "first",
+        "data-article-key": mode === "tail-wrong-article-key" ? "older" : "answer",
+        "data-perf-row-streaming": "false",
+        ...(mode === "tail-duplicate-last-row" ? { "data-last-message": "true" } : {}),
+      })
+      const lastRow = div("transcript-row", {
+        "data-article-part": mode === "tail-wrong-part" ? "first" : "last",
+        "data-article-key": "answer",
+        "data-last-message": "true",
+        "data-perf-row-from-tail": "0",
+        "data-perf-row-streaming": mode === "tail-row-streaming" ? "true" : "false",
+      })
+      const requestTurn = new Element("DIV", { "data-turn-key": "request" })
+      const firstTurn = new Element("DIV", { "data-turn-key": "heading" })
+      const lastTurn = new Element("DIV", { "data-turn-key": "answer" })
+      const request = div("user-message", {}, target.resultKey.padEnd(2312, "依"))
+      const excerpt = `Claude の応答： ツール実行 ${target.resultKey}`.padEnd(203, "見")
+      const response = div("assistant-message")
+      const result = new Element(
+        "P",
+        {},
+        compactResult.innerText.replace("{“repo”:", "{ “repo” : ").replace(/結{3}"}$/, '"}'),
+      )
+      const labelBody = result.innerText
+        .replace(/[“”]/g, '"')
+        .replace(/\s/g, "")
+        .slice(0, mode === "tail-short-prefix" ? 10 : 159)
+      const afterRows = div("transcript-after-rows")
+      const tail = div(
+        "transcript-tail-actions",
+        mode === "tail-missing-tail-marker" ? {} : { "data-transcript-last-row-controls": "" },
+      )
+      const actions = div("message-actions")
+      const action = new Element(
+        "BUTTON",
+        {
+          "aria-label": `Claude の応答：${mode === "tail-wrong-prefix" ? "旧" + labelBody.slice(1) : labelBody}…のメッセージ操作を表示`,
+        },
+        "",
+        mode !== "tail-hidden-button",
+      )
+      root.append(
+        new Element("A", { "aria-current": "page" }, "題".repeat(75) + "…"),
+        sizer,
+        new Element("DIV", { contenteditable: "true" }),
+        new Element("BUTTON", { "aria-label": "音声入力" }),
+      )
+      sizer.append(rows)
+      if (mode === "tail-loading") {
+        writeFileSync(rendered, "tail-complete")
+      } else {
+        rows.append(requestRow)
+      }
+      rows.append(firstRow, lastRow)
+      if (mode === "tail-stale-row") rows.append(div("transcript-row"))
+      requestRow.append(requestTurn)
+      const requestActions = div("message-actions")
+      requestActions.append(new Element("BUTTON", { "aria-label": "依頼のメッセージ操作を表示" }))
+      requestTurn.append(request, requestActions)
+      firstRow.append(firstTurn)
+      firstTurn.append(div("assistant-message", { "data-is-streaming": "false" }, excerpt))
+      lastRow.append(lastTurn)
+      if (mode === "tail-extra-turn") lastRow.append(new Element("DIV", { "data-turn-key": "other" }))
+      lastTurn.append(response)
+      response.append(result)
+      if (mode === "tail-duplicate-result") response.append(new Element("P", {}, result.innerText))
+      if (mode === "tail-foreign-sizer") {
+        const otherSizer = div("transcript-sizer")
+        root.append(otherSizer)
+        otherSizer.append(afterRows)
+      } else {
+        sizer.append(afterRows)
+      }
+      afterRows.append(tail)
+      if (mode === "tail-duplicate-controls")
+        afterRows.append(div("transcript-tail-actions", { "data-transcript-last-row-controls": "" }))
+      tail.append(actions)
+      actions.append(action)
+      return {
+        querySelectorAll(selector: string) {
+          return selector === 'a[aria-current="page"]'
+            ? [Object.assign(root.children[0], { href: url })]
+            : root.querySelectorAll(selector)
+        },
+      }
+    }
     const evaluate = new Function(
       "page",
       "location",
@@ -112,7 +338,7 @@ if (kind === "orca") {
     const evidence = evaluate(
       { evaluate: (read: (args: unknown) => unknown, args: unknown) => read(args) },
       { href: url },
-      document,
+      mode.startsWith("tail-") ? transcriptDocument() : compactDocument,
       { DOCUMENT_POSITION_FOLLOWING: 4 },
       () => ({ visibility: "visible" }),
     )

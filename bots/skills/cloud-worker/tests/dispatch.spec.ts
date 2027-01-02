@@ -404,6 +404,46 @@ test("Claude does not verify work reported for a different SHA in rendered JSON"
   }
 })
 
+test("Claude collects a split result with a title-only sidebar after the live response completes", async () => {
+  const f = await fixture("claude", { wrongTurn: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    const receipt = await f.receipt("sent")
+    for (const state of [
+      "no-composer",
+      "no-voice",
+      "no-action",
+      "no-done-marker",
+      "other-turn-action",
+      "earlier-tool-action",
+      "approval",
+      "modal",
+      "stop",
+      "streaming",
+      "pending-fragment",
+      "other-key",
+      "multiple",
+      "old-request",
+      "wrong-url",
+      "running-sidebar",
+    ]) {
+      f.renderClaudeResult("compact-" + state)
+      expect((await f.collect()).stderr).toContain("No unambiguous completed response")
+    }
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify"])
+    f.renderClaudeResult("compact-complete")
+    const collected = await f.collect()
+    expect({ code: collected.code, stderr: collected.stderr }).toEqual({ code: 0, stderr: "" })
+    const result = await f.result("sent")
+    expect(result.remote).toEqual(receipt.remote)
+    expect(object(result.outcome).status).toBe("succeeded")
+    expect((await f.collect()).code).toBe(0)
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
+  } finally {
+    f.cleanup()
+  }
+})
+
 test("cancelling an accepted Codex turn reports an unconfirmed remote stop", async () => {
   const f = await fixture("codex", { hold: true })
   try {
@@ -414,6 +454,65 @@ test("cancelling an accepted Codex turn reports an unconfirmed remote stop", asy
     expect(object(result.outcome).status).toBe("cancel_unconfirmed")
     await f.resume()
     expect(f.log().map(entry => entry.kind)).toEqual(["codex", "notify", "wake"])
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude binds external tail controls to the completed final transcript article", async () => {
+  const f = await fixture("claude", { wrongTurn: true, openBrowserTab: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    const receipt = await f.receipt("sent")
+    for (const state of [
+      "foreign-sizer",
+      "stale-row",
+      "duplicate-last-row",
+      "wrong-article-key",
+      "wrong-part",
+      "row-streaming",
+      "extra-turn",
+      "duplicate-controls",
+      "missing-tail-marker",
+      "wrong-prefix",
+      "short-prefix",
+      "hidden-button",
+      "duplicate-result",
+    ]) {
+      f.renderClaudeResult("tail-" + state)
+      expect((await f.collect()).stderr, state).toContain("No unambiguous completed response")
+    }
+    f.renderClaudeResult("tail-complete")
+    const recovered = await f.collect()
+    expect({ code: recovered.code, stderr: recovered.stderr }).toEqual({ code: 0, stderr: "" })
+    const result = await f.result("sent")
+    expect(result.remote).toEqual(receipt.remote)
+    expect(object(result.outcome).status).toBe("succeeded")
+    expect((await f.collect()).code).toBe(0)
+    expect(f.log().filter(entry => entry.kind === "claude")).toHaveLength(1)
+    expect(f.log().filter(entry => entry.kind === "wake")).toHaveLength(1)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude keeps the opened tab through transcript hydration before collecting", async () => {
+  const f = await fixture("claude", { wrongTurn: true, openBrowserTab: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    await f.receipt("sent")
+    f.renderClaudeResult("tail-loading")
+    const recovered = await f.collect()
+    expect({ code: recovered.code, stderr: recovered.stderr }).toEqual({ code: 0, stderr: "" })
+    expect(object((await f.result("sent")).outcome).status).toBe("succeeded")
+    expect(f.log().map(entry => entry.kind)).toEqual([
+      "claude",
+      "notify",
+      "browse-open",
+      "browse-close",
+      "notify",
+      "wake",
+    ])
   } finally {
     f.cleanup()
   }
