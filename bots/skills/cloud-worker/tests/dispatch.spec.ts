@@ -17,7 +17,7 @@ async function fixture(
     hold?: boolean
     wrongTurn?: boolean
     holdClaudeReceipt?: boolean
-    noClaudeReceipt?: boolean
+    noClaudeReceipt?: "exit" | "wait"
     trustPrompt?: boolean
     prepared?: boolean
     noCodexReceipt?: boolean
@@ -36,7 +36,7 @@ async function fixture(
   if (options.hold) writeFileSync(join(root, "hold"), "")
   if (options.wrongTurn) writeFileSync(join(root, "wrong-turn"), "")
   if (options.holdClaudeReceipt) writeFileSync(join(root, "hold-claude-receipt"), "")
-  if (options.noClaudeReceipt) writeFileSync(join(root, "no-claude-receipt"), "")
+  if (options.noClaudeReceipt) writeFileSync(join(root, "no-claude-receipt"), options.noClaudeReceipt)
   if (options.noCodexReceipt) writeFileSync(join(root, "no-codex-receipt"), "")
   if (options.trustPrompt) writeFileSync(join(root, "trust-prompt"), "")
   if (options.replyDuringShutdown) writeFileSync(join(root, "reply-during-shutdown"), "")
@@ -209,7 +209,7 @@ test("Claude persists a terminal receipt before exit and then collects from the 
 
 test("Claude refuses to replay a missing receipt or automatically approve workspace trust", async () => {
   for (const [options, expected] of [
-    [{ noClaudeReceipt: true }, { status: "launch_unconfirmed" }],
+    [{ noClaudeReceipt: "exit" }, { status: "launch_unconfirmed", detail: "cli_exited_without_receipt" }],
     [{ trustPrompt: true }, { status: "approval_required", detail: "workspace_trust_required" }],
   ] as const) {
     const f = await fixture("claude", options)
@@ -224,6 +224,21 @@ test("Claude refuses to replay a missing receipt or automatically approve worksp
     } finally {
       f.cleanup()
     }
+  }
+})
+
+test("Claude reports that the receipt deadline elapsed without assuming a failed send", async () => {
+  const f = await fixture("claude", { noClaudeReceipt: "wait" })
+  try {
+    expect((await f.start("start", "2")).code).toBe(0)
+    const result = await f.result("sent")
+    expect(result.outcome).toEqual({ status: "launch_unconfirmed", detail: "receipt_wait_deadline_elapsed" })
+    expect(result.remote).toBeUndefined()
+    await f.start()
+    await f.resume()
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "wake"])
+  } finally {
+    f.cleanup()
   }
 })
 

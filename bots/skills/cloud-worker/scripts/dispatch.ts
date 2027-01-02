@@ -620,8 +620,12 @@ async function launchClaude(
     },
   })
   const deadline = Math.min(job.deadline, Date.now() + 60_000)
+  let receiptWaitExpired = false
   const timer = setInterval(() => {
-    if (Date.now() >= deadline || jobs.get(job.id)?.cancelRequested || (!receipt && claudeTrustPrompt(output))) {
+    if (jobs.get(job.id)?.cancelRequested || (!receipt && claudeTrustPrompt(output))) {
+      child.kill("SIGKILL")
+    } else if (Date.now() >= deadline) {
+      receiptWaitExpired = true
       child.kill("SIGKILL")
     }
   }, 200)
@@ -636,7 +640,12 @@ async function launchClaude(
     if (jobs.get(job.id)?.cancelRequested) return { status: "cancel_unconfirmed" }
     if (receipt) return { status: "result_unavailable" }
     if (claudeTrustPrompt(output)) return { status: "approval_required", detail: "workspace_trust_required" }
-    return { status: failureStatus(output) ?? "launch_unconfirmed" }
+    const failure = failureStatus(output)
+    if (failure) return { status: failure }
+    return {
+      status: "launch_unconfirmed",
+      detail: receiptWaitExpired ? "receipt_wait_deadline_elapsed" : "cli_exited_without_receipt",
+    }
   } finally {
     clearInterval(timer)
     child.terminal?.close()

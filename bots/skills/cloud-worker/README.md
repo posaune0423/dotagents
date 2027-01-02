@@ -101,6 +101,8 @@ bun --no-env-file skills/cloud-worker/scripts/dispatch.ts plan \
 
 起動後にMacが休止しても、同じジョブIDを再実行すると既存の状態が返ります。接続が切れたときは`resume --id <job>`でMac側の結果通知を確認します。リモートに再送は発生しません。Codexの元セッションを読み直すには、確認済みの個人用CLIで`codex resume --cloud <thread-uuid>`を使います。CodexのURLはCLI発行UUIDを使うWebリンクで、CLIが返すURLではありません。[Codexの復旧コマンド](https://github.com/openai/codex/releases/tag/rust-v0.174.0) · [CLI作成セッションのURLについての上流報告](https://github.com/openai/codex/issues/65731)
 
+Claudeの`launch_unconfirmed`では、`cli_exited_without_receipt`はCLIが受付IDを表示せず終了した場合、`receipt_wait_deadline_elapsed`はMacが受付待ちの期限に達してCLIを停止した場合に記録します。受付待ちは最大60秒で、ジョブ期限が先ならそこで終了します。どちらもCloud側の受付は未確認です。診断には固定のコードを使い、端末の生出力は保存しません。
+
 `cancel --id <job>`は、送信前なら起動を止めます。Codexの監視プロセスが生きていれば、接続中のCLIに割り込みを送ります。CLIが切れている場合やClaudeが受付で終了済みの場合は、元セッションの公式クライアントから停止します。`--timeout`はMac側の監視期限を秒で指定します。期限切れはリモート停止を保証しません。
 
 元のBot・チャット・項目を再照合し、結果は項目へ1回だけ記録します。完了時は`orca agent send`が元のチャットへ別途1回だけ確認コマンドを送ります。確認コマンドにはMac上のスクリプトと状態ディレクトリの絶対パスが入り、Cloudの応答は入りません。Botのホームからも実行できます。Orcaから受領が判明しない通知は`unconfirmed`になり、自動で再投稿しません。Mac上の処理ごと終了した場合は、ジョブID、Cloud IDまたはURL、項目を先に確認します。

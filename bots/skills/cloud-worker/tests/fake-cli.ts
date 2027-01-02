@@ -138,9 +138,12 @@ if (kind === "orca") {
     emit({ type: "turn.completed" })
   } else if (kind === "claude" && args.at(-2) === "--cloud" && process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS === "1") {
     if (!isatty(0) || !isatty(1)) process.exit(28)
+    if (process.stdout.columns !== 140 || process.stdout.rows !== 32) process.exit(30)
     log({ kind: "claude", prompt: args.at(-1) })
-    if (existsSync(join(root, "no-claude-receipt"))) {
+    const noReceipt = join(root, "no-claude-receipt")
+    if (existsSync(noReceipt)) {
       console.log("Learn more")
+      if (readFileSync(noReceipt, "utf8") === "wait") await Bun.sleep(10_000)
       process.exit(1)
     }
     if (existsSync(join(root, "trust-prompt"))) {

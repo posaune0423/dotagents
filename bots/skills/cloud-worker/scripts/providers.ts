@@ -29,6 +29,8 @@ export type Outcome = {
     | "restricted_final_response"
     | "task_status_unverified"
     | "workspace_trust_required"
+    | "cli_exited_without_receipt"
+    | "receipt_wait_deadline_elapsed"
   observedCommit?: string
 }
 
