@@ -458,3 +458,62 @@ test("cancelling an accepted Codex turn reports an unconfirmed remote stop", asy
     f.cleanup()
   }
 })
+
+test("Claude binds external tail controls to the completed final transcript article", async () => {
+  const f = await fixture("claude", { wrongTurn: true, openBrowserTab: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    const receipt = await f.receipt("sent")
+    for (const state of [
+      "foreign-sizer",
+      "stale-row",
+      "duplicate-last-row",
+      "wrong-article-key",
+      "wrong-part",
+      "row-streaming",
+      "extra-turn",
+      "duplicate-controls",
+      "missing-tail-marker",
+      "wrong-prefix",
+      "short-prefix",
+      "hidden-button",
+      "duplicate-result",
+    ]) {
+      f.renderClaudeResult("tail-" + state)
+      expect((await f.collect()).stderr, state).toContain("No unambiguous completed response")
+    }
+    f.renderClaudeResult("tail-complete")
+    const recovered = await f.collect()
+    expect({ code: recovered.code, stderr: recovered.stderr }).toEqual({ code: 0, stderr: "" })
+    const result = await f.result("sent")
+    expect(result.remote).toEqual(receipt.remote)
+    expect(object(result.outcome).status).toBe("succeeded")
+    expect((await f.collect()).code).toBe(0)
+    expect(f.log().filter(entry => entry.kind === "claude")).toHaveLength(1)
+    expect(f.log().filter(entry => entry.kind === "wake")).toHaveLength(1)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude keeps the opened tab through transcript hydration before collecting", async () => {
+  const f = await fixture("claude", { wrongTurn: true, openBrowserTab: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    await f.receipt("sent")
+    f.renderClaudeResult("tail-loading")
+    const recovered = await f.collect()
+    expect({ code: recovered.code, stderr: recovered.stderr }).toEqual({ code: 0, stderr: "" })
+    expect(object((await f.result("sent")).outcome).status).toBe("succeeded")
+    expect(f.log().map(entry => entry.kind)).toEqual([
+      "claude",
+      "notify",
+      "browse-open",
+      "browse-close",
+      "notify",
+      "wake",
+    ])
+  } finally {
+    f.cleanup()
+  }
+})
