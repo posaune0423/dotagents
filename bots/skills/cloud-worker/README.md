@@ -113,7 +113,9 @@ Claudeの`launch_unconfirmed`では、`cli_exited_without_receipt`はCLIが受�
 
 Claudeの公式CLIが出す受付IDはPTYから読み取り、CLI終了前にDBへ保存します。`browser-workflow`と`browser-account-check`に従い本人用と照合したChrome接続を、Claudeルートの`"claudeBrowser": {"connection": "<approved-browse-id>", "window": 123}`で承認します。`start`後のMacプロセスが期限まで同じURLを`browse` CLIで確認し、完了時に元の項目とチャットへ通知します。
 
-同じCloud URLの現セッションが入力待ちで、直近の依頼と対応するアシスタント応答に一致キーがある場合だけ結果を回収します。表示や形式が変わった場合、承認が必要な場合、複数候補がある場合は`result_unavailable`に留まります。期限やブラウザ切断は`collectionIssue`で確認できます。元チャットから`resume`で読み取りを1回確認でき、`collect`は手動での回収に使えます。Cloudへの再送は発生しません。
+同じCloud URLの現セッションが入力待ちで、直近の依頼に対応する表示済みのアシスタント応答に一致キーがある場合だけ結果を回収します。新しい依頼では最終結果をJSONコードブロックに指定します。既存の応答は、JSONの項目名やメタデータの引用符が曲線に変わっていても、`result`が元のJSON文字列として読める場合に回収できます。形式が曖昧な場合、承認が必要な場合、ストリーミング中や複数候補がある場合は`result_unavailable`に留まります。
+
+期限やブラウザ切断は`collectionIssue`で確認できます。記録済みの受付IDがあるジョブは、修正版のBotホームで元のジョブIDのまま`collect`を実行すると、承認済みのURLを読み取り、照合後に結果を通知します。元チャットからの`resume`も自動回収が有効なら読み取りを1回試みます。どちらもCloudへ再送しません。
 
 ```sh
 bun --no-env-file skills/cloud-worker/scripts/dispatch.ts collect --id <job>

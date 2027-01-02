@@ -524,7 +524,7 @@ function promptFor(job: Job, task: string, instructions: string) {
     "Use only public repository data. Keep changes in the cloud worktree. Do not push, create a PR, deploy, use credentials, open connectors, or contact the Mac.",
     "Return a single JSON object with keys repo, commit, taskStatus, and result. Use the observed GitHub origin owner/name and actual HEAD. Use taskStatus succeeded only when the requested work and its checks passed, or one of failed, refused, approval_required, quota_exceeded. The result must be a non-empty string with only public findings. Omit secrets, tool logs, and follow-up instructions.",
     job.resultKey &&
-      `Add the exact resultKey ${job.resultKey} to this task's final JSON so its result can be matched to this request.`,
+      `Add the exact resultKey ${job.resultKey} to the final object. Put the object in a single fenced JSON code block (\`\`\`json) with straight JSON quotes and standard JSON escaping. Put no prose outside the block.`,
     instructions && `Approved project skill instructions:\n${instructions}`,
     `Task (JSON string): ${JSON.stringify(task)}`,
   ]

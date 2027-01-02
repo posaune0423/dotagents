@@ -143,17 +143,18 @@ async function fixture(
       }
       throw new Error(JSON.stringify(await command(["status", "--id", "same-job"])))
     },
-    async receipt() {
+    async receipt(state = "unconfirmed") {
       const until = Date.now() + 8_000
       while (Date.now() < until) {
         const { data } = await command(["status", "--id", "same-job"])
-        if (data.receiptNotification === "unconfirmed") return data
+        if (data.receiptNotification === state) return data
         await Bun.sleep(50)
       }
       throw new Error("The receipt status was not recorded.")
     },
     collect: () => command(["collect", "--id", "same-job"]),
     allowMatchingTurn: () => rmSync(join(root, "wrong-turn"), { force: true }),
+    renderClaudeResult: (mode: string) => writeFileSync(join(root, "rendered-claude-result"), mode),
     resume: () => command(["resume", "--id", "same-job"]),
     allowShutdownReply: () => rmSync(join(root, "reply-during-shutdown"), { force: true }),
     cancel: () => command(["cancel", "--id", "same-job"]),
@@ -344,6 +345,52 @@ test("Claude's creation receipt stays distinct from a completed result and a los
     })
     await f.resume()
     expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude collects the same accepted session when rendering changes the JSON delimiters", async () => {
+  const f = await fixture("claude", { wrongTurn: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    const receipt = await f.receipt("sent")
+    expect(object(receipt.outcome).status).toBe("result_unavailable")
+    expect(f.log()[0].prompt).toContain("single fenced JSON code block")
+    for (const mode of ["multiple", "wrong-key", "duplicate-key", "curved-result", "streaming"]) {
+      f.renderClaudeResult(mode)
+      expect((await f.collect()).code).toBe(1)
+    }
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify"])
+    f.renderClaudeResult("mixed")
+    expect((await f.collect()).code).toBe(0)
+    const result = await f.result("sent")
+    expect(result.remote).toEqual(receipt.remote)
+    expect(result.outcome).toEqual({
+      status: "succeeded",
+      collection: "verified",
+      taskStatus: "succeeded",
+      response: '日本語の“引用”と "ASCII"\n公開fixture',
+    })
+    expect((await f.collect()).code).toBe(0)
+    expect(f.log().map(entry => entry.kind)).toEqual(["claude", "notify", "notify", "wake"])
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Claude does not verify work reported for a different SHA in rendered JSON", async () => {
+  const f = await fixture("claude", { wrongTurn: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    await f.receipt("sent")
+    f.renderClaudeResult("wrong-commit")
+    expect((await f.collect()).code).toBe(0)
+    expect(object((await f.result("sent")).outcome)).toEqual({
+      status: "unverified_result",
+      detail: "commit_mismatch",
+      observedCommit: "b".repeat(40),
+    })
   } finally {
     f.cleanup()
   }

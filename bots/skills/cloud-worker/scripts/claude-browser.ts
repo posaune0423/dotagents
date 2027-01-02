@@ -20,18 +20,43 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
   const blocks = [...document.querySelectorAll<HTMLElement>('[data-testid="assistant-message"] :is(p, pre)')].filter(
     block => visible(block) && (requests[0].compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
   )
+  const parseEnvelope = (raw: string) => {
+    if (raw[0] !== "{") return null
+    const keys = new Set(["repo", "commit", "taskStatus", "resultKey", "result"])
+    const answer: Record<string, string> = {}
+    const field =
+      /[ \t\r\n]*(?:"([A-Za-z]+)"|“([A-Za-z]+)”)[ \t\r\n]*:[ \t\r\n]*("(?:[^"\\]|\\[\s\S])*"|“[^“”"\\]*”)[ \t\r\n]*([,}])/y
+    field.lastIndex = 1
+    for (let match = field.exec(raw); match; match = field.exec(raw)) {
+      const [, asciiKey, curvedKey, value, separator] = match
+      const key = asciiKey ?? curvedKey
+      if (!keys.delete(key)) return null
+      const curved = value.startsWith("“")
+      // Only recover typographic metadata delimiters. The result keeps its JSON string syntax.
+      if (curved && key === "result") return null
+      try {
+        answer[key] = JSON.parse(curved ? '"' + value.slice(1, -1) + '"' : value)
+      } catch {
+        return null
+      }
+      if (separator === "}") return field.lastIndex === raw.length ? answer : null
+    }
+    return null
+  }
   const answers = []
   for (const block of blocks) {
-    const raw = block.innerText.trim()
+    const code = block.tagName === "PRE" ? block.querySelector<HTMLElement>("code") : null
+    const raw = (code && visible(code) ? code : block).innerText.trim()
     if (!raw.includes(resultKey) || raw.length > 14_000) continue
-    try {
-      const answer = JSON.parse(raw)
-      if (answer && (answer.resultKey === resultKey || (adopted && answer.result?.startsWith(`${resultKey}:`)))) {
-        answers.push({ repo: answer.repo, commit: answer.commit, result: answer.result, taskStatus: answer.taskStatus })
-      }
-    } catch {
-      if (!adopted) continue
-      // The observed legacy response formats structural quotes typographically. Preserve the response text.
+    if (block.closest('[data-is-streaming="true"]')) return null
+    const answer = parseEnvelope(raw)
+    if (
+      answer &&
+      (answer.resultKey === resultKey ||
+        (adopted && answer.resultKey === undefined && answer.result?.startsWith(`${resultKey}:`)))
+    ) {
+      answers.push(answer)
+    } else if (adopted && !answer) {
       const parts = raw.match(
         /^\{\s*“repo”\s*:\s*“([^”]+)”\s*,\s*“commit”\s*:\s*“([a-f0-9]{40})”\s*,\s*“result”\s*:\s*“([\s\S]+)”\s*\}$/,
       )
