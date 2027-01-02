@@ -112,6 +112,10 @@ if (kind === "orca") {
     })
   } else if (kind === "codex" && args[0] === "exec" && args.includes("--cloud") && args.includes("--json")) {
     log({ kind: "codex", prompt: await Bun.stdin.text() })
+    if (existsSync(join(root, "no-codex-receipt"))) {
+      console.error("Fixture: request did not return a receipt")
+      process.exit(1)
+    }
     const replyDuringShutdown = join(root, "reply-during-shutdown")
     if (existsSync(replyDuringShutdown)) process.on("SIGINT", () => {})
     emit({ type: "thread.started", thread_id: "12345678-1234-4234-9123-123456789abc" })

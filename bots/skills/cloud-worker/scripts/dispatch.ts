@@ -573,7 +573,10 @@ async function executeCloud(jobs: Jobs, job: Job, route: Route, cwd: string, pro
   try {
     const [exitCode] = await Promise.all([child.exited, stdout, stderr])
     const result = parser.finish(exitCode, diagnostic)
-    return result.status === "interrupted" && interrupted ? { status: interrupted } : result
+    if (interrupted && (result.status === "interrupted" || result.status === "launch_unconfirmed")) {
+      return { status: interrupted }
+    }
+    return result
   } finally {
     clearInterval(timer)
     if (child.exitCode === null) child.kill("SIGKILL")
@@ -680,13 +683,10 @@ async function work(jobs: Jobs, job: Job, task: string) {
       }
     } else complete(jobs, job.id, { status: jobs.get(job.id)?.cancelRequested ? "cancelled" : "timed_out" })
   } catch (error) {
-    const launched = jobs.get(job.id)?.launched
-    complete(
-      jobs,
-      job.id,
-      { status: launched ? "interrupted" : "blocked" },
-      error instanceof Blocked ? error.message : undefined,
-    )
+    const current = jobs.get(job.id)
+    let status: Outcome["status"] = current?.launched ? "interrupted" : "blocked"
+    if (current?.launched && current.provider === "codex" && !current.remote) status = "launch_unconfirmed"
+    complete(jobs, job.id, { status }, error instanceof Blocked ? error.message : undefined)
   } finally {
     try {
       await publish(jobs, job.id, cwd)

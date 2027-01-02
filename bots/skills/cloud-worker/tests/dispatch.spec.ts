@@ -20,6 +20,7 @@ async function fixture(
     noClaudeReceipt?: boolean
     trustPrompt?: boolean
     prepared?: boolean
+    noCodexReceipt?: boolean
     replyDuringShutdown?: boolean
     openBrowserTab?: boolean
   } = {},
@@ -36,6 +37,7 @@ async function fixture(
   if (options.wrongTurn) writeFileSync(join(root, "wrong-turn"), "")
   if (options.holdClaudeReceipt) writeFileSync(join(root, "hold-claude-receipt"), "")
   if (options.noClaudeReceipt) writeFileSync(join(root, "no-claude-receipt"), "")
+  if (options.noCodexReceipt) writeFileSync(join(root, "no-codex-receipt"), "")
   if (options.trustPrompt) writeFileSync(join(root, "trust-prompt"), "")
   if (options.replyDuringShutdown) writeFileSync(join(root, "reply-during-shutdown"), "")
   if (options.openBrowserTab) writeFileSync(join(root, "open-browser-tab"), "")
@@ -253,6 +255,21 @@ test("concurrent starts dispatch once, pin the resolver result, and publish one 
     expect(log[1].body).not.toContain("<tag>")
     expect(log[2]).toMatchObject({ chat: "orca_session_id:chat-fixture", kind: "wake" })
     expect(log[2].body).not.toContain("Fixture answer")
+  } finally {
+    f.cleanup()
+  }
+})
+
+test("Codex with no receipt is unconfirmed and the same job is never sent again", async () => {
+  const f = await fixture("codex", { noCodexReceipt: true })
+  try {
+    expect((await f.start()).code).toBe(0)
+    const result = await f.result("sent")
+    expect(result.outcome).toEqual({ status: "launch_unconfirmed" })
+    expect(result.remote).toBeUndefined()
+    await f.start()
+    await f.resume()
+    expect(f.log().map(entry => entry.kind)).toEqual(["codex", "notify", "wake"])
   } finally {
     f.cleanup()
   }
