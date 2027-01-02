@@ -72,7 +72,7 @@ if (kind === "orca") {
     const renderedResult = mode === "curved-result" ? "“公開fixture”" : JSON.stringify(answer.result)
     const mixed =
       `{“repo”:“${answer.repo}”,“commit”:“${answer.commit}”,“taskStatus”:“${answer.taskStatus}”,` +
-      (mode === "duplicate-key" ? "“resultKey”:“unrelated”," : "") +
+      (mode === "duplicate-key" || mode === "conflicting" ? "“resultKey”:“unrelated”," : "") +
       `“resultKey”:“${mode === "wrong-key" ? "unrelated" : answer.resultKey}”,` +
       `“result”:${mode === "wrong-key" ? JSON.stringify(target.resultKey) : renderedResult}}`
     const block = {
@@ -89,7 +89,12 @@ if (kind === "orca") {
       querySelectorAll(selector: string) {
         if (selector.startsWith("a[")) return [link]
         if (selector.includes("user-message")) return [request]
-        if (selector.includes("assistant-message")) return mode === "multiple" ? [block, { ...block }] : [block]
+        if (selector.includes("assistant-message")) {
+          if (mode === "multiple") return [block, { ...block }]
+          if (mode === "conflicting") return [{ ...block, innerText: JSON.stringify(answer) }, block]
+          if (mode === "mixed") return [block, { ...block, innerText: `Hook reports ${answer.resultKey}.` }]
+          return [block]
+        }
         return []
       },
     }

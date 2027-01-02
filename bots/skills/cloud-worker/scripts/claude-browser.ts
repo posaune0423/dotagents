@@ -21,7 +21,6 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
     block => visible(block) && (requests[0].compareDocumentPosition(block) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
   )
   const parseEnvelope = (raw: string) => {
-    if (raw[0] !== "{") return null
     const keys = new Set(["repo", "commit", "taskStatus", "resultKey", "result"])
     const answer: Record<string, string> = {}
     const field =
@@ -47,8 +46,8 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
   for (const block of blocks) {
     const code = block.tagName === "PRE" ? block.querySelector<HTMLElement>("code") : null
     const raw = (code && visible(code) ? code : block).innerText.trim()
-    if (!raw.includes(resultKey) || raw.length > 14_000) continue
-    if (block.closest('[data-is-streaming="true"]')) return null
+    if (!raw.startsWith("{") || !raw.includes(resultKey)) continue
+    if (raw.length > 14_000 || block.closest('[data-is-streaming="true"]')) return null
     const answer = parseEnvelope(raw)
     if (
       answer &&
@@ -56,11 +55,14 @@ export function readClaudePage({ url, resultKey, adopted }: Target) {
         (adopted && answer.resultKey === undefined && answer.result?.startsWith(`${resultKey}:`)))
     ) {
       answers.push(answer)
-    } else if (adopted && !answer) {
-      const parts = raw.match(
-        /^\{\s*“repo”\s*:\s*“([^”]+)”\s*,\s*“commit”\s*:\s*“([a-f0-9]{40})”\s*,\s*“result”\s*:\s*“([\s\S]+)”\s*\}$/,
-      )
-      if (parts?.[3].startsWith(`${resultKey}:`)) answers.push({ repo: parts[1], commit: parts[2], result: parts[3] })
+    } else if (!answer) {
+      const parts =
+        adopted &&
+        raw.match(
+          /^\{\s*“repo”\s*:\s*“([^”]+)”\s*,\s*“commit”\s*:\s*“([a-f0-9]{40})”\s*,\s*“result”\s*:\s*“([\s\S]+)”\s*\}$/,
+        )
+      if (!parts || !parts[3].startsWith(`${resultKey}:`)) return null
+      answers.push({ repo: parts[1], commit: parts[2], result: parts[3] })
     }
   }
   return answers.length === 1 ? { url, state: "completed", answer: { ...answers[0], resultKey } } : null
