@@ -29,7 +29,9 @@ Codex Cloudは準備済みの環境を再利用し、リポジトリの更新時
 
 ### Codexの初期作業ディレクトリがGitルートの親にある場合
 
-本人限定のCodex環境で、初期作業ディレクトリが`/workspace`、唯一のチェックアウトが公開`/workspace/dotagents`の場合に使います。Codexは作業ディレクトリから上に`.agents/skills`を探します。公開前の環境セットアップで、Mac側のresolverが返した承認済みSHAと`revision`を指定します。
+この手順は、初期作業ディレクトリが`/workspace`、唯一のチェックアウトが公開`/workspace/dotagents`である本人限定環境を対象にします。書き込み可能な専用の親領域があり、既存のワークスペース検査を通ることが前提です。ローカルのCodex CLIは作業ディレクトリから上に`.agents/skills`を探します。公開前の環境セットアップで、Mac側のresolverが返した承認済みSHAと`revision`を指定します。[Codex CLIの探索範囲](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+
+親や上位に`.git`がある、プラットフォーム管理の配置先が読み取り専用、想定外の兄弟ディレクトリやリンクがあるなど、検査や配置に失敗した場合はこの手順を中止します。タスクの再送や環境の再公開をせず、現在の公開版を維持します。共有のホームディレクトリへの配置や設定変更で代替しません。
 
 ```sh
 cd /workspace/dotagents
@@ -38,7 +40,7 @@ bun --no-env-file skills/cloud-skills/resolve.ts --provider codex --repo posaune
   --expect "$EXPECTED_REVISION"
 ```
 
-`installed`は承認コミットと同じ配布ファイルだけを`/workspace/.agents/`に保存し、`/workspace/.agents/skills`から参照できるようにした結果です。同じ内容での再実行は`already-current`です。他のチェックアウトを置ける兄弟ディレクトリやリンク、管理外の`skills`パス、改変されたスナップショットがあれば公開を止めます。Bot専用スキル、ホーム、信頼設定は対象外です。
+`installed`は承認コミットの配布ファイルを`/workspace/.agents/skills`から参照できるようにした結果です。同じ内容での再実行は`already-current`です。管理外の`skills`パスや改変されたスナップショットは検査で拒否されます。配置結果とローカルCLIの探索結果は、実Cloudの初期認識とは別に記録します。
 
 更新・切り戻しでは、親に`skills`がない新しいセットアップ領域と承認済みの公開コミットを選び、同じ手順で版を照合して公開します。すでに別の配布内容がある場合は失敗します。リポジトリの自動更新でセットアップは再実行されないため、次の起動でも初期HEADと承認SHAを照合します。最初のネイティブ一覧にプロジェクト由来の7件が出るかを記録し、ツールの絞り込み検索やファイルの直読とは区別します。[環境の公開と更新](https://learn.chatgpt.com/docs/environments/cloud-environments#reuse-and-update-saved-state)
 
