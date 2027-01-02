@@ -158,6 +158,9 @@ test("detects missing, added, and unclassified skills or dependencies", () => {
   skill("skills/new-skill", "new-skill")
   expect(() => loadRelease(root, commit(), "codex", "first")).toThrow(/unclassified.*new-skill/i)
   git("reset", "--hard", sha)
+  skill("bots/skills/new-skill", "new-skill")
+  expect(() => loadRelease(root, commit(), "claude", "first")).toThrow(/Unclassified skill: bots\/skills\/new-skill/)
+  git("reset", "--hard", sha)
   put("skills/common/extra.md", "Unreviewed asset")
   expect(() => loadRelease(root, commit(), "codex", "first")).toThrow(/extra\.md/)
   git("reset", "--hard", sha)
@@ -296,9 +299,21 @@ test("verifies everything exposed by a tracked native skill link", () => {
   expect(() => verifyNative(root, release)).toThrow(/Missing native source entry: .*public-fixture\.md/)
 })
 
-test("the repository tracks both project layouts for the public release", () => {
-  const repo = join(import.meta.dir, "../../../..")
-  const sha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
-  const release = loadRelease(repo, sha, "codex", "public")
-  expect(verifyNativeTree(repo, release).size).toBe(release.skills.length * 2)
-})
+test.each(["codex", "claude"] as const)(
+  "%s resolves only the public skills from the tracked repository tree",
+  provider => {
+    const repo = join(import.meta.dir, "../../../..")
+    const sha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+    const release = loadRelease(repo, sha, provider, "public")
+    expect(release.skills).toEqual([
+      "cloud-skill-probe",
+      "diagram-contrast",
+      "grilling",
+      "json-canvas",
+      "mermaid-er-diagram",
+      "obsidian-bases",
+      "obsidian-markdown",
+    ])
+    expect(verifyNativeTree(repo, release).size).toBe(release.skills.length * 2)
+  },
+)
