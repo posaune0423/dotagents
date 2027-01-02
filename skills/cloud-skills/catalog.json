@@ -53,6 +53,7 @@
     "you-might-not-need-an-effect": { "held": ["dependency"] }
   },
   "botOnly": {
+    "cloud-worker": { "held": ["orca", "mac", "account", "side-effect"] },
     "topic-chat": { "held": ["orca", "account", "side-effect"] }
   },
   "botOffers": {}
