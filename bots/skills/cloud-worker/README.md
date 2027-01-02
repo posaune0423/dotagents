@@ -23,6 +23,7 @@ Botホームでは`bun --no-env-file skills/cloud-worker/scripts/dispatch.ts`を
 次の手順は既存の個人用サブスクリプション、公開GitHubの直接取得、承認済みのmanaged環境が対象です。対象ブランチとSHA、環境内のリポジトリとGitHub Appの範囲、追加使用量課金を使わない契約内の残り枠を公式の設定画面で確認します。環境内に秘密や不要なコネクターがないことも確認します。
 
 - Codex CLI `0.180.0`は保存環境を`exec --cloud --env`で選びます。起動時のブランチを指定する独立したCLIフラグはありません。対象refが一致する環境を確認してください。[Codex CLIリリース](https://github.com/openai/codex/releases/tag/rust-v0.180.0) · [Cloud環境](https://learn.chatgpt.com/docs/environments/cloud-environments)
+  承認ルートの`environment`には選んだ保存環境のID全体を指定します。IDが`<workspace-id>~asenvcfg_...`なら`~`より前も含めます。短い`asenvcfg_...`は環境の正式IDがその形の場合に使います。`plan`はCLIに保存されているアカウントと公開refを照合します。保存環境の受付は`start`時にCLIが報告します。[Codexの保存環境IDのテスト](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/cloud-client/src/client_tests.rs#L430-L493)
 - Claude Code `2.1.358`は`--settings`で`remote.defaultEnvironmentId`を1回分だけ指定します。Anthropic管理環境の`env_...`を使います。公式の機能フラグ設定でローカルGitバンドルの転送を無効にし、公式CLIを入力なしのPTYで起動します。非TTYの試行はCLIが拒否し、旧PTYの試行はタイムアウトでIDを取得できませんでした。現行のID保存はfixtureで確認済みです。[Claude Cloud](https://code.claude.com/docs/en/claude-code-on-the-web#start-a-cloud-session-from-your-terminal) · [環境の指定](https://code.claude.com/docs/en/settings-reference#remote-defaultenvironmentid) · [機能フラグ](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching)
 
 既存の個人用CLI資格情報ディレクトリを指定し、ローカルでアカウントの照合値を取得します。Codexは公開app-serverの`account/read`、Claudeは`auth status --json`を使います。出力は照合用ハッシュとプラン名です。このコマンドはモデルを起動しません。[Codexアカウントの応答](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/app-server/README.md#account-identity) · [Claude認証CLI](https://code.claude.com/docs/en/cli-reference)
@@ -94,7 +95,7 @@ bun --no-env-file skills/cloud-worker/scripts/dispatch.ts plan \
 | `blocked` / `failed`               | 登録、CLI、refの確認結果を読みます。Cloud確定失敗の場合は元セッションを確認します。                            |
 | `result_unavailable`               | Claudeは起動受付済みです。公式CLIに終了状態と最終応答の取得が確認できていないため、同じCloud URLで確認します。 |
 | `interrupted` / `timed_out`        | Cloudで処理が続いた可能性があります。元セッションを確認します。                                                |
-| `launch_unconfirmed`               | Claudeの受付IDが取得できませんでした。既存セッションを特定できるまで再送を保留します。                         |
+| `launch_unconfirmed`               | 起動受付IDが取得できませんでした。サービスでの作成有無を確認できるまで再送を保留します。                       |
 | `unverified_result`                | 最終回答が不足、形式違い、repo/SHA不一致、または作業成否が未判定です。                                         |
 | `cancelled` / `cancel_unconfirmed` | Mac上で起動前に停止したか、起動後に停止を要求しました。後者は元セッションでリモート停止を確認します。          |
 

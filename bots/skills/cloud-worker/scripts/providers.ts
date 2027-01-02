@@ -210,7 +210,8 @@ export class CodexEvents {
   finish(exitCode: number | null, diagnostic: string): Outcome {
     const failure = this.failure ?? failureStatus(diagnostic)
     if (failure) return { status: failure }
-    if (!this.thread || !this.started || this.invalid || !this.completed || exitCode !== 0) {
+    if (!this.thread) return { status: "launch_unconfirmed" }
+    if (!this.started || this.invalid || !this.completed || exitCode !== 0) {
       return { status: "interrupted" }
     }
     if (!this.answer.trim()) return { status: "unverified_result", detail: "final_response_missing" }

@@ -61,6 +61,9 @@ test("failures distinguish usage limits, approval and execution failure", () => 
   ] as const) {
     expect(runCodex(1, { type: "turn.failed", error: { message } }).status).toBe(status)
   }
+  const beforeReceipt = new CodexEvents(repo, commit, () => {})
+  beforeReceipt.read(JSON.stringify({ type: "error", message: "The Cloud turn requires human approval" }))
+  expect(beforeReceipt.finish(1, "")).toEqual({ status: "approval_required" })
 })
 
 test("Claude creation exposes a validated receipt but never a completed result", () => {
@@ -78,10 +81,12 @@ test("Claude creation exposes a validated receipt but never a completed result",
 
 test("provider commands select managed environments and treat the prompt as text", () => {
   const prompt = "$(touch /tmp/should-not-run)"
-  expect(providerArgs("codex", "env-pinned", prompt)).toEqual({
-    argv: ["codex", "exec", "--cloud", "--env", "env-pinned", "--skip-git-repo-check", "--json", "-"],
-    stdin: prompt,
-  })
+  for (const id of ["asenvcfg_example", "workspace~asenvcfg_example"]) {
+    expect(providerArgs("codex", id, prompt)).toEqual({
+      argv: ["codex", "exec", "--cloud", "--env", id, "--skip-git-repo-check", "--json", "-"],
+      stdin: prompt,
+    })
+  }
   const claude = providerArgs("claude", "env_test", prompt)
   expect(claude.argv.at(-1)).toBe(prompt)
   expect(claude.argv).toContain(JSON.stringify({ remote: { defaultEnvironmentId: "env_test" } }))
