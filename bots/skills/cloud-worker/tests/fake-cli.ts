@@ -60,17 +60,63 @@ if (kind === "orca") {
     const script = args.at(-1) ?? ""
     const target = JSON.parse(script.slice(script.lastIndexOf(', {"url":') + 2, -2))
     if (target.url !== url) process.exit(27)
-    emit({
-      url,
-      state: "completed",
-      answer: {
-        repo: "owner/public-repo",
-        commit,
-        resultKey: existsSync(join(root, "wrong-turn")) ? "unrelated" : target.resultKey,
-        result: "Public answer",
-        taskStatus: "refused",
+    const rendered = join(root, "rendered-claude-result")
+    const mode = existsSync(rendered) ? readFileSync(rendered, "utf8") : ""
+    const answer = {
+      repo: "owner/public-repo",
+      commit: mode === "wrong-commit" ? "b".repeat(40) : commit,
+      taskStatus: mode ? "succeeded" : "refused",
+      resultKey: !mode && existsSync(join(root, "wrong-turn")) ? "unrelated" : target.resultKey,
+      result: mode ? '日本語の“引用”と "ASCII"\n公開fixture' : "Public answer",
+    }
+    const renderedResult = mode === "curved-result" ? "“公開fixture”" : JSON.stringify(answer.result)
+    const mixed =
+      `{“repo”:“${answer.repo}”,“commit”:“${answer.commit}”,“taskStatus”:“${answer.taskStatus}”,` +
+      (mode === "duplicate-key" || mode === "conflicting" ? "“resultKey”:“unrelated”," : "") +
+      `“resultKey”:“${mode === "wrong-key" ? "unrelated" : answer.resultKey}”,` +
+      `“result”:${mode === "wrong-key" ? JSON.stringify(target.resultKey) : renderedResult}}`
+    const block = {
+      tagName: mode ? "P" : "PRE",
+      innerText: mode ? mixed : `JSON\nCopy\n${JSON.stringify(answer)}`,
+      getClientRects: () => [true],
+      closest: () => (mode === "streaming" ? {} : null),
+      querySelector: (selector: string) =>
+        !mode && selector === "code" ? { innerText: JSON.stringify(answer), getClientRects: () => [true] } : null,
+    }
+    const request = { ...block, innerText: target.resultKey, compareDocumentPosition: () => 4 }
+    const link = { ...block, href: url, innerText: "Fixture · 入力待ち" }
+    const document = {
+      querySelectorAll(selector: string) {
+        if (selector.startsWith("a[")) return [link]
+        if (selector.includes("user-message")) return [request]
+        if (selector.includes("assistant-message")) {
+          if (mode === "multiple") return [block, { ...block }]
+          if (mode === "conflicting") return [{ ...block, innerText: JSON.stringify(answer) }, block]
+          if (mode === "mixed") return [block, { ...block, innerText: `Hook reports ${answer.resultKey}.` }]
+          if (mode === "partial") {
+            return [{ ...block, innerText: JSON.stringify({ resultKey: answer.resultKey, result: "partial" }) }]
+          }
+          return [block]
+        }
+        return []
       },
-    })
+    }
+    const evaluate = new Function(
+      "page",
+      "location",
+      "document",
+      "Node",
+      "getComputedStyle",
+      script.replace("await ", ""),
+    )
+    const evidence = evaluate(
+      { evaluate: (read: (args: unknown) => unknown, args: unknown) => read(args) },
+      { href: url },
+      document,
+      { DOCUMENT_POSITION_FOLLOWING: 4 },
+      () => ({ visibility: "visible" }),
+    )
+    emit(evidence)
   } else process.exit(27)
 } else if (kind === "git") {
   if (args.includes("ls-remote")) console.log(`${commit}\trefs/heads/main`)
